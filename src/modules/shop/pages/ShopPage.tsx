@@ -19,7 +19,6 @@ import {
   FileText,
   ChevronRight,
   ChevronLeft,
-  Star,
   MessageCircle,
   Home,
   User,
@@ -35,7 +34,10 @@ import {
   LogOut,
   UserCheck,
   ChevronDown,
-  Heart
+  Heart,
+  SlidersHorizontal,
+  ArrowDownWideNarrow,
+  Share2
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase/client';
 import { setSessionHandle, withSessionInit } from '../../../lib/supabase/api';
@@ -71,6 +73,7 @@ import { CustomerPortal, type PortalTab } from '../components/CustomerPortal';
 import { lookupCedula, parseCedulaDoc, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { OrderTrackerModal } from '../components/OrderTrackerModal';
 import { Button } from '../../../components/ui/Button';
+import { MobileFilterSheet } from '../../../components/mobile/MobileFilterSheet';
 
 /** Logotipo dinámico de la tienda: muestra la imagen cargada por el negocio o un monograma limpio. */
 function StoreBrandLogo({
@@ -209,6 +212,15 @@ export function ShopPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+
+  // --- STATE: FILTROS AVANZADOS DEL CATÁLOGO ---
+  const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
+  const [priceMin, setPriceMin] = useState<string>('');
+  const [priceMax, setPriceMax] = useState<string>('');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [featuredOnly, setFeaturedOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'relevance' | 'price-asc' | 'price-desc' | 'name'>('relevance');
+  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 
   // Mobile drawer menu
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -693,7 +705,8 @@ export function ShopPage() {
           stock: Number(p.stock) || 0,
           minStock: Number(p.min_stock || p.minStock) || 0,
           status: (Number(p.stock) || 0) <= 0 ? 'Agotado' : 'Activo',
-          image_url: p.image_url
+          image_url: p.image_url,
+          isFeatured: Boolean(p.is_featured ?? p.isFeatured)
         }));
         setProducts(mapped);
       } catch (err) {
@@ -754,6 +767,39 @@ export function ShopPage() {
     return Array.from(set).sort();
   }, [products]);
 
+  // --- MARCAS REALES DEL CATÁLOGO (vacío si el tenant aún no las registra) ---
+  const systemBrands = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach(p => {
+      if (p.brand && p.brand.trim()) {
+        set.add(p.brand.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [products]);
+
+  // --- RANGO REAL DE PRECIOS DEL CATÁLOGO ---
+  const priceBounds = useMemo(() => {
+    if (products.length === 0) return { min: 0, max: 0 };
+    let min = Number.POSITIVE_INFINITY;
+    let max = 0;
+    products.forEach(p => {
+      const value = Number(p.priceUsd) || 0;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    });
+    return { min: Number.isFinite(min) ? Math.floor(min) : 0, max: Math.ceil(max) };
+  }, [products]);
+
+  const countByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    products.forEach(p => {
+      const key = (p.category || 'General').trim();
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    return map;
+  }, [products]);
+
   const normalizeText = useCallback((str: string) => {
     return (str || '')
       .toLowerCase()
@@ -800,7 +846,10 @@ export function ShopPage() {
 
   // Filtered catalog with intelligent search
   const filteredProducts = useMemo(() => {
-    return products.filter(p => {
+    const min = priceMin.trim() === '' ? null : Number(priceMin);
+    const max = priceMax.trim() === '' ? null : Number(priceMax);
+
+    const list = products.filter(p => {
       // 1. System category chip filter
       if (selectedCategory !== 'ALL') {
         if ((p.category || '').trim() !== selectedCategory) return false;
@@ -811,9 +860,64 @@ export function ShopPage() {
         if (!intelligentMatch(p, searchTerm)) return false;
       }
 
+      // 3. Marca / fabricante
+      if (selectedBrands.length > 0) {
+        if (!selectedBrands.includes((p.brand || '').trim())) return false;
+      }
+
+      // 4. Rango de precio en USD
+      if (min !== null && !Number.isNaN(min) && p.priceUsd < min) return false;
+      if (max !== null && !Number.isNaN(max) && p.priceUsd > max) return false;
+
+      // 5. Disponibilidad y destacados
+      if (inStockOnly && p.stock <= 0) return false;
+      if (featuredOnly && !p.isFeatured) return false;
+
       return true;
     });
-  }, [products, selectedCategory, searchTerm, intelligentMatch]);
+
+    if (sortBy === 'price-asc') return [...list].sort((a, b) => a.priceUsd - b.priceUsd);
+    if (sortBy === 'price-desc') return [...list].sort((a, b) => b.priceUsd - a.priceUsd);
+    if (sortBy === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    return list;
+  }, [
+    products,
+    selectedCategory,
+    searchTerm,
+    intelligentMatch,
+    selectedBrands,
+    priceMin,
+    priceMax,
+    inStockOnly,
+    featuredOnly,
+    sortBy
+  ]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (selectedCategory !== 'ALL') count += 1;
+    if (searchTerm.trim()) count += 1;
+    count += selectedBrands.length;
+    if (priceMin.trim() !== '' || priceMax.trim() !== '') count += 1;
+    if (inStockOnly) count += 1;
+    if (featuredOnly) count += 1;
+    return count;
+  }, [selectedCategory, searchTerm, selectedBrands, priceMin, priceMax, inStockOnly, featuredOnly]);
+
+  const clearFilters = useCallback(() => {
+    setSelectedCategory('ALL');
+    setSearchTerm('');
+    setSelectedBrands([]);
+    setPriceMin('');
+    setPriceMax('');
+    setInStockOnly(false);
+    setFeaturedOnly(false);
+    setSortBy('relevance');
+  }, []);
+
+  const toggleBrand = useCallback((brand: string) => {
+    setSelectedBrands(prev => (prev.includes(brand) ? prev.filter(b => b !== brand) : [...prev, brand]));
+  }, []);
 
   // Cart operations
   const totalCartUnits = useMemo(() => cart.reduce((acc, item) => acc + item.quantity, 0), [cart]);
@@ -899,6 +1003,23 @@ export function ShopPage() {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  // Compartir producto: usa el share nativo y, si no está disponible, copia el enlace
+  const handleShareProduct = async (product: Product) => {
+    const slug = businessConfig.slug || urlSlug || '';
+    const storeUrl = `${window.location.origin}/tienda/${slug}`;
+    const shareText = `${product.name} — ${businessConfig.businessName}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({ title: product.name, text: shareText, url: storeUrl });
+        return;
+      }
+      await navigator.clipboard.writeText(storeUrl);
+      showToast('Enlace de la tienda copiado.');
+    } catch {
+      showToast('No se pudo compartir el producto.', 'info');
+    }
+  };
+
   // Order confirmation
   const handleConfirmOrder = async () => {
     if (!customerName.trim() || !customerPhone.trim()) {
@@ -982,6 +1103,116 @@ export function ShopPage() {
       setIsSearchingOrders(false);
     }
   };
+
+  // Panel de filtros reutilizado en escritorio (sidebar) y móvil (hoja inferior)
+  const filtersPanel = (
+    <div className="cr-filters-card">
+      <div className="cr-filters-head">
+        <span className="cr-filters-title">Filtros de búsqueda</span>
+        {activeFilterCount > 0 && (
+          <button type="button" className="cr-filters-clear" onClick={clearFilters}>
+            Limpiar ({activeFilterCount})
+          </button>
+        )}
+      </div>
+
+      <div className="cr-filter-group">
+        <div className="cr-filter-label">Rubro</div>
+        <label className="cr-filter-option">
+          <input
+            type="radio"
+            name="cr-rubro"
+            checked={selectedCategory === 'ALL'}
+            onChange={() => setSelectedCategory('ALL')}
+          />
+          <span>Todas</span>
+          <em>{products.length}</em>
+        </label>
+        {systemCategories.map(cat => (
+          <label key={cat} className="cr-filter-option">
+            <input
+              type="radio"
+              name="cr-rubro"
+              checked={selectedCategory === cat}
+              onChange={() => setSelectedCategory(cat)}
+            />
+            <span title={cat}>{cat}</span>
+            <em>{countByCategory.get(cat) || 0}</em>
+          </label>
+        ))}
+      </div>
+
+      <div className="cr-filter-group">
+        <div className="cr-filter-label">Marca / fabricante</div>
+        {systemBrands.length === 0 ? (
+          <p className="cr-filter-empty">
+            Este catálogo todavía no registra marcas. Puedes agregarlas desde Inventario.
+          </p>
+        ) : (
+          systemBrands.map(brand => (
+            <label key={brand} className="cr-filter-option">
+              <input
+                type="checkbox"
+                checked={selectedBrands.includes(brand)}
+                onChange={() => toggleBrand(brand)}
+              />
+              <span title={brand}>{brand}</span>
+            </label>
+          ))
+        )}
+      </div>
+
+      <div className="cr-filter-group">
+        <div className="cr-filter-label">Precio (USD)</div>
+        <div className="cr-price-row">
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            className="cr-price-input"
+            placeholder="Mín."
+            aria-label="Precio mínimo en dólares"
+            value={priceMin}
+            onChange={e => setPriceMin(e.target.value)}
+          />
+          <span style={{ color: '#9CA3AF', fontSize: 12 }}>—</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            className="cr-price-input"
+            placeholder="Máx."
+            aria-label="Precio máximo en dólares"
+            value={priceMax}
+            onChange={e => setPriceMax(e.target.value)}
+          />
+        </div>
+        <div className="cr-price-hint">
+          Catálogo entre {formatUSD(priceBounds.min)} y {formatUSD(priceBounds.max)}
+        </div>
+      </div>
+
+      <div className="cr-filter-group">
+        <div className="cr-filter-label">Disponibilidad</div>
+        <label className="cr-filter-option">
+          <input
+            type="checkbox"
+            checked={inStockOnly}
+            onChange={e => setInStockOnly(e.target.checked)}
+          />
+          <span>Solo con stock</span>
+        </label>
+        <label className="cr-filter-option">
+          <input
+            type="checkbox"
+            checked={featuredOnly}
+            onChange={e => setFeaturedOnly(e.target.checked)}
+          />
+          <span>Solo destacados</span>
+        </label>
+      </div>
+    </div>
+  );
 
   return (
     <div className="cr-store-root">
@@ -1946,6 +2177,771 @@ export function ShopPage() {
             grid-template-columns: 1fr 1fr;
           }
         }
+
+        /* ====================================================================
+           TEMA TIENDA — identidad amarilla, tarjetas pill y filtros laterales
+           ==================================================================== */
+        .cr-store-root {
+          --cr-brand: #FFC93C;
+          --cr-brand-strong: #FFB800;
+          --cr-brand-soft: #FFF275;
+          --cr-brand-tint: #FFFBEB;
+          --cr-ink: #111827;
+          --cr-text: #1F2937;
+          --cr-muted: #6B7280;
+          --cr-canvas: #F7F7F5;
+          --cr-border: #E7E7E2;
+          --cr-pill: 999px;
+          background: var(--cr-canvas);
+          color: var(--cr-ink);
+        }
+
+        /* --- Barra superior --- */
+        .cr-store-root .cr-topbar {
+          background: var(--cr-brand);
+          border-bottom: 1px solid rgba(17, 24, 39, 0.10);
+          box-shadow: none;
+        }
+        .cr-store-root .cr-topbar-inner {
+          padding: 10px 16px;
+          gap: 12px;
+        }
+        @media (min-width: 768px) {
+          .cr-store-root .cr-topbar-inner {
+            padding: 12px 28px;
+          }
+        }
+        .cr-store-root .cr-brand-title {
+          color: var(--cr-ink);
+          font-weight: 800;
+          letter-spacing: -0.015em;
+        }
+        .cr-store-root .cr-icon-btn {
+          color: var(--cr-ink);
+        }
+        .cr-store-root .cr-icon-btn:hover {
+          background: rgba(17, 24, 39, 0.10);
+        }
+        .cr-store-root .cr-badge-count {
+          background: var(--cr-ink);
+          border-color: var(--cr-brand);
+        }
+        .cr-store-root .cr-header-actions {
+          gap: 8px;
+        }
+        .cr-rate-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          background: rgba(255, 255, 255, 0.55);
+          border: 1px solid rgba(17, 24, 39, 0.12);
+          border-radius: var(--cr-pill);
+          padding: 6px 12px;
+          font-size: 11.5px;
+          font-weight: 800;
+          color: var(--cr-ink);
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+          min-height: 32px;
+        }
+        @media (max-width: 767px) {
+          .cr-rate-chip {
+            font-size: 10.5px;
+            padding: 5px 9px;
+            min-height: 28px;
+          }
+        }
+        .cr-store-root .btn-minimal-tracker {
+          background: rgba(255, 255, 255, 0.55);
+          border-color: rgba(17, 24, 39, 0.12);
+          color: var(--cr-ink);
+        }
+        .cr-store-root .btn-minimal-tracker:hover {
+          background: #ffffff;
+        }
+
+        /* Buscador móvil sobre la banda amarilla */
+        .cr-store-root .cr-mobile-search-row {
+          background: var(--cr-brand);
+          border-bottom: none;
+          padding: 0 16px 12px;
+        }
+        .cr-store-root .cr-mobile-search-box {
+          height: 44px;
+          padding: 2px 2px 2px 16px;
+          border: 1px solid rgba(17, 24, 39, 0.10);
+          background: #ffffff;
+          box-shadow: 0 2px 8px rgba(17, 24, 39, 0.08);
+        }
+        .cr-store-root .cr-mobile-search-btn {
+          background: var(--cr-ink);
+          color: #ffffff;
+        }
+
+        /* --- Franja de identidad del negocio --- */
+        .cr-store-root .cr-hero-section {
+          max-width: 1320px;
+          margin: 16px auto 0;
+          padding: 0 16px;
+        }
+        @media (min-width: 768px) {
+          .cr-store-root .cr-hero-section {
+            margin: 20px auto 0;
+            padding: 0 28px;
+          }
+        }
+        .cr-store-strip {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px 18px;
+          background: #ffffff;
+          border: 1px solid var(--cr-border);
+          border-radius: 18px;
+          padding: 12px 16px;
+        }
+        .cr-store-strip__identity {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          min-width: 0;
+        }
+        .cr-store-strip__name {
+          margin: 0;
+          font-size: 16px;
+          font-weight: 800;
+          letter-spacing: -0.02em;
+          color: var(--cr-ink);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          max-width: min(52vw, 420px);
+        }
+        @media (min-width: 768px) {
+          .cr-store-strip__name {
+            font-size: 18px;
+          }
+        }
+        .cr-store-strip__meta {
+          margin: 2px 0 0;
+          font-size: 11.5px;
+          color: var(--cr-muted);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          max-width: min(58vw, 520px);
+        }
+        .cr-store-strip__facts {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .cr-fact {
+          display: inline-flex;
+          align-items: baseline;
+          gap: 5px;
+          background: var(--cr-brand-tint);
+          border: 1px solid #FDE9A8;
+          border-radius: var(--cr-pill);
+          padding: 6px 12px;
+          font-size: 11.5px;
+          color: var(--cr-text);
+          white-space: nowrap;
+        }
+        .cr-fact strong {
+          font-size: 12.5px;
+          font-weight: 800;
+          color: var(--cr-ink);
+          font-variant-numeric: tabular-nums;
+        }
+        .cr-strip-cta {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border: none;
+          border-radius: var(--cr-pill);
+          background: var(--cr-ink);
+          color: #ffffff;
+          font-size: 11.5px;
+          font-weight: 700;
+          padding: 8px 14px;
+          min-height: 32px;
+          cursor: pointer;
+        }
+        .cr-strip-cta:hover {
+          background: #000000;
+        }
+
+        /* --- Buscador de escritorio --- */
+        .cr-store-root .cr-desktop-subhead-row {
+          max-width: 1320px;
+          margin: 14px auto 16px;
+          padding: 0 28px;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .cr-store-root .cr-desktop-search-wrap {
+          flex: 1;
+          max-width: none;
+          height: 48px;
+          padding: 4px 4px 4px 20px;
+          border: 1px solid var(--cr-border);
+          background: #ffffff;
+          box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+        }
+        .cr-store-root .cr-desktop-search-input {
+          font-size: 14px;
+          color: var(--cr-ink);
+        }
+        .cr-store-root .cr-desktop-search-input::placeholder {
+          color: #9CA3AF;
+        }
+        .cr-store-root .cr-desktop-search-btn {
+          width: 40px;
+          height: 40px;
+          background: var(--cr-brand);
+          color: var(--cr-ink);
+        }
+        .cr-store-root .cr-desktop-search-btn:hover {
+          background: var(--cr-brand-strong);
+        }
+
+        /* --- Barra de rubros --- */
+        .cr-store-root .cr-chips-container {
+          max-width: none;
+          margin: 0;
+          padding: 10px 16px;
+          background: #ffffff;
+          border-top: 1px solid var(--cr-border);
+          border-bottom: 1px solid var(--cr-border);
+        }
+        @media (min-width: 768px) {
+          .cr-store-root .cr-chips-container {
+            padding: 10px 28px;
+            margin-bottom: 0;
+          }
+        }
+        .cr-store-root .cr-desktop-chips-row,
+        .cr-store-root .cr-mobile-heading-switcher {
+          max-width: 1320px;
+          margin: 0 auto;
+        }
+        .cr-store-root .cr-mobile-heading-switcher {
+          gap: 8px;
+          margin-bottom: 10px;
+        }
+        .cr-store-root .cr-mobile-heading-title {
+          font-size: 12px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+          text-align: left;
+          color: var(--cr-muted);
+        }
+        .cr-store-root .cr-desktop-chips-row {
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .cr-store-root .cr-desktop-chips-row::-webkit-scrollbar {
+          display: none;
+        }
+        .cr-store-root .cr-chip-group {
+          flex-wrap: nowrap;
+        }
+        .cr-store-root .cr-chip {
+          background: transparent;
+          border: 1px solid var(--cr-border);
+          color: var(--cr-text);
+          font-size: 12.5px;
+          font-weight: 700;
+          padding: 7px 14px;
+          min-height: 34px;
+        }
+        .cr-store-root .cr-chip:hover {
+          background: var(--cr-brand-tint);
+          border-color: #FDE9A8;
+          color: var(--cr-ink);
+        }
+        .cr-store-root .cr-chip.active-blue,
+        .cr-store-root .cr-chip.active-red {
+          background: var(--cr-ink);
+          border-color: var(--cr-ink);
+          color: #ffffff;
+          box-shadow: none;
+        }
+
+        /* --- Barra de resultados + orden --- */
+        .cr-results-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 14px;
+        }
+        .cr-results-count {
+          font-size: 12.5px;
+          color: var(--cr-muted);
+        }
+        .cr-results-count strong {
+          font-size: 15px;
+          font-weight: 800;
+          color: var(--cr-ink);
+          font-variant-numeric: tabular-nums;
+        }
+        .cr-results-tools {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .cr-sort-wrap {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border: 1px solid var(--cr-border);
+          border-radius: var(--cr-pill);
+          background: #ffffff;
+          padding: 0 12px;
+          height: 36px;
+        }
+        .cr-sort-wrap svg {
+          color: var(--cr-muted);
+        }
+        .cr-sort-select {
+          border: none;
+          outline: none;
+          background: transparent;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: var(--cr-ink);
+          height: 34px;
+          max-width: 190px;
+          cursor: pointer;
+        }
+        .cr-filter-trigger {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border: 1px solid var(--cr-ink);
+          border-radius: var(--cr-pill);
+          background: var(--cr-ink);
+          color: #ffffff;
+          font-size: 12.5px;
+          font-weight: 700;
+          height: 36px;
+          padding: 0 14px;
+          cursor: pointer;
+        }
+        .cr-filter-trigger__badge {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 18px;
+          height: 18px;
+          padding: 0 5px;
+          border-radius: var(--cr-pill);
+          background: var(--cr-brand);
+          color: var(--cr-ink);
+          font-size: 10.5px;
+          font-weight: 800;
+        }
+        @media (min-width: 1024px) {
+          .cr-filter-trigger {
+            display: none;
+          }
+        }
+
+        /* --- Layout catálogo: filtros + grilla --- */
+        .cr-store-root .cr-catalog-wrap {
+          max-width: 1320px;
+          padding: 18px 16px 40px;
+        }
+        @media (min-width: 768px) {
+          .cr-store-root .cr-catalog-wrap {
+            padding: 22px 28px 50px;
+          }
+        }
+        .cr-shop-layout {
+          display: grid;
+          grid-template-columns: 1fr;
+          gap: 18px;
+          align-items: start;
+        }
+        @media (min-width: 1024px) {
+          .cr-shop-layout {
+            grid-template-columns: 248px 1fr;
+            gap: 24px;
+          }
+        }
+        .cr-shop-layout .cr-product-grid {
+          gap: 12px;
+        }
+        @media (min-width: 1024px) {
+          .cr-shop-layout .cr-product-grid {
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+          }
+        }
+        @media (min-width: 1280px) {
+          .cr-shop-layout .cr-product-grid {
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+          }
+        }
+        .cr-filters-panel {
+          display: none;
+        }
+        @media (min-width: 1024px) {
+          .cr-filters-panel {
+            display: block;
+            position: sticky;
+            top: 86px;
+          }
+        }
+        .cr-filters-card {
+          background: #ffffff;
+          border: 1px solid var(--cr-border);
+          border-radius: 18px;
+          padding: 16px;
+        }
+        .cr-filters-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-bottom: 12px;
+        }
+        .cr-filters-title {
+          font-size: 13.5px;
+          font-weight: 800;
+          color: var(--cr-ink);
+          letter-spacing: -0.01em;
+        }
+        .cr-filters-clear {
+          border: none;
+          background: transparent;
+          color: var(--cr-muted);
+          font-size: 11.5px;
+          font-weight: 700;
+          cursor: pointer;
+          text-decoration: underline;
+          padding: 4px;
+          min-height: 28px;
+        }
+        .cr-filters-clear:hover {
+          color: var(--cr-ink);
+        }
+        .cr-filter-group {
+          border-top: 1px solid var(--cr-border);
+          padding: 12px 0;
+        }
+        .cr-filter-group:last-child {
+          padding-bottom: 0;
+        }
+        .cr-filter-label {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 10.5px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+          color: var(--cr-ink);
+          margin-bottom: 8px;
+        }
+        .cr-filter-option {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-height: 30px;
+          padding: 3px 0;
+          font-size: 12.5px;
+          color: var(--cr-text);
+          cursor: pointer;
+        }
+        .cr-filter-option:hover {
+          color: var(--cr-ink);
+        }
+        .cr-filter-option input {
+          width: 15px;
+          height: 15px;
+          accent-color: var(--cr-brand-strong);
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .cr-filter-option span {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .cr-filter-option em {
+          margin-left: auto;
+          font-style: normal;
+          font-size: 11px;
+          color: var(--cr-muted);
+          font-variant-numeric: tabular-nums;
+        }
+        .cr-filter-empty {
+          font-size: 11.5px;
+          color: var(--cr-muted);
+          line-height: 1.4;
+        }
+        .cr-price-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .cr-price-input {
+          flex: 1;
+          min-width: 0;
+          height: 36px;
+          border: 1px solid var(--cr-border);
+          border-radius: 10px;
+          padding: 0 10px;
+          font-size: 12.5px;
+          color: var(--cr-ink);
+          background: #ffffff;
+          outline: none;
+        }
+        .cr-price-input:focus {
+          border-color: var(--cr-brand-strong);
+          box-shadow: 0 0 0 3px rgba(255, 201, 60, 0.25);
+        }
+        .cr-price-hint {
+          margin-top: 6px;
+          font-size: 10.5px;
+          color: var(--cr-muted);
+          font-variant-numeric: tabular-nums;
+        }
+
+        /* --- Tarjeta de producto --- */
+        .cr-shop-layout .cr-product-card {
+          border: 1px solid var(--cr-border);
+          border-radius: 18px;
+          box-shadow: none;
+          background: #ffffff;
+        }
+        .cr-shop-layout .cr-product-card:hover {
+          transform: translateY(-2px);
+          border-color: #D9D9D2;
+          box-shadow: 0 12px 26px rgba(17, 24, 39, 0.08);
+        }
+        .cr-shop-layout .cr-card-image-box {
+          height: 160px;
+          background: #ffffff;
+          padding: 12px;
+        }
+        @media (min-width: 768px) {
+          .cr-shop-layout .cr-card-image-box {
+            height: 180px;
+          }
+        }
+        .cr-shop-layout .cr-card-content {
+          padding: 10px 12px 12px;
+        }
+        .cr-card-category {
+          font-size: 10px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.07em;
+          color: var(--cr-muted);
+          margin: 0 0 4px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .cr-shop-layout .cr-card-title {
+          font-size: 13px;
+          font-weight: 700;
+          line-height: 1.35;
+          margin: 0 0 8px;
+          min-height: 35px;
+        }
+        .cr-shop-layout .cr-card-price-row {
+          margin: 0 0 10px;
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+        }
+        .cr-shop-layout .cr-card-price-main {
+          font-size: 18px;
+          font-weight: 800;
+          letter-spacing: -0.02em;
+          color: var(--cr-ink);
+          font-variant-numeric: tabular-nums;
+        }
+        .cr-shop-layout .cr-card-price-sub {
+          font-size: 11px;
+          color: var(--cr-muted);
+          font-variant-numeric: tabular-nums;
+        }
+        .cr-shop-layout .cr-card-action-btn {
+          width: 100%;
+          height: 38px;
+          border: none;
+          border-radius: var(--cr-pill);
+          background: var(--cr-brand);
+          color: var(--cr-ink);
+          font-size: 12px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.02em;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          cursor: pointer;
+          padding: 0 10px;
+        }
+        .cr-shop-layout .cr-card-action-btn:hover {
+          background: var(--cr-brand-strong);
+        }
+        .cr-shop-layout .cr-card-action-btn:disabled {
+          background: #EDEDE8;
+          color: #9CA3AF;
+          cursor: not-allowed;
+        }
+
+        /* Insignias e iconos sobre la imagen */
+        .cr-card-badge {
+          position: absolute;
+          top: 10px;
+          left: 10px;
+          z-index: 2;
+          background: var(--cr-brand);
+          color: var(--cr-ink);
+          font-size: 9.5px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          padding: 4px 9px;
+          border-radius: var(--cr-pill);
+          line-height: 1.2;
+        }
+        .cr-card-badge.is-out {
+          background: var(--cr-ink);
+          color: #ffffff;
+        }
+        .cr-card-badge.is-low {
+          background: #ffffff;
+          color: var(--cr-ink);
+          border: 1px solid var(--cr-border);
+        }
+        .cr-card-icons {
+          position: absolute;
+          top: 10px;
+          right: 10px;
+          z-index: 2;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .cr-card-icon {
+          width: 30px;
+          height: 30px;
+          border-radius: 50%;
+          border: 1px solid var(--cr-border);
+          background: rgba(255, 255, 255, 0.96);
+          color: var(--cr-ink);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          padding: 0;
+          transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .cr-card-icon:hover {
+          background: var(--cr-brand-tint);
+          border-color: #FDE9A8;
+        }
+        .cr-card-icon.is-active {
+          color: #E11D48;
+          border-color: #FBCFE8;
+        }
+
+        /* --- Ajustes móviles --- */
+        @media (max-width: 767px) {
+          .cr-store-root .cr-desktop-subhead-row {
+            margin: 10px auto 12px;
+            padding: 0 12px;
+          }
+          .cr-store-root .cr-desktop-search-wrap {
+            height: 44px;
+            padding: 3px 3px 3px 14px;
+          }
+          .cr-store-root .cr-desktop-search-btn {
+            width: 38px;
+            height: 38px;
+          }
+          .cr-store-root .cr-chip-group {
+            gap: 6px;
+          }
+          .cr-store-root .cr-chip {
+            font-size: 12px;
+            padding: 7px 12px;
+            min-height: 32px;
+          }
+          .cr-store-strip {
+            padding: 10px 12px;
+            gap: 10px;
+          }
+          .cr-store-strip__facts {
+            gap: 6px;
+          }
+          .cr-fact {
+            padding: 5px 10px;
+            font-size: 11px;
+          }
+          .cr-shop-layout .cr-card-image-box {
+            height: 132px;
+            padding: 8px;
+          }
+          .cr-shop-layout .cr-card-content {
+            padding: 8px 9px 10px;
+          }
+          .cr-shop-layout .cr-card-title {
+            font-size: 12px;
+            min-height: 32px;
+          }
+          .cr-shop-layout .cr-card-price-main {
+            font-size: 15.5px;
+          }
+          .cr-shop-layout .cr-card-action-btn {
+            height: 36px;
+            font-size: 11px;
+            padding: 0 6px;
+          }
+          .cr-card-icon {
+            width: 28px;
+            height: 28px;
+          }
+          .cr-card-badge {
+            font-size: 9px;
+            padding: 3px 7px;
+          }
+          .cr-results-bar {
+            gap: 8px;
+          }
+          .cr-sort-select {
+            max-width: 132px;
+            font-size: 12px;
+          }
+          .cr-filters-card {
+            padding: 14px;
+          }
+        }
+        @media (max-width: 360px) {
+          .cr-store-strip__name {
+            max-width: 44vw;
+            font-size: 14px;
+          }
+          .cr-shop-layout .cr-card-action-btn span {
+            font-size: 10px;
+          }
+        }
       `}</style>
 
       {/* TOAST NOTIFICATION */}
@@ -2001,6 +2997,10 @@ export function ShopPage() {
           </div>
 
           <div className="cr-header-actions">
+            <span className="cr-rate-chip" title="Tasa de referencia BCV">
+              Bs. {bcvRate.toFixed(2)} / USD
+            </span>
+
             <div className="cr-currency-toggle cr-currency-desktop" title="Cambiar moneda">
               <button
                 type="button"
@@ -2662,246 +3662,43 @@ export function ShopPage() {
         </div>
       </header>
 
-      {/* 2. HERO CONFIGURABLE DEL NEGOCIO */}
+      {/* 2. IDENTIDAD DEL NEGOCIO EN FORMATO FRANJA */}
       <section className="cr-hero-section">
-        <div className="store-hero-card">
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 14 }}>
-              <StoreBrandLogo logo={businessConfig.logo} businessName={businessConfig.businessName} size={56} />
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>
-                  Tienda Online Oficial · RIF {businessConfig.rif}
-                </div>
-                <h1 className="store-hero-title">{businessConfig.businessName}</h1>
-              </div>
-            </div>
-
-            <p className="store-hero-slogan">
-              {businessConfig.slogan || 'Catálogo digital bimonetario con precios actualizados y despacho directo.'}
-            </p>
-
-            <div className="store-hero-meta">
-              <span>{businessConfig.address}</span>
-              <span aria-hidden="true">·</span>
-              <span>Tel: {businessConfig.phone}</span>
-              <span aria-hidden="true">·</span>
-              <span>{businessConfig.email}</span>
-            </div>
-
-            <div className="store-hero-actions">
-              <button
-                type="button"
-                className="store-hero-cta"
-                onClick={() => {
-                  document.getElementById('shop-product-catalog')?.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'start'
-                  });
-                }}
-              >
-                <span>Explorar catálogo</span>
-                <ArrowRight size={15} />
-              </button>
-              <button
-                type="button"
-                className="store-hero-secondary"
-                onClick={() => handleOpenWhatsApp()}
-              >
-                <MessageCircle size={15} />
-                <span>Atención por WhatsApp</span>
-              </button>
+        <div className="cr-store-strip">
+          <div className="cr-store-strip__identity">
+            <StoreBrandLogo logo={businessConfig.logo} businessName={businessConfig.businessName} size={40} />
+            <div style={{ minWidth: 0 }}>
+              <h1 className="cr-store-strip__name" title={businessConfig.businessName}>
+                {businessConfig.businessName}
+              </h1>
+              <p className="cr-store-strip__meta" title={`${businessConfig.address} · Tel: ${businessConfig.phone}`}>
+                RIF {businessConfig.rif} · {businessConfig.slogan || businessConfig.address} · Tel: {businessConfig.phone}
+              </p>
             </div>
           </div>
 
-          <div className="store-hero-summary">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Tasa de referencia BCV</span>
-              <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                Bs. {bcvRate.toFixed(2)} / USD
-              </span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Productos disponibles</span>
-              <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                {products.length}
-              </span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Categorías activas</span>
-              <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                {systemCategories.length}
-              </span>
-            </div>
+          <div className="cr-store-strip__facts">
+            <span className="cr-fact" title="Tasa de referencia BCV">
+              <strong>Bs. {bcvRate.toFixed(2)}</strong> / USD
+            </span>
+            <span className="cr-fact">
+              <strong>{products.length}</strong> productos
+            </span>
+            <span className="cr-fact">
+              <strong>{systemCategories.length}</strong> rubros
+            </span>
+            <button
+              type="button"
+              className="cr-strip-cta"
+              onClick={() => handleOpenWhatsApp()}
+            >
+              <MessageCircle size={14} />
+              <span>WhatsApp</span>
+            </button>
           </div>
         </div>
       </section>
 
-      {/* 3. ENCABEZADO DE CATÁLOGO Y BUSCADOR */}
-      <div className="cr-desktop-subhead-row">
-        <div className="cr-title-left">
-          <span>Catálogo de productos</span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
-            {filteredProducts.length} artículos
-          </span>
-        </div>
-
-        <div className="cr-desktop-search-wrap" style={{ position: 'relative' }}>
-          <input
-            type="text"
-            className="cr-desktop-search-input"
-            placeholder="Buscar productos por nombre, categoría o código..."
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            onFocus={() => setIsSearchFocused(true)}
-            onBlur={() => setTimeout(() => setIsSearchFocused(false), 250)}
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => setSearchTerm('')}
-              style={{ border: 'none', background: 'transparent', padding: '0 6px', color: '#94a3b8', cursor: 'pointer' }}
-              title="Limpiar búsqueda"
-            >
-              <X size={16} />
-            </button>
-          )}
-          <button type="button" className="cr-desktop-search-btn" aria-label="Buscar">
-            <Search size={18} />
-          </button>
-
-          {/* Predictive & Intelligent Search Dropdown */}
-          {isSearchFocused && searchTerm.trim().length > 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                left: 0,
-                right: 0,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: 16,
-                boxShadow: '0 16px 36px rgba(0, 0, 0, 0.12)',
-                zIndex: 1300,
-                padding: 12,
-                maxHeight: 420,
-                overflowY: 'auto'
-              }}
-              onMouseDown={(e) => e.preventDefault()}
-            >
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', padding: '4px 8px 8px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Sugerencias Inteligentes ({predictiveSuggestions.products.length} resultados)</span>
-                <span style={{ fontSize: 10, color: '#94a3b8' }}>Predictivo</span>
-              </div>
-
-              {/* Categories & Brands matching */}
-              {(predictiveSuggestions.categories.length > 0 || predictiveSuggestions.brands.length > 0) && (
-                <div style={{ padding: '8px 0', borderBottom: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {predictiveSuggestions.categories.map(cat => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory(cat);
-                        setSearchTerm('');
-                        setIsSearchFocused(false);
-                      }}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: 8,
-                        padding: '4px 10px',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        color: '#1e3a8a',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      📁 {cat}
-                    </button>
-                  ))}
-                  {predictiveSuggestions.brands.map(brand => (
-                    <button
-                      key={brand}
-                      type="button"
-                      onClick={() => {
-                        setSearchTerm(brand);
-                        setIsSearchFocused(false);
-                      }}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: 8,
-                        padding: '4px 10px',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        color: '#b91c1c',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      🏷️ {brand}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Products list */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
-                {predictiveSuggestions.products.length === 0 ? (
-                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-                    No se encontraron productos para "{searchTerm}".
-                  </div>
-                ) : (
-                  predictiveSuggestions.products.map(prod => {
-                    const priceFormatted = activeCurrency === 'USD' ? formatUSD(prod.priceUsd) : formatVES(convertUSDtoVES(prod.priceUsd, bcvRate));
-                    return (
-                      <div
-                        key={prod.id || prod.sku}
-                        onClick={() => {
-                          setQuickViewProduct(prod);
-                          setIsSearchFocused(false);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          padding: '8px 10px',
-                          borderRadius: 10,
-                          cursor: 'pointer',
-                          transition: 'background 0.15s ease'
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8fafc')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                      >
-                        <div style={{ width: 38, height: 38, borderRadius: 8, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                          {prod.image_url ? (
-                            <img src={prod.image_url} alt={prod.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          ) : (
-                            <Package size={18} color="#64748b" />
-                          )}
-                        </div>
-                        <div style={{ flex: 1, overflow: 'hidden' }}>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {prod.name}
-                          </div>
-                          <div style={{ fontSize: 11, color: '#64748b', display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <span>{prod.sku}</span>
-                            <span>·</span>
-                            <span style={{ color: '#1e3a8a', fontWeight: 600 }}>{prod.category}</span>
-                          </div>
-                        </div>
-                        <div style={{ fontSize: 13, fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap', fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>
-                          {priceFormatted}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-      </div>
 
       {/* 4. PASTILLAS DE FILTRO: CATEGORÍAS DINÁMICAS DEL NEGOCIO */}
       <div className="cr-chips-container">
@@ -2954,24 +3751,22 @@ export function ShopPage() {
             ))}
           </div>
 
-          {(selectedCategory !== 'ALL' || searchTerm.trim() !== '') && (
+          {activeFilterCount > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setSelectedCategory('ALL');
-                setSearchTerm('');
-              }}
+              onClick={clearFilters}
               style={{
                 border: 'none',
                 background: 'transparent',
-                color: '#64748b',
+                color: '#6B7280',
                 fontSize: 12,
                 fontWeight: 700,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                minHeight: 28
               }}
             >
-              Ver todo el catálogo
+              Limpiar filtros ({activeFilterCount})
             </button>
           )}
         </div>
@@ -2979,6 +3774,49 @@ export function ShopPage() {
 
       {/* 5. CATÁLOGO DE PRODUCTOS */}
       <main id="shop-product-catalog" className="cr-catalog-wrap">
+        <div className="cr-results-bar">
+          <div className="cr-results-count">
+            <strong>{filteredProducts.length}</strong>{' '}
+            {filteredProducts.length === 1 ? 'artículo' : 'artículos'}
+            {selectedCategory !== 'ALL' && <span> en {selectedCategory}</span>}
+          </div>
+
+          <div className="cr-results-tools">
+            <button
+              type="button"
+              className="cr-filter-trigger"
+              onClick={() => setIsFiltersOpen(true)}
+            >
+              <SlidersHorizontal size={14} />
+              <span>Filtros</span>
+              {activeFilterCount > 0 && (
+                <span className="cr-filter-trigger__badge">{activeFilterCount}</span>
+              )}
+            </button>
+
+            <div className="cr-sort-wrap">
+              <ArrowDownWideNarrow size={14} />
+              <select
+                className="cr-sort-select"
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                aria-label="Ordenar productos"
+              >
+                <option value="relevance">Relevancia</option>
+                <option value="price-asc">Menor precio</option>
+                <option value="price-desc">Mayor precio</option>
+                <option value="name">Nombre A-Z</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="cr-shop-layout">
+          <aside className="cr-filters-panel" aria-label="Filtros de búsqueda">
+            {filtersPanel}
+          </aside>
+
+          <div>
         {isLoading ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
             Cargando catálogo de {businessConfig.businessName}...
@@ -2996,25 +3834,23 @@ export function ShopPage() {
                 ? 'Agrega productos desde el módulo de Inventario para mostrarlos aquí en tiempo real.'
                 : 'Prueba limpiando los filtros o seleccionando otra categoría.'}
             </p>
-            {(selectedCategory !== 'ALL' || searchTerm.trim() !== '') && (
+            {activeFilterCount > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedCategory('ALL');
-                  setSearchTerm('');
-                }}
+                onClick={clearFilters}
                 style={{
                   marginTop: 16,
-                  padding: '8px 20px',
-                  borderRadius: 10,
+                  padding: '10px 22px',
+                  borderRadius: 999,
                   background: '#111827',
                   color: '#fff',
                   border: 'none',
                   cursor: 'pointer',
-                  fontWeight: 600
+                  fontWeight: 700,
+                  fontSize: 13
                 }}
               >
-                Mostrar todo el inventario
+                Limpiar filtros
               </button>
             )}
           </div>
@@ -3036,91 +3872,76 @@ export function ShopPage() {
                       <Package size={40} style={{ color: '#cbd5e1' }} />
                     )}
 
-                    {product.stock <= 0 && (
-                      <span
-                        style={{
-                          position: 'absolute',
-                          top: 8,
-                          left: 8,
-                          background: '#DC2626',
-                          color: '#fff',
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '2px 6px',
-                          borderRadius: 4
-                        }}
-                      >
-                        Agotado
-                      </span>
-                    )}
+                    {product.stock <= 0 ? (
+                      <span className="cr-card-badge is-out">Agotado</span>
+                    ) : product.isFeatured ? (
+                      <span className="cr-card-badge">Destacado</span>
+                    ) : product.minStock && product.stock <= product.minStock ? (
+                      <span className="cr-card-badge is-low">Últimas unidades</span>
+                    ) : null}
 
-                    {currentUserRole === 'cliente' && (
+                    <div className="cr-card-icons">
+                      {currentUserRole === 'cliente' && (
+                        <button
+                          type="button"
+                          className={`cr-card-icon ${isProductInWishlist(product.sku) ? 'is-active' : ''}`}
+                          onClick={async event => {
+                            event.stopPropagation();
+                            await toggleWishlistProduct(product);
+                          }}
+                          aria-label={`Guardar ${product.name} en la lista de deseo`}
+                          title="Guardar en mi lista de deseo"
+                        >
+                          <Heart size={14} fill={isProductInWishlist(product.sku) ? '#e11d48' : 'none'} />
+                        </button>
+                      )}
                       <button
                         type="button"
+                        className="cr-card-icon"
                         onClick={async event => {
                           event.stopPropagation();
-                          await toggleWishlistProduct(product);
+                          await handleShareProduct(product);
                         }}
-                        aria-label={`Guardar ${product.name} en la lista de deseo`}
-                        title="Guardar en mi lista de deseo"
-                        style={{
-                          position: 'absolute',
-                          top: 8,
-                          right: 8,
-                          width: 30,
-                          height: 30,
-                          borderRadius: '50%',
-                          border: 'none',
-                          background: 'rgba(255,255,255,0.92)',
-                          color: '#e11d48',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 6px rgba(15,23,42,0.12)'
-                        }}
+                        aria-label={`Compartir ${product.name}`}
+                        title="Compartir producto"
                       >
-                        <Heart size={15} fill={isProductInWishlist(product.sku) ? '#e11d48' : 'none'} />
+                        <Share2 size={14} />
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   <div className="cr-card-content">
+                    <p className="cr-card-category" title={product.category || 'General'}>
+                      {product.category || 'General'}
+                    </p>
+
                     <h4 className="cr-card-title" title={product.name}>
                       {product.name}
                     </h4>
 
-                    {/* 5-star ratings */}
-                    <div className="cr-card-stars">
-                      <Star size={11} fill="#eab308" strokeWidth={0} />
-                      <Star size={11} fill="#eab308" strokeWidth={0} />
-                      <Star size={11} fill="#eab308" strokeWidth={0} />
-                      <Star size={11} fill="#eab308" strokeWidth={0} />
-                      <Star size={11} fill="#eab308" strokeWidth={0} />
-                    </div>
-
-                    {/* Bimonetary pricing */}
+                    {/* Precio bimonetario: principal según moneda activa y equivalente BCV */}
                     <div className="cr-card-price-row">
                       <div className="cr-card-price-main">{prices.main}</div>
                       <div className="cr-card-price-sub">≈ {prices.sub} (BCV)</div>
                     </div>
 
-                    <Button
+                    <button
                       type="button"
                       disabled={product.stock <= 0}
-                      variant="primary"
-                      className="cr-card-action-btn tech"
+                      className="cr-card-action-btn"
                       onClick={() => addToCart(product)}
                     >
                       <ShoppingCart size={13} />
-                      <span>{product.stock > 0 ? 'Agregar al carrito' : 'Sin stock'}</span>
-                    </Button>
+                      <span>{product.stock > 0 ? 'Añadir al carrito' : 'Sin stock'}</span>
+                    </button>
                   </div>
                 </div>
               );
             })}
           </div>
         )}
+          </div>
+        </div>
       </main>
 
       {/* 6. CALLOUT: SERVICIOS EXPRESOS ENTREGA LOCAL */}
@@ -3241,7 +4062,16 @@ export function ShopPage() {
         </button>
       </nav>
 
-      {/* 9. MOBILE DRAWER MENU */}
+      {/* 9. HOJA DE FILTROS EN MÓVIL */}
+      <MobileFilterSheet
+        open={isFiltersOpen}
+        onClose={() => setIsFiltersOpen(false)}
+        onApply={() => setIsFiltersOpen(false)}
+      >
+        {filtersPanel}
+      </MobileFilterSheet>
+
+      {/* 10. MOBILE DRAWER MENU */}
       {isMobileMenuOpen && (
         <>
           <div className="cr-drawer-backdrop" onClick={() => setIsMobileMenuOpen(false)} />
@@ -4556,43 +5386,6 @@ export function ShopPage() {
         </div>
       )}
 
-      {/* FOOTER */}
-      <footer
-        style={{
-          borderTop: '1px solid #f1f5f9',
-          background: '#ffffff',
-          padding: '20px 24px',
-          textAlign: 'center',
-          fontSize: 12,
-          color: '#94a3b8'
-        }}
-      >
-        <div style={{ maxWidth: 1320, margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ textAlign: 'left' }}>
-            © {new Date().getFullYear()} <b>{businessConfig.businessName}</b> · RIF: {businessConfig.rif} · {businessConfig.address} · {businessConfig.email} · {businessConfig.phone}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (currentUserRole === 'cliente') {
-                showToast('Acceso exclusivo para personal de la empresa. Tu cuenta es de Cliente (solo compras y solicitudes).', 'info');
-                return;
-              }
-              navigate('/dashboard');
-            }}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: '#1e3a8a',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            Acceso Administrativo
-          </button>
-        </div>
-      </footer>
     </div>
   );
 }

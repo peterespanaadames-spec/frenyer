@@ -33,5 +33,7 @@
 - `.env.example` tiene marcadores `<TOOL>_API_KEY/_SECRET/_ENV` sin uso en el código.
 - `MobileHeader` muestra el nombre del negocio sin truncar: nombres largos parten en varias líneas.
 
-## Comandos
-- `npm run build`, `npm run lint`, `npm run test -- --run`, `npm run audit:tenant`.
+## Estado (2026-11-28, rediseño de la tienda pública)
+- **E-commerce** (`src/modules/shop/pages/ShopPage.tsx`): identidad amarilla (`#FFC93C`) en topbar, banda de rubros y píldora «Añadir al carrito»; franja compacta de negocio (RIF, tasa BCV, productos, rubros, WhatsApp); barra de resultados con conteo y orden; **panel lateral de filtros** (rubro por radio, marca, rango de precio, disponibilidad, destacados, limpiar) + hoja inferior en móvil; tarjeta con insignia «Destacado/Últimas unidades/Agotado», iconos circulares (favorito, compartir) y precio bimonetario. **Una sola barra de búsqueda** en el cintillo superior y la tasa BCV (Bs./USD) al lado del selector USD/VES. **Eliminada la barra inferior de datos de contacto** (nombre, RIF, dirección, correo, teléfono). Filtros, carrito, multi-tenant y configuración intactos; rubros reales del tenant.
+- **Migración** `0039_products_brand_featured.sql`: columnas `brand` e `is_featured` en `products` (aditiva e idempotente); `Product.isFeatured` y mapeo en la tienda.
+- **Verificación**: build OK, lint limpio, 13/13 tests; `/tienda/tienda-demo` carga 148 productos, 4 columnas en escritorio con sidebar, sin desbordes; filtros (marca, precio, stock, destacados) y «limpiar» probados.

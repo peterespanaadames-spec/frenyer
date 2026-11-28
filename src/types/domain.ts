@@ -34,6 +34,7 @@ export interface Product {
   minStock?: number;
   status: 'Activo' | 'Bajo stock' | 'Agotado';
   image_url?: string;
+  isFeatured?: boolean;
 }
 
 interface Customer {
