@@ -3662,42 +3662,6 @@ export function ShopPage() {
         </div>
       </header>
 
-      {/* 2. IDENTIDAD DEL NEGOCIO EN FORMATO FRANJA */}
-      <section className="cr-hero-section">
-        <div className="cr-store-strip">
-          <div className="cr-store-strip__identity">
-            <StoreBrandLogo logo={businessConfig.logo} businessName={businessConfig.businessName} size={40} />
-            <div style={{ minWidth: 0 }}>
-              <h1 className="cr-store-strip__name" title={businessConfig.businessName}>
-                {businessConfig.businessName}
-              </h1>
-              <p className="cr-store-strip__meta" title={`${businessConfig.address} · Tel: ${businessConfig.phone}`}>
-                RIF {businessConfig.rif} · {businessConfig.slogan || businessConfig.address} · Tel: {businessConfig.phone}
-              </p>
-            </div>
-          </div>
-
-          <div className="cr-store-strip__facts">
-            <span className="cr-fact" title="Tasa de referencia BCV">
-              <strong>Bs. {bcvRate.toFixed(2)}</strong> / USD
-            </span>
-            <span className="cr-fact">
-              <strong>{products.length}</strong> productos
-            </span>
-            <span className="cr-fact">
-              <strong>{systemCategories.length}</strong> rubros
-            </span>
-            <button
-              type="button"
-              className="cr-strip-cta"
-              onClick={() => handleOpenWhatsApp()}
-            >
-              <MessageCircle size={14} />
-              <span>WhatsApp</span>
-            </button>
-          </div>
-        </div>
-      </section>
 
 
       {/* 4. PASTILLAS DE FILTRO: CATEGORÍAS DINÁMICAS DEL NEGOCIO */}
