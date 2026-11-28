@@ -5,22 +5,33 @@
 - Trabajar sobre la rama abierta; no publicar ni sincronizar sin autorización explícita.
 
 ## Arquitectura, dominio y seguridad
-- ERP/POS bimonetario USD/VES, multi-tenant; respetar organización, sucursal activa, tasa histórica y redondeo a 2 decimales (`src/lib/inventory/units.ts` para decimales en KG/L/MTS).
-- `api/server.ts` usa `SERVICE_ROLE` en consultas y proxy; frontend nunca ejecuta SQL directo. Alma oculto.
-- Sesiones por cookie httpOnly, logout con revocación y cédula por proxy. Migraciones `0033`–`0037` aplicadas; pendiente en Supabase tras despliegue: `0031` (`parked_invoices`) y `0032` (RLS estricta).
-- Auditoría cross-tenant verificada con `npm run audit:tenant` y `npm run test:tenant-isolation`.
+- ERP/POS bimonetario USD/VES, multi-tenant; respetar organización, sucursal activa, tasa histórica y redondeo a 2 decimales (`src/lib/inventory/units.ts` para KG/L/MTS).
+- `api/server.ts` usa `SERVICE_ROLE` y proxy; el frontend nunca ejecuta SQL directo. Alma oculto.
+- Sesiones por cookie httpOnly, logout con revocación y cédula por proxy. Migraciones `0033`–`0037` aplicadas; pendiente de re-ejecutar `0038_slug_auto_generation.sql` y de aplicar `0031` (`parked_invoices`) y `0032` (RLS estricta).
+- Aislamiento cross-tenant: `npm run audit:tenant` (3 avisos conocidos) y `npm run test:tenant-isolation`.
 
 ## Diseño y adaptación móvil
-- Sistema antracita/amarillo en panel; componentes compartidos en `src/components/mobile/` y `Button` (Primary/Secondary/Danger/Ghost, radio 10px). Sin Tailwind: usar clases semánticas en `src/styles/globals.css`.
-- Todo código nuevo debe validarse para 320–430px, 768px y escritorio (`m-root`, sin desbordes horizontales ni targets <28px). No usar PowerShell `Set-Content` en `.tsx`.
+- Sistema antracita/amarillo; componentes compartidos en `src/components/mobile/` y `Button` (radio 10px). Sin Tailwind: clases semánticas en `src/styles/globals.css`.
+- Validar 320–430px, 768px y escritorio (`m-root`, sin desbordes, targets ≥28px). No usar PowerShell `Set-Content` en `.tsx`.
 
-## Cambios recientes (2026-11-27)
-- **Identidad del negocio y tienda multi-tenant configurables**:
-  - `api/server.ts`: `POST /api/business-profile/upload` sube logo (máx. 2 MB) y favicon (máx. 512 KB) por tenant a Supabase Storage (`tenant-assets/${orgId}/...`, con fallback local seguro y `GET /api/public/tenant-assets/:orgId/:fileName`); `PUT /api/business-profile` valida RIF, correo, teléfono, WhatsApp, dirección y URLs; `GET /api/public/config/:slug` y `/api/public/products/:slug` filtran estrictamente por `organization_id` y usan sucursales reales de la org. `POST /api/orders` resuelve `organization_id` desde sesión o `store_slug`.
-  - `src/lib/businessProfile.ts`: defaults (`Shop Frenyer`, `J-00000000-1`, `frenyer@correo.com`, `Barinas`, `+584120000000`, `+58412000000`), caché en `localStorage` aislado por `organizationId` (`frenyer_business_profile_<orgId>`), `uploadBusinessAsset`, y `applyBrandingToDocument` (actualiza `<title>` y `<link rel="icon">`).
-  - `src/modules/alma/pages/Config.tsx`: formulario «Identidad y datos fiscales» con carga por tenant activo, validación inline, feedback de estado y subida/reemplazo/eliminación de logo y favicon; sincroniza `Sidebar`, `DashboardLayout`, `MobileHeader`, comprobantes y tienda pública al instante.
-  - `src/modules/shop/pages/ShopPage.tsx`: tienda limpia 100% configurable desde el perfil del negocio (logo dinámico con fallback a iniciales, hero, metadatos, WhatsApp y footer sin textos fijos de demo), carrito aislado por slug (`frenyer_shop_cart_<slug>`), `AppExitGuard` compatible con carritos por tenant y `OrderTrackerModal` con contacto de la tienda activa.
-- **Login y rutas**: inicio en `/login` compactado en `100vh` para PC y centrado responsive; ruta `/tienda/:slug` resuelta dinámicamente desde `businessName`.
+## Estado (2026-11-28, cambios manuales del usuario verificados)
+- **Rutas**: `/` y `/login` muestran el login; `/tienda` = tienda legacy (org por defecto) y `/tienda/:slug` = tienda por tenant. `ProtectedRoute` redirige a `/login` (antes `/`).
+- **Identidad por tenant** (`src/lib/businessProfile.ts`): caché `frenyer_business_profile_<orgId>`, `slugify`, `getStoreSlug`, `withBusinessDefaults`, `applyBrandingToDocument` (título y favicon) y `uploadBusinessAsset` (base64 → API).
+- **API**: `POST /api/business-profile/upload` sube logo (2 MB) y favicon (512 KB) a Supabase Storage `tenant-assets/<orgId>/` con respaldo local `/api/public/tenant-assets/:orgId/:file`; `PUT /api/business-profile` valida nombre, RIF, correo, dirección, teléfono, WhatsApp y URLs; `GET /api/public/config[/:slug]` devuelve `organizationId`, `slug`, datos fiscales y sucursales reales; `findOrganizationBySlug` normaliza y resuelve por nombre; `POST /api/orders` resuelve la org por sesión → `store_slug` → `organization_id` → org por defecto.
+- **UI**: `Config.tsx` con «Identidad y datos fiscales» (validación inline, subida/reemplazo de logo y favicon); `Sidebar`, `DashboardLayout`, `MobileHeader`, `MobileMoreSheet` y `ShopPage` leen el perfil del tenant activo; los enlaces a tienda usan `/tienda/{slug}`; `AppExitGuard` cuenta carritos `frenyer_shop_cart*`; `OrderTrackerModal` acepta `businessProfile`.
+- **Login** (`src/pages/auth/LoginPage.tsx`): hero 56/44 con mockup interactivo (Dashboard con KPIs, Ventas Flash, Tienda), hero oculto <1024px y panel 100% con `maxWidth 440`; flujo welcome → login/registro; validación nativa y mensajes en español.
 
-## Comandos y verificación
-- `npm run build` / `compile_applet`, `npm run lint` / `lint_applet`, `npm run test -- --run` (`13 tests` en `src/lib/accounts/advances.test.ts`).
+## Verificación 2026-11-28
+- `npm run build` OK, `npm run lint` limpio, `npm run test -- --run` 13/13, `npm run audit:tenant` sin fugas nuevas.
+- En navegador: `/` y `/registro` renderizan; welcome → login y → registro; `/tienda/tienda-demo` carga 148 productos con título de marca; `/tienda` legacy carga la org por defecto; `/api/public/config/tienda-demo` 200 y slug inexistente 404.
+- Layout del login ampliado: formulario de 400 a 440 px y columnas 56/44; medido a 1296 px y simulado a 320 px sin desbordes.
+
+## Hallazgos abiertos (sin corregir; decisión del usuario)
+- Tras login/registro, los roles no internos navegan a `/`, que ahora es el login: quedan sin salida a la tienda (antes `/` era la tienda).
+- Un slug inexistente en `/tienda/:slug` cae en una tienda genérica vacía («Shop Frenyer») en vez de avisar «tienda no encontrada».
+- `POST /api/orders` acepta `organization_id` del cuerpo y cae en la org por defecto sin sesión ni slug: conviene exigir `store_slug`.
+- `.env.example` tiene marcadores `<TOOL>_API_KEY/_SECRET/_ENV` sin uso en el código.
+- `MobileHeader` muestra el nombre del negocio sin truncar: nombres largos parten en varias líneas.
+
+## Comandos
+- `npm run build`, `npm run lint`, `npm run test -- --run`, `npm run audit:tenant`.

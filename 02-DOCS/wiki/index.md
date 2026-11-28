@@ -22,6 +22,10 @@ Asistente inteligente corporativo: **Alma**, con acceso a datos solo por funcion
 | [portal-del-cliente.md](./portal-del-cliente.md) | Las 4 pantallas del ecommerce y su carga de datos individual. |
 | [operacion.md](./operacion.md) | Comandos, verificación, errores a evitar y publicación en GitHub. |
 
+## Cambios por fecha
+
+- [2026-11-28 — Identidad del negocio y tienda por tenant](./features/2026-11-28-identidad-negocio-y-tienda-por-tenant.md)
+
 ## Documentación hermana (en `docs/`, de origen del proyecto)
 
 - `docs/architecture/` — API, reglas de negocio, base de datos, seguridad.

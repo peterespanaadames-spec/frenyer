@@ -556,7 +556,7 @@ export function LoginPage() {
         <div
           style={{
             width: '100%',
-            maxWidth: 400,
+            maxWidth: 440,
             margin: '0 auto',
             display: 'flex',
             flexDirection: 'column',
@@ -855,8 +855,8 @@ export function LoginPage() {
         }
         @media (min-width: 1024px) {
           .auth-page-v2 { height: 100vh !important; min-height: 620px !important; overflow-y: auto !important; }
-          .auth-hero-col { width: 58% !important; height: 100% !important; border-right: 1px solid #F1F5F9; border-bottom: none !important; }
-          .auth-right-col { width: 42% !important; height: 100% !important; min-height: 0 !important; }
+          .auth-hero-col { width: 56% !important; height: 100% !important; border-right: 1px solid #F1F5F9; border-bottom: none !important; }
+          .auth-right-col { width: 44% !important; height: 100% !important; min-height: 0 !important; }
           .auth-float-card { margin-left: 8px !important; }
         }
         @media (max-width: 1023px) {
