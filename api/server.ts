@@ -706,7 +706,9 @@ async function resolveSessionUser(accessToken: string): Promise<{
   // Resolver la organizacion activa:
   // 1) Si el perfil tiene active_organization_id y el usuario es miembro de ella, usarla.
   // 2) Si no, usar la primera membresia por fecha de creacion (comportamiento actual).
-  // 3) Si no hay ninguna membresia, hacer backfill legacy a la org por defecto.
+  // 3) Si no hay ninguna membresia, provisionar una ORGANIZACION PERSONAL para el
+  //    usuario (aislamiento multi-tenant). Solo los correos internos de administracion
+  //    conservan el backfill a la organizacion por defecto.
   let membershipOrgId: string | null = null;
   let membershipRole: string | undefined = undefined;
 
@@ -719,23 +721,57 @@ async function resolveSessionUser(accessToken: string): Promise<{
     membershipOrgId = allMemberships[0].organization_id;
     membershipRole = allMemberships[0].role;
   } else if (!membershipOrgId && userData.user?.id) {
-    // Auto-backfill para usuarios legacy creados antes del modelo multi-tenant.
     try {
-      const { data: created } = await supabaseServer
-        .from('organization_members')
-        .insert({
-          organization_id: '00000000-0000-0000-0000-000000000001',
-          user_id: userData.user.id,
-          role: 'admin'
-        })
-        .select('organization_id, role')
-        .maybeSingle();
-      if (created?.organization_id) {
-        membershipOrgId = created.organization_id;
-        membershipRole = created.role;
+      if (isInternalAdminEmail) {
+        // Backfill legacy exclusivo para administradores internos del sistema.
+        const { data: created } = await supabaseServer
+          .from('organization_members')
+          .insert({
+            organization_id: '00000000-0000-0000-0000-000000000001',
+            user_id: userData.user.id,
+            role: 'admin'
+          })
+          .select('organization_id, role')
+          .maybeSingle();
+        if (created?.organization_id) {
+          membershipOrgId = created.organization_id;
+          membershipRole = created.role;
+        }
+      } else {
+        // Usuario sin membresia (legacy o alta sin trigger): crear su propia
+        // organización personal con slug propio en lugar de compartir la demo.
+        const meta = userData.user.user_metadata || {};
+        const orgName = String(
+          meta.company_name || meta.full_name || email.split('@')[0] || 'Mi organización'
+        ).trim().slice(0, 80) || 'Mi organización';
+        const slugBase = orgName.toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40) || 'tienda';
+        const slug = `${slugBase}-${Date.now().toString(36)}`;
+        const { data: createdOrg } = await supabaseServer
+          .from('organizations')
+          .insert({ name: orgName, slug })
+          .select('id')
+          .maybeSingle();
+        if (createdOrg?.id) {
+          const { data: created } = await supabaseServer
+            .from('organization_members')
+            .insert({
+              organization_id: createdOrg.id,
+              user_id: userData.user.id,
+              role: 'admin'
+            })
+            .select('organization_id, role')
+            .maybeSingle();
+          if (created?.organization_id) {
+            membershipOrgId = created.organization_id;
+            membershipRole = created.role;
+          }
+        }
       }
     } catch (backfillErr) {
-      console.warn('Aviso en backfill de organization_members:', backfillErr);
+      console.warn('Aviso en provisionamiento de organización del usuario:', backfillErr);
     }
   }
 
@@ -8299,19 +8335,29 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       ? queryRate
       : (lastCertifiedRate?.appliedRate || 1);
 
-    const [productsRes, salesRes, saleItemsRes, expensesRes, allReceivables, allPayables] = await Promise.all([
+    // 1) Ventas de la organización primero: sus ids delimitan los renglones (sale_items
+    //    no tiene columna organization_id, sin este filtro el top vendidos era global).
+    const salesRes = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?organization_id=eq.${encodeURIComponent(orgId)}&select=id,total_usd,status&order=created_at.desc&limit=200`
+    ).catch(() => ({ error: 'err', data: null }));
+    const orgSaleIds: string[] = (!salesRes.error && Array.isArray(salesRes.data))
+      ? salesRes.data
+          .filter((s: any) => s?.id && (!s.status || s.status === 'COMPLETADA'))
+          .map((s: any) => String(s.id))
+      : [];
+
+    const [productsRes, saleItemsRes, expensesRes, allReceivables, allPayables] = await Promise.all([
       (res.locals?.supabaseContext
         ? authenticatedSupabaseRestRequest(res, 'products?select=id,sku,name,stock,min_stock,cost_usd,price_usd&order=name.asc')
         : supabaseRestRequest('products?select=id,sku,name,stock,min_stock,cost_usd,price_usd&organization_id=eq.00000000-0000-0000-0000-000000000001&order=name.asc')
       ).catch(() => ({ error: 'err', data: null })),
-      authenticatedSupabaseRestRequest(
-        res,
-        `sales?organization_id=eq.${encodeURIComponent(orgId)}&select=id,total_usd,status&order=created_at.desc&limit=200`
-      ).catch(() => ({ error: 'err', data: null })),
-      authenticatedSupabaseRestRequest(
-        res,
-        'sale_items?select=sale_id,sku,name,quantity&limit=2000'
-      ).catch(() => ({ error: 'err', data: null })),
+      orgSaleIds.length > 0
+        ? authenticatedSupabaseRestRequest(
+            res,
+            `sale_items?select=sale_id,sku,name,quantity&sale_id=in.(${orgSaleIds.join(',')})&limit=2000`
+          ).catch(() => ({ error: 'err', data: null }))
+        : Promise.resolve({ error: null, data: [] as any[] }),
       authenticatedSupabaseRestRequest(
         res,
         `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate`
@@ -8320,9 +8366,12 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       fetchReconciledAccountsPayable(orgId).catch(() => loadPersistedPayables(orgId))
     ]);
 
-    const rawProducts = (!productsRes.error && Array.isArray(productsRes.data) && productsRes.data.length > 0)
+    // Catálogo demo SOLO como último recurso cuando Supabase falló (error de red/5xx).
+    // Si la organización responde con una lista vacía, el tenant realmente no tiene
+    // productos: nunca se rellena con datos de otra empresa.
+    const rawProducts = (!productsRes.error && Array.isArray(productsRes.data))
       ? productsRes.data
-      : DEFAULT_CATALOG_PRODUCTS;
+      : (productsRes.error ? DEFAULT_CATALOG_PRODUCTS : []);
     const prodDedup = new Map<string, any>();
     for (const p of rawProducts) {
       if (p?.sku && !prodDedup.has(p.sku)) prodDedup.set(p.sku, p);

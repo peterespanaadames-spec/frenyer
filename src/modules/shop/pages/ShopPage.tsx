@@ -183,6 +183,7 @@ export function ShopPage() {
   // --- STATE: CATALOG & CONFIG ---
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [storeNotFound, setStoreNotFound] = useState(false);
   const [businessConfig, setBusinessConfig] = useState<PublicBusinessConfig>(() => {
     const baseProfile = urlSlug ? DEFAULT_BUSINESS_PROFILE : withBusinessDefaults(getBusinessProfile());
     return {
@@ -650,15 +651,33 @@ export function ShopPage() {
     const initData = async () => {
       setIsLoading(true);
       try {
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 8000));
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 30000));
+        // La config por slug distingue 404 (tienda inexistente) de un fallo transitorio.
+        const configPromise = urlSlug
+          ? fetch(`/api/public/config/${encodeURIComponent(urlSlug)}`)
+              .then(async (r) => {
+                if (r.status === 404) return { notFound: true as const };
+                if (!r.ok) return null;
+                const json = await r.json().catch(() => null);
+                return json?.success && json?.data ? json.data : null;
+              })
+              .catch(() => null)
+          : fetchPublicConfigFromApi().catch(() => null);
         const dataPromise = Promise.all([
           urlSlug ? fetchPublicProductsFromSupabase(urlSlug).catch(() => []) : fetchProductsFromSupabase().catch(() => []),
-          urlSlug ? fetchPublicConfigFromApi(urlSlug).catch(() => null) : fetchPublicConfigFromApi().catch(() => null),
+          configPromise,
           fetch('/api/bcv/rates').then(r => r.json()).catch(() => null)
         ]);
 
         const [dbProds, cfg, bcvRes] = await Promise.race([dataPromise, timeoutPromise]) as any;
         if (!alive) return;
+
+        if (cfg && (cfg as any).notFound) {
+          setStoreNotFound(true);
+          setProducts([]);
+          return;
+        }
+        setStoreNotFound(false);
 
         let effectiveBcv = bcvRate;
         if (bcvRes) {
@@ -3784,6 +3803,33 @@ export function ShopPage() {
         {isLoading ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
             Cargando catálogo de {businessConfig.businessName}...
+          </div>
+        ) : storeNotFound ? (
+          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b', border: '1px dashed #e2e8f0', borderRadius: 16 }}>
+            <Package size={44} style={{ color: '#cbd5e1', margin: '0 auto 12px' }} />
+            <h3 style={{ margin: '0 0 6px', color: '#0f172a', fontSize: 16 }}>Tienda no encontrada</h3>
+            <p style={{ fontSize: 13, margin: 0 }}>
+              No existe ninguna tienda publicada con la dirección
+              <strong> «{urlSlug}» </strong>
+              verifica el enlace o vuelve a la página principal.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              style={{
+                marginTop: 16,
+                padding: '10px 22px',
+                borderRadius: 999,
+                background: '#111827',
+                color: '#fff',
+                border: 'none',
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: 13
+              }}
+            >
+              Ir a la tienda principal
+            </button>
           </div>
         ) : filteredProducts.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b', border: '1px dashed #e2e8f0', borderRadius: 16 }}>
