@@ -116,6 +116,9 @@ export function Accounts() {
   const [activeSection, setActiveSection] = useState<'cobrar' | 'anticipos'>(() =>
     location.pathname.includes('anticipos') ? 'anticipos' : 'cobrar'
   );
+  useEffect(() => {
+    setActiveSection(location.pathname.includes('anticipos') ? 'anticipos' : 'cobrar');
+  }, [location.pathname]);
   const [advanceBalances, setAdvanceBalances] = useState<AdvanceBalances>({ byId: {}, byName: {}, total: 0 });
 
   // Grouped vs Flat view toggle
@@ -901,7 +904,7 @@ export function Accounts() {
       >
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
-            Cuentas por cobrar
+            {activeSection === 'anticipos' ? 'Anticipos de clientes' : 'Cuentas por cobrar'}
           </h1>
 
         </div>
