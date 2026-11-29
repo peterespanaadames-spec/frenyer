@@ -1019,27 +1019,7 @@ export function Accounts() {
         )}
       </div>
 
-      {/* Pestañas: cartera por cobrar vs anticipos a favor del cliente */}
-      <div className="adv-tabs">
-        <button
-          type="button"
-          className={activeSection === 'cobrar' ? 'adv-tab is-active' : 'adv-tab'}
-          onClick={() => setActiveSection('cobrar')}
-        >
-          <Receipt size={14} /> Cuentas por cobrar
-        </button>
-        <button
-          type="button"
-          className={activeSection === 'anticipos' ? 'adv-tab is-active' : 'adv-tab'}
-          onClick={() => setActiveSection('anticipos')}
-        >
-          <Banknote size={14} /> Anticipos de clientes
-          {advanceBalances.total > 0.005 && (
-            <span className="adv-tab-badge">{formatUSD(advanceBalances.total, '$ ')}</span>
-          )}
-        </button>
-      </div>
-
+      {/* Contenido: solo la sección correspondiente a la ruta (sin pestañas cruzadas) */}
       {activeSection === 'anticipos' ? (
         <CustomerAdvancesPanel
           bankAccounts={bankAccounts}
