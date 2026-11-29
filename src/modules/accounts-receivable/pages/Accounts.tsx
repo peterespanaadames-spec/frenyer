@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -111,7 +112,10 @@ export function Accounts() {
   const [selectedAccount, setSelectedAccount] = useState<ReceivableRecord | null>(null);
 
   // Sección activa: cartera por cobrar o anticipos de clientes.
-  const [activeSection, setActiveSection] = useState<'cobrar' | 'anticipos'>('cobrar');
+  const location = useLocation();
+  const [activeSection, setActiveSection] = useState<'cobrar' | 'anticipos'>(() =>
+    location.pathname.includes('anticipos') ? 'anticipos' : 'cobrar'
+  );
   const [advanceBalances, setAdvanceBalances] = useState<AdvanceBalances>({ byId: {}, byName: {}, total: 0 });
 
   // Grouped vs Flat view toggle

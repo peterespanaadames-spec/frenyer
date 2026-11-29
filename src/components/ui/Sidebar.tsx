@@ -146,6 +146,7 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
       permissionKey: 'finanzas',
       children: [
         { label: 'Cuentas bancarias', icon: Building, to: '/cuentas/bancos' },
+        { label: 'Anticipo de clientes', icon: Banknote, to: '/cuentas/anticipos' },
         { label: 'Cuentas por cobrar', icon: Receipt, to: '/cuentas/cobrar' },
         { label: 'Cuentas por pagar', icon: CreditCard, to: '/cuentas/pagar' },
         { label: 'Reporte de cuentas', icon: FileSpreadsheet, to: '/cuentas/reporte' },

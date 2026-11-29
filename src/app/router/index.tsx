@@ -28,6 +28,7 @@ export const router = createBrowserRouter([
       { path: 'cuentas/caja', lazy: lazyRoute(() => import('../../modules/finance/pages/Cash').then(m => ({ Component: m.CashPage }))) },
       { path: 'cuentas/bancos', lazy: lazyRoute(() => import('../../modules/finance/pages/BankAccounts').then(m => ({ Component: m.BankAccountsPage }))) },
       { path: 'cuentas/cobrar', lazy: lazyRoute(() => import('../../modules/accounts-receivable/pages/Accounts').then(m => ({ Component: m.Accounts }))) },
+{ path: 'cuentas/anticipos', lazy: lazyRoute(() => import('../../modules/accounts-receivable/pages/Accounts').then(m => ({ Component: m.Accounts }))) },
       { path: 'cuentas/pagar', lazy: lazyRoute(() => import('../../modules/finance/pages/AccountsPayable').then(m => ({ Component: m.AccountsPayable }))) },
       { path: 'cuentas/reporte', lazy: lazyRoute(() => import('../../modules/finance/pages/AccountsReport').then(m => ({ Component: m.AccountsReportPage }))) },
       { path: 'gastos', lazy: lazyRoute(() => import('../../modules/finance/pages/Expenses').then(m => ({ Component: m.ExpensesPage }))) },

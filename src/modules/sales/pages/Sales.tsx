@@ -201,7 +201,7 @@ export function Sales() {
   const [customerSearch, setCustomerSearch] = useState('');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const [clientRif, setClientRif] = useState('');
-  const [clientName, setClientName] = useState('Consumidor final');
+  const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientAddress, setClientAddress] = useState('');
@@ -693,6 +693,13 @@ export function Sales() {
 
   const clearCart = () => {
     setCart([]);
+    setClientRif('');
+    setClientName('');
+    setClientPhone('');
+    setClientEmail('');
+    setClientAddress('');
+    setCustomerSearch('');
+    setIsCustomerDropdownOpen(false);
   };
 
   // Add free item
@@ -1264,13 +1271,19 @@ export function Sales() {
         paymentMethod: paymentMethodLabel
       });
 
-      // Reset cart and checkout
+// Reset cart and checkout
       setCart([]);
       setCheckoutStep(null);
       setHasInitialCapitalDownPayment(false);
       setInitialCapitalAmountUSD('');
       setInitialCapitalAmountVES('');
       setInitialCapitalReference('');
+      setClientRif('');
+      setClientName('');
+      setClientPhone('');
+      setClientEmail('');
+      setClientAddress('');
+      setCustomerSearch('');
       showToast(
         bankMovementErrors.length > 0
           ? `La venta se registró, pero falló un movimiento bancario: ${bankMovementErrors[0]}`
@@ -1473,7 +1486,7 @@ export function Sales() {
                 className="pos-products-grid"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
                   gap: 12
                 }}
               >
@@ -1926,6 +1939,22 @@ export function Sales() {
                     onFocus={() => setIsCustomerDropdownOpen(true)}
                     style={{ width: '100%', fontWeight: 700, fontSize: 13, color: '#111827' }}
                   />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClientName('Consumidor final');
+                      setClientRif('');
+                      setClientPhone('');
+                      setClientEmail('');
+                      setClientAddress('');
+                      setCustomerSearch('');
+                      setIsCustomerDropdownOpen(false);
+                      showToast('Cliente asignado: Consumidor Final');
+                    }}
+                    style={{ height: 40, padding: '0 12px', borderRadius: 8, border: `1px solid ${PAYMENT_PALETTE.border}`, background: PAYMENT_PALETTE.canvas, fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                  >
+                    Consumidor Final
+                  </button>
                 </div>
               </div>
 

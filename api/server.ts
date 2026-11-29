@@ -6897,26 +6897,8 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       const payIns = await authenticatedSupabaseRestRequest(res, 'payments', { method: 'POST', body: paymentsPayload });
       if (payIns.error) {
         warnings.push(`Los pagos no fueron registrados en tesorería: ${payIns.error}`);
-      } else {
-        // 5. Abonar saldos en cuentas bancarias registradas
-        for (const p of paymentInputs) {
-          const bankId = p.bank_account_id;
-          if (!isValidUuid(bankId)) continue;
-          try {
-            const accRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?select=id,balance,currency&id=eq.${encodeURIComponent(bankId)}&limit=1`);
-            const accRow = Array.isArray(accRes.data) && accRes.data.length > 0 ? accRes.data[0] : null;
-            if (accRow) {
-              const addAmount = accRow.currency === 'VES' ? roundMoney(p.amount_ves) : roundMoney(p.amount_usd);
-              await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bankId)}`, {
-                method: 'PATCH',
-                body: { balance: roundMoney((Number(accRow.balance) || 0) + addAmount) }
-              });
-            }
-          } catch (err: any) {
-            warnings.push(`No se abonó la cuenta bancaria ${bankId}: ${err?.message || 'error'}`);
-          }
-        }
-      }
+      // El abono a la cuenta bancaria y el movimiento bancario se realizan desde el cliente
+      // vía /api/bank-movements (evita duplicar el saldo).
     }
 
     // 6. Descuento de inventario y kárdex de movimientos
