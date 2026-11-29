@@ -19,12 +19,13 @@
 - **Identidad por tenant** (`src/lib/businessProfile.ts`): caché `frenyer_business_profile_<orgId>`, `slugify`, `getStoreSlug`, `withBusinessDefaults`, `applyBrandingToDocument` (título y favicon) y `uploadBusinessAsset` (base64 → API).
 - **API**: `POST /api/business-profile/upload` sube logo (2 MB) y favicon (512 KB) a Supabase Storage `tenant-assets/<orgId>/` con respaldo local `/api/public/tenant-assets/:orgId/:file`; `PUT /api/business-profile` valida nombre, RIF, correo, dirección, teléfono, WhatsApp y URLs; `GET /api/public/config[/:slug]` devuelve `organizationId`, `slug`, datos fiscales y sucursales reales; `findOrganizationBySlug` normaliza y resuelve por nombre; `POST /api/orders` resuelve la org por sesión → `store_slug` → `organization_id` → org por defecto.
 - **UI**: `Config.tsx` con «Identidad y datos fiscales» (validación inline, subida/reemplazo de logo y favicon); `Sidebar`, `DashboardLayout`, `MobileHeader`, `MobileMoreSheet` y `ShopPage` leen el perfil del tenant activo; los enlaces a tienda usan `/tienda/{slug}`; `AppExitGuard` cuenta carritos `frenyer_shop_cart*`; `OrderTrackerModal` acepta `businessProfile`.
-- **Login** (`src/pages/auth/LoginPage.tsx`): hero 56/44 con mockup interactivo (Dashboard con KPIs, Ventas Flash, Tienda), hero oculto <1024px y panel 100% con `maxWidth 440`; flujo welcome → login/registro; validación nativa y mensajes en español.
+- **Login** (`src/pages/auth/LoginPage.tsx`): hero 56/44 con mockup interactivo (Dashboard con KPIs, Ventas Flash, Tienda), hero oculto <1024px y panel 100% con `maxWidth 440`; flujo welcome → login/registro; validación nativa y mensajes en español. **Hero ampliado**: tipografías y paddings con `clamp()` (título `clamp(27px,3vw,42px)`), 3 pilares y mockup con textos más grandes, contenedor `maxWidth 740` centrado con `margin: auto` (no recorta al desbordar) y `overflow-y: auto` en el hero ≥1024px con scrollbar fino.
 
 ## Verificación 2026-11-28
 - `npm run build` OK, `npm run lint` limpio, `npm run test -- --run` 13/13, `npm run audit:tenant` sin fugas nuevas.
 - En navegador: `/` y `/registro` renderizan; welcome → login y → registro; `/tienda/tienda-demo` carga 148 productos con título de marca; `/tienda` legacy carga la org por defecto; `/api/public/config/tienda-demo` 200 y slug inexistente 404.
 - Layout del login ampliado: formulario de 400 a 440 px y columnas 56/44; medido a 1296 px y simulado a 320 px sin desbordes.
+- Login hero ampliado (66 ediciones): verificado por iframe simulado a 1296/1024/768/430/320 px → sin `scrollWidth` desbordado, hero visible ≥1024 sin recorte vertical (`scrollHeight ≤ clientHeight` a 900 px de alto) y captura visual correcta.
 
 ## Hallazgos abiertos (sin corregir; decisión del usuario)
 - Tras login/registro, los roles no internos navegan a `/`, que ahora es el login: quedan sin salida a la tienda (antes `/` era la tienda).

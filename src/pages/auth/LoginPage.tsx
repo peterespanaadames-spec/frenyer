@@ -183,7 +183,7 @@ export function LoginPage() {
           width: '100%',
           background:
             'radial-gradient(circle at 0% 0%, rgba(253,224,71,0.62) 0%, rgba(254,240,138,0.42) 28%, rgba(254,249,195,0.25) 52%, rgba(255,255,255,0.95) 82%, #FFFFFF 100%), linear-gradient(135deg, #FEF08A 0%, #FEF9C3 35%, #FEFCE8 65%, #FFFFFF 100%)',
-          padding: '20px 32px',
+          padding: 'clamp(20px, 4vh, 44px) clamp(24px, 3vw, 48px)',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
@@ -194,11 +194,11 @@ export function LoginPage() {
         <div
           style={{
             width: '100%',
-            maxWidth: 660,
-            margin: '0 auto',
+            maxWidth: 740,
+            margin: 'auto',
             display: 'flex',
             flexDirection: 'column',
-            gap: 14,
+            gap: 'clamp(14px, 1.7vw, 22px)',
             zIndex: 10
           }}
         >
@@ -208,29 +208,29 @@ export function LoginPage() {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 7,
-                padding: '4px 11px',
+                gap: 8,
+                padding: '6px 15px',
                 borderRadius: 9999,
                 background: 'rgba(255,255,255,0.92)',
                 border: '1px solid rgba(226,232,240,0.9)',
                 boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-                marginBottom: 10
+                marginBottom: 12
               }}
             >
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981', animation: 'pulse 2s infinite' }} />
-              <span style={{ fontSize: 11, fontWeight: 600, color: '#374151', letterSpacing: '0.02em' }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', animation: 'pulse 2s infinite' }} />
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', letterSpacing: '0.02em' }}>
                 ERP + Punto de Venta + Tienda Online
               </span>
             </div>
 
             <h1
               style={{
-                fontSize: 'clamp(24px, 2.5vw, 34px)',
+                fontSize: 'clamp(27px, 3vw, 42px)',
                 fontWeight: 800,
                 color: C.zinc900,
                 letterSpacing: '-0.025em',
-                lineHeight: 1.15,
-                margin: '0 0 8px 0'
+                lineHeight: 1.18,
+                margin: '0 0 10px 0'
               }}
             >
               Tu sistema de{' '}
@@ -239,8 +239,8 @@ export function LoginPage() {
                   display: 'inline-block',
                   background: C.gold,
                   color: C.zinc900,
-                  padding: '1px 11px',
-                  borderRadius: 10,
+                  padding: '2px 13px',
+                  borderRadius: 12,
                   border: '1px solid rgba(250,204,21,0.6)',
                   boxShadow: '0 1px 2px rgba(15,23,42,0.04)'
                 }}
@@ -250,37 +250,37 @@ export function LoginPage() {
               y gestión total
             </h1>
 
-            <p style={{ color: '#475569', fontSize: 13.5, lineHeight: 1.45, margin: 0, maxWidth: 560 }}>
+            <p style={{ color: '#475569', fontSize: 'clamp(14px, 1.15vw, 16.5px)', lineHeight: 1.6, margin: 0, maxWidth: 680 }}>
               Digitaliza tu negocio con <strong style={{ fontWeight: 600, color: C.zinc900 }}>Frenyer</strong>. Controla Ventas Flash, inventario multimoneda{' '}
               <span style={{ fontWeight: 600, color: '#1F2937' }}>(Bs. / USD)</span>, cuentas por cobrar y tu propia tienda online desde cualquier dispositivo.
             </p>
           </div>
 
           {/* 3 Pilares en una fila compacta */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
             {[
-              { icon: <Zap size={14} />, title: 'Ventas Flash & POS', desc: 'Facturación rápida sincronizada con tu tienda.', bg: C.zinc900, fg: '#FACC15', border: 'none' },
-              { icon: <Coins size={14} />, title: 'Multimoneda Bs. / USD', desc: 'Conversión automática con tasa diaria.', bg: C.goldSoft, fg: C.zinc900, border: '1px solid #FDE047' },
-              { icon: <BarChart3 size={14} />, title: 'Control en Tiempo Real', desc: 'Alertas de stock, utilidades y cobranzas.', bg: '#D1FAE5', fg: '#047857', border: '1px solid #A7F3D0' }
+              { icon: <Zap size={17} />, title: 'Ventas Flash & POS', desc: 'Facturación rápida sincronizada con tu tienda.', bg: C.zinc900, fg: '#FACC15', border: 'none' },
+              { icon: <Coins size={17} />, title: 'Multimoneda Bs. / USD', desc: 'Conversión automática con tasa diaria.', bg: C.goldSoft, fg: C.zinc900, border: '1px solid #FDE047' },
+              { icon: <BarChart3 size={17} />, title: 'Control en Tiempo Real', desc: 'Alertas de stock, utilidades y cobranzas.', bg: '#D1FAE5', fg: '#047857', border: '1px solid #A7F3D0' }
             ].map((p, i) => (
               <div
                 key={i}
                 style={{
                   display: 'flex',
                   alignItems: 'flex-start',
-                  gap: 8,
-                  background: 'rgba(255,255,255,0.85)',
+                  gap: 11,
+                  background: 'rgba(255,255,255,0.9)',
                   backdropFilter: 'blur(4px)',
-                  padding: '9px 10px',
-                  borderRadius: 10,
+                  padding: '13px 14px',
+                  borderRadius: 12,
                   border: '1px solid rgba(226,232,240,0.85)'
                 }}
               >
                 <div
                   style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 7,
+                    width: 34,
+                    height: 34,
+                    borderRadius: 9,
                     background: p.bg,
                     color: p.fg,
                     border: p.border,
@@ -294,8 +294,8 @@ export function LoginPage() {
                   {p.icon}
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <p style={{ fontSize: 11.5, fontWeight: 700, color: C.zinc900, lineHeight: 1.25, margin: 0 }}>{p.title}</p>
-                  <p style={{ fontSize: 10.5, color: '#64748B', margin: '2px 0 0 0', lineHeight: 1.25 }}>{p.desc}</p>
+                  <p style={{ fontSize: 13.5, fontWeight: 700, color: C.zinc900, lineHeight: 1.3, margin: 0 }}>{p.title}</p>
+                  <p style={{ fontSize: 12, color: '#64748B', margin: '3px 0 0 0', lineHeight: 1.35 }}>{p.desc}</p>
                 </div>
               </div>
             ))}
@@ -303,18 +303,18 @@ export function LoginPage() {
 
           {/* Mockup interactivo compacto */}
           <div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-              <span style={{ fontSize: 11.5, fontWeight: 600, color: '#64748B' }}>Explora la interfaz real de Frenyer:</span>
-              <div style={{ display: 'inline-flex', padding: 3, borderRadius: 9, background: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#475569' }}>Explora la interfaz real de Frenyer:</span>
+              <div style={{ display: 'inline-flex', padding: 4, borderRadius: 10, background: '#FFFFFF', border: '1px solid #E2E8F0' }}>
                 {(['dashboard', 'ventas', 'tienda'] as const).map((v) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => setPreview(v)}
                     style={{
-                      padding: '3px 10px',
-                      borderRadius: 7,
-                      fontSize: 11,
+                      padding: '5px 13px',
+                      borderRadius: 8,
+                      fontSize: 12,
                       fontWeight: 600,
                       border: 'none',
                       cursor: 'pointer',
@@ -329,29 +329,29 @@ export function LoginPage() {
               </div>
             </div>
 
-            <div style={{ background: '#FFFFFF', borderRadius: 12, boxShadow: '0 18px 40px -12px rgba(15,23,42,0.14), 0 0 0 1px rgba(226,232,240,0.9)', overflow: 'hidden' }}>
-              <div style={{ background: 'rgba(248,250,252,0.9)', borderBottom: '1px solid rgba(226,232,240,0.8)', padding: '6px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ background: '#FFFFFF', borderRadius: 14, boxShadow: '0 22px 48px -12px rgba(15,23,42,0.18), 0 0 0 1px rgba(226,232,240,0.9)', overflow: 'hidden' }}>
+              <div style={{ background: 'rgba(248,250,252,0.9)', borderBottom: '1px solid rgba(226,232,240,0.8)', padding: '8px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'rgba(248,113,113,0.85)' }} />
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'rgba(251,191,36,0.85)' }} />
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'rgba(52,211,153,0.85)' }} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 9999, fontSize: 10, fontWeight: 700, background: C.goldSoft, color: C.zinc900, border: '1px solid rgba(253,224,71,0.8)' }}>Bs. 926.36</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 9999, fontSize: 10, fontWeight: 500, background: '#FFFFFF', color: '#334155', border: '1px solid #E2E8F0' }}>Tienda Online</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 9999, fontSize: 11, fontWeight: 700, background: C.goldSoft, color: C.zinc900, border: '1px solid rgba(253,224,71,0.8)' }}>Bs. 926.36</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 9999, fontSize: 11, fontWeight: 500, background: '#FFFFFF', color: '#334155', border: '1px solid #E2E8F0' }}>Tienda Online</span>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', height: 205, background: '#F8FAFC' }}>
-                <aside style={{ width: 112, background: '#FFFFFF', borderRight: '1px solid rgba(226,232,240,0.8)', padding: '8px 7px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flexShrink: 0 }}>
+              <div style={{ display: 'flex', height: 'clamp(205px, 26vh, 268px)', background: '#F8FAFC' }}>
+                <aside style={{ width: 136, background: '#FFFFFF', borderRight: '1px solid rgba(226,232,240,0.8)', padding: '10px 9px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flexShrink: 0 }}>
                   <div>
                     <div style={{ padding: '0 4px 6px', marginBottom: 5, borderBottom: '1px solid #F1F5F9' }}>
-                      <span style={{ fontWeight: 800, fontSize: 12, letterSpacing: '-0.02em', color: C.zinc900 }}>
+                      <span style={{ fontWeight: 800, fontSize: 13.5, letterSpacing: '-0.02em', color: C.zinc900 }}>
                         Frenyer<span style={{ display: 'inline-block', width: 5, height: 5, borderRadius: '50%', background: C.gold, marginLeft: 3, verticalAlign: 'middle' }} />
                       </span>
                     </div>
-                    <p style={{ padding: '0 4px', fontSize: 7.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#94A3B8', margin: '0 0 4px 0' }}>Principal</p>
-                    <nav style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 500 }}>
+                    <p style={{ padding: '0 4px', fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#94A3B8', margin: '0 0 4px 0' }}>Principal</p>
+                    <nav style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5, fontWeight: 500 }}>
                       {[
                         { id: 'dashboard', label: 'Dashboard' },
                         { id: 'ventas', label: 'Ventas Flash' },
@@ -365,9 +365,9 @@ export function LoginPage() {
                             width: '100%',
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 6,
-                            padding: '4px 6px',
-                            borderRadius: 6,
+                            gap: 7,
+                            padding: '6px 8px',
+                            borderRadius: 7,
                             border: 'none',
                             cursor: 'pointer',
                             background: preview === item.id ? C.zinc900 : 'transparent',
@@ -383,42 +383,42 @@ export function LoginPage() {
                     </nav>
                   </div>
                   <div style={{ borderTop: '1px solid #F1F5F9', padding: '5px 4px 0' }}>
-                    <div style={{ fontSize: 8.5, fontWeight: 700, color: C.zinc900 }}>Frenyer<span style={{ color: C.gold }}>•</span></div>
-                    <div style={{ fontSize: 7.5, color: '#94A3B8' }}>Bs. / USD Sincronizado</div>
+                    <div style={{ fontSize: 9.5, fontWeight: 700, color: C.zinc900 }}>Frenyer<span style={{ color: C.gold }}>•</span></div>
+                    <div style={{ fontSize: 8.5, color: '#94A3B8' }}>Bs. / USD Sincronizado</div>
                   </div>
                 </aside>
 
-                <div style={{ flex: 1, padding: 9, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                <div style={{ flex: 1, padding: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                   {preview === 'dashboard' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, animation: 'fadeInUp 0.3s cubic-bezier(0.16,1,0.3,1) forwards' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7, animation: 'fadeInUp 0.3s cubic-bezier(0.16,1,0.3,1) forwards' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>
-                          <h3 style={{ fontSize: 10.5, fontWeight: 800, color: C.zinc900, margin: 0 }}>Resumen operativo</h3>
-                          <p style={{ fontSize: 7.5, color: '#64748B', margin: 0 }}>Indicadores clave de tu organización.</p>
+                          <h3 style={{ fontSize: 12, fontWeight: 800, color: C.zinc900, margin: 0 }}>Resumen operativo</h3>
+                          <p style={{ fontSize: 9, color: '#64748B', margin: 0 }}>Indicadores clave de tu organización.</p>
                         </div>
-                        <span style={{ fontSize: 7.5, fontWeight: 600, padding: '2px 6px', borderRadius: 5, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0' }}>● En línea</span>
+                        <span style={{ fontSize: 8.5, fontWeight: 600, padding: '3px 7px', borderRadius: 5, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0' }}>● En línea</span>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 7 }}>
                         {[
                           { label: 'Ventas (7 días)', value: '$373.61', color: '#059669', sub: 'Recibos' },
                           { label: 'Utilidad Mes', value: '$1,240.80', color: C.zinc900, sub: '+18.4%', subColor: '#059669' },
                           { label: 'Inventario', value: '63.054', color: C.zinc900, sub: 'En almacén' },
                           { label: 'Bajo mínimo', value: '37', color: '#EF4444', sub: 'Reponer' }
                         ].map((k, i) => (
-                          <div key={i} style={{ background: '#FFFFFF', padding: '5px 6px', borderRadius: 6, border: '1px solid rgba(226,232,240,0.85)' }}>
-                            <p style={{ fontSize: 7, fontWeight: 600, color: '#64748B', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{k.label}</p>
-                            <p style={{ fontSize: 11, fontWeight: 800, color: k.color, margin: '1px 0 0 0' }}>{k.value}</p>
-                            <p style={{ fontSize: 6.5, color: k.subColor || '#94A3B8', margin: '1px 0 0 0', fontWeight: k.subColor ? 600 : 400 }}>{k.sub}</p>
+                          <div key={i} style={{ background: '#FFFFFF', padding: '7px 8px', borderRadius: 6, border: '1px solid rgba(226,232,240,0.85)' }}>
+                            <p style={{ fontSize: 8.5, fontWeight: 600, color: '#64748B', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{k.label}</p>
+                            <p style={{ fontSize: 13, fontWeight: 800, color: k.color, margin: '1px 0 0 0' }}>{k.value}</p>
+                            <p style={{ fontSize: 7.5, color: k.subColor || '#94A3B8', margin: '1px 0 0 0', fontWeight: k.subColor ? 600 : 400 }}>{k.sub}</p>
                           </div>
                         ))}
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-                        <div style={{ background: '#FFFFFF', padding: '5px 7px', borderRadius: 6, border: '1px solid rgba(226,232,240,0.85)' }}>
-                          <p style={{ fontSize: 8.5, fontWeight: 700, color: C.zinc900, margin: '0 0 3px 0' }}>Top productos más vendidos</p>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                        <div style={{ background: '#FFFFFF', padding: '7px 9px', borderRadius: 7, border: '1px solid rgba(226,232,240,0.85)' }}>
+                          <p style={{ fontSize: 10, fontWeight: 700, color: C.zinc900, margin: '0 0 4px 0' }}>Top productos más vendidos</p>
                           {['Multi examen — 85 uds.', 'IMPRESION B/NEGRO — 65 uds.', 'Copias carta — 54 uds.'].map((t, i) => (
-                            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 0', borderBottom: i < 2 ? '1px solid #F1F5F9' : 'none', fontSize: 7.5 }}>
+                            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '3px 0', borderBottom: i < 2 ? '1px solid #F1F5F9' : 'none', fontSize: 8.5 }}>
                               <span style={{ fontWeight: 500, color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingRight: 3 }}>{t.split(' — ')[0]}</span>
-                              <span style={{ padding: '1px 4px', borderRadius: 9999, background: C.zinc900, color: '#FFFFFF', fontWeight: 700, fontSize: 6.5, flexShrink: 0 }}>{t.split(' — ')[1]}</span>
+                              <span style={{ padding: '1px 4px', borderRadius: 9999, background: C.zinc900, color: '#FFFFFF', fontWeight: 700, fontSize: 7.5, flexShrink: 0 }}>{t.split(' — ')[1]}</span>
                             </div>
                           ))}
                         </div>
@@ -436,38 +436,38 @@ export function LoginPage() {
                   )}
 
                   {preview === 'ventas' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, animation: 'fadeInUp 0.3s cubic-bezier(0.16,1,0.3,1) forwards' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, animation: 'fadeInUp 0.3s cubic-bezier(0.16,1,0.3,1) forwards' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>
                           <h3 style={{ fontSize: 10.5, fontWeight: 800, color: C.zinc900, margin: 0 }}>Ventas Flash — Caja Rápida</h3>
                           <p style={{ fontSize: 7.5, color: '#64748B', margin: 0 }}>Cobra en USD o Bolívares al instante.</p>
                         </div>
-                        <span style={{ padding: '2px 6px', borderRadius: 5, background: C.goldSoft, color: C.zinc900, fontWeight: 700, fontSize: 7.5 }}>1 USD = 926.36 Bs.</span>
+                        <span style={{ padding: '3px 7px', borderRadius: 5, background: C.goldSoft, color: C.zinc900, fontWeight: 700, fontSize: 8.5 }}>1 USD = 926.36 Bs.</span>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 6, alignItems: 'stretch' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 8, alignItems: 'stretch' }}>
                         <div style={{ background: '#FFFFFF', padding: 6, borderRadius: 7, border: '1px solid rgba(226,232,240,0.85)', display: 'flex', flexDirection: 'column', gap: 4 }}>
                           {[
                             { name: 'Kit Embobinado 5 Cables', disp: 'Disp: 24 uds • SKU-104', price: '$14.50' },
                             { name: 'Caucho 90-90-18 Reforzado', disp: 'Disp: 12 uds • SKU-209', price: '$38.00' },
                             { name: 'Resma Papel Carta 500h', disp: 'Disp: 90 uds • SKU-012', price: '$5.20' }
                           ].map((p, i) => (
-                            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#F8FAFC', padding: '4px 6px', borderRadius: 5, border: '1px solid rgba(226,232,240,0.7)' }}>
+                            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#F8FAFC', padding: '6px 8px', borderRadius: 6, border: '1px solid rgba(226,232,240,0.7)' }}>
                               <div style={{ minWidth: 0 }}>
-                                <p style={{ fontSize: 8.5, fontWeight: 700, color: C.zinc900, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</p>
-                                <p style={{ fontSize: 6.5, color: '#64748B', margin: 0 }}>{p.disp}</p>
+                                <p style={{ fontSize: 10, fontWeight: 700, color: C.zinc900, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</p>
+                                <p style={{ fontSize: 7.5, color: '#64748B', margin: 0 }}>{p.disp}</p>
                               </div>
-                              <span style={{ fontSize: 9.5, fontWeight: 800, color: '#059669', flexShrink: 0, marginLeft: 4 }}>{p.price}</span>
+                              <span style={{ fontSize: 11, fontWeight: 800, color: '#059669', flexShrink: 0, marginLeft: 4 }}>{p.price}</span>
                             </div>
                           ))}
                         </div>
                         <div style={{ background: C.zinc900, color: '#FFFFFF', padding: 9, borderRadius: 7, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                           <div>
-                            <p style={{ fontSize: 7.5, color: '#94A3B8', textTransform: 'uppercase', fontWeight: 600, margin: 0 }}>Total a cobrar</p>
-                            <p style={{ fontSize: 16, fontWeight: 800, color: C.gold, margin: '3px 0 1px 0' }}>$57.70 USD</p>
-                            <p style={{ fontSize: 8.5, color: '#CBD5E1', fontWeight: 500, margin: 0 }}>Bs. 53,450.97</p>
+                            <p style={{ fontSize: 8.5, color: '#94A3B8', textTransform: 'uppercase', fontWeight: 600, margin: 0 }}>Total a cobrar</p>
+                            <p style={{ fontSize: 18, fontWeight: 800, color: C.gold, margin: '3px 0 1px 0' }}>$57.70 USD</p>
+                            <p style={{ fontSize: 9.5, color: '#CBD5E1', fontWeight: 500, margin: 0 }}>Bs. 53,450.97</p>
                           </div>
                           <div style={{ paddingTop: 6, borderTop: '1px solid #27272A' }}>
-                            <div style={{ width: '100%', padding: '5px 0', borderRadius: 6, background: '#10B981', color: '#022C22', fontWeight: 800, fontSize: 8, textAlign: 'center' }}>
+                            <div style={{ width: '100%', padding: '7px 0', borderRadius: 6, background: '#10B981', color: '#022C22', fontWeight: 800, fontSize: 9, textAlign: 'center' }}>
                               ✓ Cobrar y Emitir Recibo
                             </div>
                           </div>
@@ -483,21 +483,21 @@ export function LoginPage() {
                           <h3 style={{ fontSize: 10.5, fontWeight: 800, color: C.zinc900, margin: 0 }}>Catálogo Tienda Online</h3>
                           <p style={{ fontSize: 7.5, color: '#64748B', margin: 0 }}>Inventario sincronizado automáticamente con tu almacén.</p>
                         </div>
-                        <span style={{ padding: '2px 6px', borderRadius: 5, background: C.zinc900, color: C.gold, fontWeight: 700, fontSize: 7.5 }}>frenyer.store/tu-negocio</span>
+                        <span style={{ padding: '3px 7px', borderRadius: 5, background: C.zinc900, color: C.gold, fontWeight: 700, fontSize: 8.5 }}>frenyer.store/tu-negocio</span>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                         {[
                           { emoji: '⚡', name: 'Repuesto Motor', price: '$24.00', badge: 'En stock', badgeBg: '#F1F5F9', badgeFg: '#475569', bg: '#FEF3C7', fg: '#B45309' },
                           { emoji: '📦', name: 'Pack Papelería', price: '$11.50', badge: 'En stock', badgeBg: '#F1F5F9', badgeFg: '#475569', bg: '#D1FAE5', fg: '#047857' },
                           { emoji: '🛠️', name: 'Kit Herramientas', price: '$45.00', badge: 'Pedido WhatsApp', badgeBg: '#ECFDF5', badgeFg: '#047857', bg: C.zinc900, fg: C.gold }
                         ].map((p, i) => (
-                          <div key={i} style={{ background: '#FFFFFF', padding: '10px 6px', borderRadius: 7, border: '1px solid rgba(226,232,240,0.85)', textAlign: 'center' }}>
-                            <div style={{ width: 28, height: 28, margin: '0 auto 5px', borderRadius: 7, background: p.bg, color: p.fg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>
+                          <div key={i} style={{ background: '#FFFFFF', padding: '12px 8px', borderRadius: 8, border: '1px solid rgba(226,232,240,0.85)', textAlign: 'center' }}>
+                            <div style={{ width: 32, height: 32, margin: '0 auto 6px', borderRadius: 8, background: p.bg, color: p.fg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>
                               {p.emoji}
                             </div>
-                            <p style={{ fontSize: 8.5, fontWeight: 700, color: C.zinc900, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</p>
-                            <p style={{ fontSize: 11, fontWeight: 800, color: '#059669', margin: '2px 0 0 0' }}>{p.price}</p>
-                            <span style={{ display: 'inline-block', marginTop: 4, fontSize: 6.5, padding: '2px 5px', borderRadius: 9999, background: p.badgeBg, color: p.badgeFg, fontWeight: 600 }}>{p.badge}</span>
+                            <p style={{ fontSize: 10, fontWeight: 700, color: C.zinc900, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</p>
+                            <p style={{ fontSize: 13, fontWeight: 800, color: '#059669', margin: '2px 0 0 0' }}>{p.price}</p>
+                            <span style={{ display: 'inline-block', marginTop: 5, fontSize: 7.5, padding: '3px 7px', borderRadius: 9999, background: p.badgeBg, color: p.badgeFg, fontWeight: 600 }}>{p.badge}</span>
                           </div>
                         ))}
                       </div>
@@ -512,28 +512,28 @@ export function LoginPage() {
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 10,
+                gap: 12,
                 background: 'rgba(255,255,255,0.96)',
                 backdropFilter: 'blur(8px)',
-                padding: '7px 13px',
-                borderRadius: 12,
+                padding: '10px 16px',
+                borderRadius: 14,
                 boxShadow: '0 12px 26px -8px rgba(15,23,42,0.14), 0 0 0 1px rgba(226,232,240,0.85)',
                 width: 'fit-content',
-                marginTop: 10,
+                marginTop: 14,
                 position: 'relative',
                 zIndex: 20
               }}
               className="auth-float-card"
             >
-              <div style={{ width: 30, height: 30, borderRadius: 8, background: 'rgba(16,185,129,0.12)', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <CheckCircle2 size={17} />
+              <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(16,185,129,0.12)', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <CheckCircle2 size={20} />
               </div>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 800, color: C.zinc900 }}>Venta registrada #1048</span>
-                  <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 5, background: C.goldSoft, color: C.zinc900 }}>Bs. / USD</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: C.zinc900 }}>Venta registrada #1048</span>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 5, background: C.goldSoft, color: C.zinc900 }}>Bs. / USD</span>
                 </div>
-                <p style={{ fontSize: 10.5, color: '#64748B', margin: '1px 0 0 0' }}>+$42.50 USD • Inventario actualizado al instante</p>
+                <p style={{ fontSize: 12, color: '#64748B', margin: '1px 0 0 0' }}>+$42.50 USD • Inventario actualizado al instante</p>
               </div>
             </div>
           </div>
@@ -855,7 +855,9 @@ export function LoginPage() {
         }
         @media (min-width: 1024px) {
           .auth-page-v2 { height: 100vh !important; min-height: 620px !important; overflow-y: auto !important; }
-          .auth-hero-col { width: 56% !important; height: 100% !important; border-right: 1px solid #F1F5F9; border-bottom: none !important; }
+          .auth-hero-col { width: 56% !important; height: 100% !important; overflow-y: auto !important; border-right: 1px solid #F1F5F9; border-bottom: none !important; }
+          .auth-hero-col::-webkit-scrollbar { width: 6px; }
+          .auth-hero-col::-webkit-scrollbar-thumb { background: rgba(24,24,27,0.18); border-radius: 9999px; }
           .auth-right-col { width: 44% !important; height: 100% !important; min-height: 0 !important; }
           .auth-float-card { margin-left: 8px !important; }
         }
