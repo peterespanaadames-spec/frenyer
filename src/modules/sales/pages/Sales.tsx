@@ -1320,8 +1320,21 @@ export function Sales() {
   const sortedByRotation = [...filteredProducts].sort(
     (a, b) => (productRotation[b.sku] || 0) - (productRotation[a.sku] || 0)
   );
+  const hasRotationData = Object.keys(productRotation).length > 0;
+  const shuffle = (arr: PosProduct[]) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
   const visibleCatalog =
-    isCompactViewport && searchTerm.trim() === '' ? sortedByRotation.slice(0, 7) : filteredProducts;
+    isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
+      ? sortedByRotation.slice(0, 7)
+      : (!isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
+          ? (hasRotationData ? sortedByRotation.slice(0, 20) : shuffle(filteredProducts).slice(0, 20))
+          : filteredProducts);
 
   return (
     <div className="content pos-root" style={{ paddingBottom: 40 }}>
@@ -1478,7 +1491,9 @@ export function Sales() {
 
               {/* Aviso de catálogo compacto (solo se ve en móvil por CSS) */}
               <p className="muted small pos-catalog-hint" style={{ margin: 0, fontSize: 11 }}>
-                Los 7 más vendidos según tus facturas. Usa el buscador o el escáner para el resto del catálogo.
+                {isCompactViewport
+                  ? 'Los 7 más vendidos según tus facturas. Usa el buscador o el escáner para el resto del catálogo.'
+                  : 'Mostrando los 20 productos más vendidos. Usa el buscador o el escáner para el resto del catálogo.'}
               </p>
 
               {/* Product Grid */}
@@ -1487,7 +1502,7 @@ export function Sales() {
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: 12
+                  gap: 8
                 }}
               >
                 {/* Venta Libre Quick Card */}
@@ -1498,12 +1513,12 @@ export function Sales() {
                     border: '1px dashed var(--brand-500)',
                     borderRadius: 12,
                     background: '#f8faff',
-                    padding: 14,
+                    padding: 10,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    minHeight: 140,
+                    minHeight: 110,
                     cursor: 'pointer',
                     textAlign: 'center',
                     gap: 8,
@@ -1529,11 +1544,11 @@ export function Sales() {
                         border: '1px solid var(--border)',
                         borderRadius: 12,
                         background: '#fff',
-                        padding: 12,
+                        padding: 8,
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
-                        minHeight: 140,
+                        minHeight: 110,
                         cursor: 'pointer',
                         position: 'relative',
                         transition: 'transform 0.1s ease, box-shadow 0.1s ease',
