@@ -223,7 +223,13 @@ export function Inventory() {
         let cost = parseFloat(row['Costo'] || row['costo'] || 0) || 0;
         let price = parseFloat(row['Precio'] || row['precio'] || row['PVP'] || row['pvp'] || 0) || 0;
         const stock = parseInt(row['Stock'] || row['stock'] || row['Existencia'] || row['existencia'] || '0', 10) || 0;
-        const barcode = String(row['Barcode'] || row['barcode'] || row['Código de barras'] || '');
+        const barcode = String(row['Barcode'] || row['barcode'] || row['Barras'] || row['barras'] || row['Código de barras'] || row['Codigo de barras'] || '');
+const brand = String(row['Marca'] || row['marca'] || row['Brand'] || row['brand'] || 'Genérica').trim() || 'Genérica';
+const unit = String(row['Unidad'] || row['unidad'] || row['Unit'] || row['unit'] || 'UND').trim() || 'UND';
+const minStock = parseInt(row['Stock Mínimo'] || row['Stock_Minimo'] || row['stock_minimo'] || row['min_stock'] || row['minStock'] || '5', 10) || 5;
+const status = String(row['Estado'] || row['estado'] || row['Status'] || row['status'] || 'Activo').trim() || 'Activo';
+const branchId = String(row['Sucursal'] || row['sucursal'] || row['Branch'] || row['branch'] || row['branch_id'] || row['branchId'] || '').trim();
+const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['image'] || row['image_url'] || '').trim();
         const location = String(row['Ubicación'] || row['ubicacion'] || '—');
 
         if (convertBcvBsToUsd && rate > 0) {
@@ -236,12 +242,15 @@ export function Inventory() {
           name,
           barcode,
           category,
+          brand,
           cost_usd: Math.round(cost * 100) / 100,
           price_usd: Math.round(price * 100) / 100,
           stock,
-          min_stock: 5,
-          unit: 'UND',
-          status: 'Activo'
+          min_stock: minStock,
+          unit,
+          status,
+          branch_id: branchId || undefined,
+          image_url: imageUrl || undefined
         };
 
         const result = await createProductInSupabase(dbProductPayload);
@@ -713,9 +722,9 @@ export function Inventory() {
 
   // 8. Download as CSV
   const triggerCSVDownload = (itemsList: Product[], fileName: string) => {
-    const headers = 'SKU,Producto,Código de barras,Categoría,Unidad,Moneda,Costo,Precio,IVA,Stock,Stock mínimo,Estado,Vencimiento,Ubicación\n';
+    const headers = 'SKU,Producto,Código de barras,Categoría,Marca,Unidad,Moneda,Costo,Precio,IVA,Stock,Stock mínimo,Estado,Vencimiento,Ubicación,Sucursal,Imagen\n';
     const rows = itemsList.map(p => 
-      `"${p.sku}","${p.name}","${p.barcode}","${p.category}","${p.unit}","${p.currency}",${p.cost},${p.price},"${p.iva}",${p.stock},${p.minStock},"${p.status}","${p.expiry}","${p.location}"`
+      `"${p.sku}","${p.name}","${p.barcode}","${p.category}","${p.brand}","${p.unit}","${p.currency}",${p.cost},${p.price},"${p.iva}",${p.stock},${p.minStock},"${p.status}","${p.expiry}","${p.location}","${p.branchId || p.branchName || ''}","${p.image || ''}"`
     ).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
@@ -737,6 +746,7 @@ export function Inventory() {
         'Producto': p.name,
         'Código de Barras': p.barcode,
         'Categoría': p.category,
+        'Marca': p.brand,
         'Unidad': p.unit,
         'Moneda': p.currency,
         'Costo (USD)': p.cost,
@@ -746,7 +756,9 @@ export function Inventory() {
         'Stock Mínimo': p.minStock,
         'Estado': p.status,
         'Vencimiento': p.expiry,
-        'Ubicación': p.location
+        'Ubicación': p.location,
+        'Sucursal': p.branchId || p.branchName || '',
+        'Imagen': p.image || ''
       }));
 
       const worksheet = createWorksheetWithBusinessHeader('Catálogo Maestro de Inventario', dataForExcel);
@@ -766,8 +778,8 @@ export function Inventory() {
 
       // Sheet 1: Plantilla_Inventario
       const inventoryColumns = [
-        'SKU', 'Nombre', 'Barras', 'Categoría', 'Unidad', 'Moneda', 'Costo',
-        'PVP', 'IVA', 'Stock', 'Stock_Minimo', 'Estado', 'Ubicacion', 'Vencimiento'
+        'SKU', 'Nombre', 'Barras', 'Categoría', 'Marca', 'Unidad', 'Moneda', 'Costo',
+        'PVP', 'IVA', 'Stock', 'Stock_Minimo', 'Estado', 'Ubicacion', 'Sucursal', 'Imagen', 'Vencimiento'
       ];
       const wsInventory = XLSX.utils.aoa_to_sheet([inventoryColumns]);
       XLSX.utils.book_append_sheet(workbook, wsInventory, 'Plantilla_Inventario');
