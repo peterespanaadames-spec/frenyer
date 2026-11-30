@@ -6897,6 +6897,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       const payIns = await authenticatedSupabaseRestRequest(res, 'payments', { method: 'POST', body: paymentsPayload });
       if (payIns.error) {
         warnings.push(`Los pagos no fueron registrados en tesorería: ${payIns.error}`);
+      }
       // El abono a la cuenta bancaria y el movimiento bancario se realizan desde el cliente
       // vía /api/bank-movements (evita duplicar el saldo).
     }

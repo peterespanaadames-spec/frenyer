@@ -1408,7 +1408,7 @@ export function Sales() {
               </div>
             </div>
 
-            <div className="actions pos-toolbar-actions" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="actions pos-toolbar-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {/* Facturas en espera button */}
               <Button
                 style={{
@@ -1502,7 +1502,7 @@ export function Sales() {
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: 8
+                  gap: 6
                 }}
               >
                 {/* Venta Libre Quick Card */}
@@ -1513,12 +1513,12 @@ export function Sales() {
                     border: '1px dashed var(--brand-500)',
                     borderRadius: 12,
                     background: '#f8faff',
-                    padding: 10,
+                    padding: 8,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    minHeight: 110,
+                    minHeight: 90,
                     cursor: 'pointer',
                     textAlign: 'center',
                     gap: 8,
@@ -1544,11 +1544,11 @@ export function Sales() {
                         border: '1px solid var(--border)',
                         borderRadius: 12,
                         background: '#fff',
-                        padding: 8,
+                        padding: 6,
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
-                        minHeight: 110,
+                        minHeight: 90,
                         cursor: 'pointer',
                         position: 'relative',
                         transition: 'transform 0.1s ease, box-shadow 0.1s ease',
@@ -1942,7 +1942,7 @@ export function Sales() {
                     <Users size={16} style={{ color: PAYMENT_PALETTE.anthracite }} /> Buscar cliente registrado
                   </label>
                 </div>
-                <div style={{ display: 'flex', gap: 8, position: 'relative' }}>
+                <div style={{ display: 'flex', gap: 8, position: 'relative', flexWrap: 'wrap' }}>
                   <input
                     className="input"
                     placeholder="Buscar por Cédula, RIF, Nombre o Teléfono..."
@@ -1952,7 +1952,7 @@ export function Sales() {
                       setIsCustomerDropdownOpen(true);
                     }}
                     onFocus={() => setIsCustomerDropdownOpen(true)}
-                    style={{ width: '100%', fontWeight: 700, fontSize: 13, color: '#111827' }}
+                    style={{ flex: '1 1 200px', minWidth: 0, fontWeight: 700, fontSize: 13, color: '#111827' }}
                   />
                   <button
                     type="button"

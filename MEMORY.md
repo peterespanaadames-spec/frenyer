@@ -45,3 +45,10 @@
 - **Remediacion Elisabeth Flores** (floresinversionescompufuturofp@gmail.com): creada org propia 7b950c73 (slug compu-repuestos-flores-inversiones) y migrados 148 productos, 58 ventas, 64 movimientos, 5 clientes, etc. desde la org por defecto. Org por defecto queda vacia. Verificado: /tienda/compu-repuestos-flores-inversiones -> 148 articulos; /tienda/tienda-demo -> 0.
 - **Verificacion**: build OK, lint limpio, 13/13 tests, test:tenant-isolation PASS. Dev server activo en http://localhost:3000.
 
+## Estado (2026-11-30, version mobile actualizada)
+- **Menu movil**: `MobileMoreSheet` ahora incluye «Anticipo de clientes» (`/cuentas/anticipos`) en el grupo Cuentas, con el mismo orden que el Sidebar.
+- **POS movil (Sales.tsx)**: fila de busqueda de cliente con `flexWrap: wrap` e input `flex: 1 1 200px` (boton «Consumidor Final» pasa a la linea siguiente); toolbar con `flexWrap: wrap`; cards minHeight 90 / padding 6 / gap 6; web top 20 (o aleatorio) y movil top 7.
+- **Cuentas**: fila «Resumen por cliente / Todas las ordenes / Expandir-Colapsar» con `flexWrap: wrap` (se salia 50px en 320px).
+- **Bug corregido**: `api/server.ts` quedo con un `if` sin cerrar tras eliminar el abono duplicado de pagos (commit 39f3948); `npm run build` no lo detecta porque `tsc -b` solo cubre `src/`, y `npm run dev` (tsx) si fallaba. Regla: probar `npm run dev` tras tocar `api/server.ts`.
+- **Verificacion movil con iframe** (no hay emulador de viewport): inyectar `<iframe>` de 320/375/768 px en la pagina y medir `scrollWidth`/columnas del grid. Resultado: POS 2 columnas a 320 y 4 a 768, checkout pasos 1 y 2 sin desborde, `/cuentas/cobrar` y `/cuentas/anticipos` sin desborde, hoja «Mas» completa. La org de pruebas tiene 0 productos (el catalogo vacio es dato, no layout).
+

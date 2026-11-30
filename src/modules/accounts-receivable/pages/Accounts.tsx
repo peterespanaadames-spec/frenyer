@@ -1151,7 +1151,7 @@ export function Accounts() {
         </div>
 
         {/* View Mode Switcher and Controls */}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: 3, borderRadius: 10, border: '1px solid var(--border)' }}>
             <button
               onClick={() => setViewMode('grouped')}

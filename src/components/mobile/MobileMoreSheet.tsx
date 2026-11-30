@@ -4,7 +4,7 @@ import { getStoreSlug } from '../../lib/businessProfile';
 import {
   ClipboardList, FileText, Inbox, ArrowLeftRight, FileText as FileText2,
   Landmark, Building, Receipt, CreditCard, FileSpreadsheet, Coins, Users, User, Truck,
-  Percent, Heart, Megaphone, Store, Settings, X
+  Percent, Heart, Megaphone, Store, Settings, X, Banknote
 } from 'lucide-react';
 
 interface MoreItem { label: string; icon: any; to: string; permissionKey?: string; }
@@ -21,6 +21,7 @@ const GROUPS: { title: string; items: MoreItem[] }[] = [
   ]},
   { title: 'Cuentas', items: [
     { label: 'Cuentas bancarias', icon: Building, to: '/cuentas/bancos', permissionKey: 'finanzas' },
+    { label: 'Anticipo de clientes', icon: Banknote, to: '/cuentas/anticipos', permissionKey: 'finanzas' },
     { label: 'Cuentas por cobrar', icon: Receipt, to: '/cuentas/cobrar', permissionKey: 'finanzas' },
     { label: 'Cuentas por pagar', icon: CreditCard, to: '/cuentas/pagar', permissionKey: 'finanzas' },
     { label: 'Reporte de cuentas', icon: FileSpreadsheet, to: '/cuentas/reporte', permissionKey: 'finanzas' },
