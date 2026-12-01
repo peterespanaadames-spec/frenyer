@@ -36,6 +36,9 @@ const C = {
 
 const font = "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
 
+// Orden de las pestañas del mockup que el login rota automáticamente.
+const PREVIEW_ORDER = ['dashboard', 'ventas', 'tienda'] as const;
+
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -55,6 +58,25 @@ export function LoginPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [logo, setLogo] = useState<string | null>(null);
   const [preview, setPreview] = useState<'dashboard' | 'ventas' | 'tienda'>('dashboard');
+  // Rotación automática de las pestañas del mockup: se detiene cuando el visitante elige una.
+  const [previewAuto, setPreviewAuto] = useState(true);
+
+  useEffect(() => {
+    if (!previewAuto) return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setPreview((prev) => {
+        const idx = PREVIEW_ORDER.indexOf(prev);
+        return PREVIEW_ORDER[(idx + 1) % PREVIEW_ORDER.length];
+      });
+    }, 3500);
+    return () => window.clearInterval(id);
+  }, [previewAuto]);
+
+  const selectPreview = (next: 'dashboard' | 'ventas' | 'tienda') => {
+    setPreview(next);
+    setPreviewAuto(false);
+  };
 
   useEffect(() => {
     fetch('/api/public/config')
@@ -310,7 +332,7 @@ export function LoginPage() {
                   <button
                     key={v}
                     type="button"
-                    onClick={() => setPreview(v)}
+                    onClick={() => selectPreview(v)}
                     style={{
                       padding: '5px 13px',
                       borderRadius: 8,
@@ -360,7 +382,7 @@ export function LoginPage() {
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => setPreview(item.id as 'dashboard' | 'ventas' | 'tienda')}
+                          onClick={() => selectPreview(item.id as 'dashboard' | 'ventas' | 'tienda')}
                           style={{
                             width: '100%',
                             display: 'flex',

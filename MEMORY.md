@@ -52,3 +52,7 @@
 - **Bug corregido**: `api/server.ts` quedo con un `if` sin cerrar tras eliminar el abono duplicado de pagos (commit 39f3948); `npm run build` no lo detecta porque `tsc -b` solo cubre `src/`, y `npm run dev` (tsx) si fallaba. Regla: probar `npm run dev` tras tocar `api/server.ts`.
 - **Verificacion movil con iframe** (no hay emulador de viewport): inyectar `<iframe>` de 320/375/768 px en la pagina y medir `scrollWidth`/columnas del grid. Resultado: POS 2 columnas a 320 y 4 a 768, checkout pasos 1 y 2 sin desborde, `/cuentas/cobrar` y `/cuentas/anticipos` sin desborde, hoja «Mas» completa. La org de pruebas tiene 0 productos (el catalogo vacio es dato, no layout).
 
+## Estado (2026-12-01, login)
+- Mockup «Explora la interfaz real de Frenyer»: las pestañas Dashboard / Ventas Flash / Tienda Online rotan solas cada 3.5 s (`PREVIEW_ORDER` + `previewAuto` en `LoginPage.tsx`); un clic en cualquier pestaña detiene la rotación y no corre con la pestaña del navegador oculta.
+- Verificado en navegador: 5 cambios en 12.5 s y estable 10 s tras clic manual; build OK, lint limpio, 13/13 tests.
+
