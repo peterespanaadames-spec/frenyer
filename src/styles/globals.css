@@ -4153,10 +4153,8 @@ button:active:not(:disabled) {
    ===================================================================== */
 @media (min-width: 768px) {
   .pos-root .pos-products-grid {
-    /* Columnas automáticas: el número depende del ancho real del panel,
-       no del ancho de la ventana (la barra lateral y el carrito lo reducen). */
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)) !important;
-    gap: 6px !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 8px !important;
   }
   .pos-root .pos-product-card {
     min-height: 74px !important;
