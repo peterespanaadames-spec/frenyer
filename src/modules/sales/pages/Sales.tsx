@@ -556,7 +556,7 @@ export function Sales() {
     }
     const allCats = Array.from(new Set(catalog.map(p => p.category).filter(Boolean)));
     allCats.sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
-    return ['Todas', ...allCats.slice(0, 4)];
+    return ['Todas', ...allCats.slice(0, 3)];
   })();
 
   // Cart operations
