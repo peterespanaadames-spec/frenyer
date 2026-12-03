@@ -1655,27 +1655,7 @@ export function Sales() {
                 )}
               </div>
 
-              {/* Client Bar in Cart */}
-              <div className="pos-cart-client" style={{ padding: '8px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div className="pos-cart-client-info" style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-                  <User size={15} style={{ color: 'var(--brand-600)', flexShrink: 0 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <b style={{ fontSize: 12, color: '#1e293b', display: 'block', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                      {clientName}
-                    </b>
-                    <span className="muted small" style={{ fontSize: 10 }}>{clientRif}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="pos-cart-new-client-btn"
-                  onClick={handleOpenNewCustomerModal}
-                  title="Registrar o asignar nuevo cliente"
-                  style={{ background: 'transparent', border: 'none', color: 'var(--brand-600)', cursor: 'pointer', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
-                >
-                  <UserPlus size={13} /> + Nuevo
-                </button>
-              </div>
+
 
               {/* Items List */}
               <div className="pos-cart-items" style={{ minHeight: 220, maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
