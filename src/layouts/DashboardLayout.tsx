@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Outlet } from 'react-router-dom';
 import { Menu, Sparkles, RefreshCw, Edit3, AlertCircle, ArrowUpRight, Check, X, Store, LogOut } from 'lucide-react';
 import { Sidebar } from '../components/ui/Sidebar';
@@ -19,6 +19,8 @@ export function DashboardLayout() {
   const [bcvRate, setBcvRate] = useState(() => getActiveExchangeRate());
   const [isFuture, setIsFuture] = useState(() => isFutureExchangeRate());
   const [rateSource, setRateSource] = useState(() => localStorage.getItem('frenyer_bcv_rate_source') || 'BCV');
+  const rateSourceRef = useRef(rateSource);
+  rateSourceRef.current = rateSource;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -143,7 +145,7 @@ export function DashboardLayout() {
 
       const activeCurrent = getActiveExchangeRate();
 
-      if (Math.abs(chosenRate - activeCurrent) > 0.0001 && rateSource === 'MANUAL' && !forceRefresh) {
+      if (Math.abs(chosenRate - activeCurrent) > 0.0001 && rateSourceRef.current === 'MANUAL' && !forceRefresh) {
         const diff = chosenRate - activeCurrent;
         const pct = activeCurrent > 0 ? (diff / activeCurrent) * 100 : 0;
         setProposedRate({
@@ -197,6 +199,18 @@ export function DashboardLayout() {
   useEffect(() => {
     fetchBackendRate();
 
+    // Refrescar la tasa cada 30 minutos y al volver a la pestaña: un POS
+    // abierto todo el día no debe registrar la tasa de la mañana por la tarde.
+    const RATE_REFRESH_MS = 30 * 60 * 1000;
+    const refreshRate = () => {
+      void fetchBackendRate();
+    };
+    const intervalId = window.setInterval(refreshRate, RATE_REFRESH_MS);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshRate();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     const handleRateEvent = (e: Event) => {
       const customEvent = e as CustomEvent<{ rate: number; isFutureRate?: boolean; source?: string }>;
       if (customEvent.detail?.rate) {
@@ -212,6 +226,8 @@ export function DashboardLayout() {
 
     window.addEventListener('frenyer:rate-changed', handleRateEvent);
     return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('frenyer:rate-changed', handleRateEvent);
     };
   }, []);

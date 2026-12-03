@@ -940,7 +940,10 @@ const bcvHttpsAgent = new https.Agent({
   rejectUnauthorized: false
 });
 
-// State in memory for current rate & manual override
+// State in memory for current rate & manual override.
+// Arranca en null: no existe una tasa certificada hasta consultar el BCV o
+// guardarla a mano. Antes arrancaba en 877.90, una tasa vieja que terminaba
+// registrándose como si fuera la del momento de la transacción.
 let lastCertifiedRate: {
   usdRate: number;
   currentRate: number;
@@ -955,25 +958,106 @@ let lastCertifiedRate: {
   checkedAt: string;
   sourceDetails?: string;
   isManual?: boolean;
-} | null = {
-  usdRate: 877.90,
-  currentRate: 877.90,
-  futureRate: null,
-  appliedRate: 877.90,
-  eurRate: Math.round((877.90 * 1.08) * 10000) / 10000,
-  valueDate: new Date().toLocaleDateString('es-VE'),
-  isFutureRate: false,
-  isFutureApplied: false,
-  futureRateHigher: false,
-  source: 'MANUAL',
-  checkedAt: new Date().toISOString(),
-  sourceDetails: 'Tasa inicial por defecto (877.90)'
-};
+} | null = null;
+
+// Tasa por defecto heredada de versiones anteriores. Si un cliente aún la
+// envía y el servidor tiene una tasa certificada distinta, se ignora.
+const LEGACY_DEFAULT_RATE = 877.90;
+// Variación máxima tolerada entre la tasa del cliente y la certificada.
+const RATE_MAX_DEVIATION = 0.20;
+
+const roundRate = (value: number): number => Math.round(value * 10000) / 10000;
+
+class RateUnavailableError extends Error {
+  constructor(message = 'No hay una tasa BCV certificada disponible. Actualiza la tasa e inténtalo de nuevo.') {
+    super(message);
+    this.name = 'RateUnavailableError';
+  }
+}
+
+function getCertifiedRate(): number | null {
+  const rate = Number(lastCertifiedRate?.appliedRate);
+  return Number.isFinite(rate) && rate > 1 ? rate : null;
+}
+
+/**
+ * Resuelve la tasa con la que se registra una transacción.
+ * - Tasa del cliente válida y coherente con la certificada: se usa la suya
+ *   (permite tasas manuales o futuras grabadas por el negocio).
+ * - Tasa ausente o inválida: se usa la certificada por el servidor.
+ * - Sin ninguna tasa disponible: se rechaza la operación (409) en vez de
+ *   guardar 1 o una tasa vieja como si fuera la del momento.
+ */
+function resolveTransactionRate(providedRate?: any): { rate: number; source: 'CLIENTE' | 'CERTIFICADA'; warning?: string } {
+  const provided = Number(providedRate);
+  const certified = getCertifiedRate();
+
+  if (Number.isFinite(provided) && provided > 1) {
+    // Ignorar la tasa por defecto heredada si ya hay una certificada distinta.
+    if (
+      certified &&
+      Math.abs(provided - LEGACY_DEFAULT_RATE) < 0.0001 &&
+      Math.abs(certified - LEGACY_DEFAULT_RATE) > 0.0001
+    ) {
+      return {
+        rate: certified,
+        source: 'CERTIFICADA',
+        warning: `La tasa informada era la tasa por defecto antigua (${LEGACY_DEFAULT_RATE}); se registró la certificada (${roundRate(certified)}).`
+      };
+    }
+    if (certified && Math.abs(provided - certified) / certified > RATE_MAX_DEVIATION) {
+      return {
+        rate: certified,
+        source: 'CERTIFICADA',
+        warning: `La tasa informada (${roundRate(provided)}) difiere más de un 20 % de la certificada (${roundRate(certified)}); se registró la certificada.`
+      };
+    }
+    return { rate: roundRate(provided), source: 'CLIENTE' };
+  }
+
+  if (certified) {
+    return {
+      rate: certified,
+      source: 'CERTIFICADA',
+      warning: 'La transacción no informó una tasa válida; se registró la tasa BCV certificada.'
+    };
+  }
+
+  throw new RateUnavailableError();
+}
+
+/** Responde 409 cuando no hay tasa disponible. Devuelve true si ya respondió. */
+function sendRateUnavailable(res: any, error: unknown): boolean {
+  if (error instanceof RateUnavailableError) {
+    res.status(409).json({ success: false, error: error.message, code: 'RATE_UNAVAILABLE' });
+    return true;
+  }
+  return false;
+}
 
 function calculateTransactionVES(usdAmount: number, providedRate?: number): { vesAmount: number; rate: number } {
-  const rate = providedRate && providedRate > 0 ? providedRate : (lastCertifiedRate?.appliedRate || 877.90);
+  const { rate } = resolveTransactionRate(providedRate);
   const vesAmount = Math.round((usdAmount * rate) * 100) / 100;
   return { vesAmount, rate };
+}
+
+/**
+ * Tasa para la tienda pública: la certificada en memoria o, si el servidor
+ * acaba de arrancar, la última guardada en exchange_rates. Nunca inventa una.
+ */
+async function resolvePublicRate(orgId?: string | null): Promise<number | null> {
+  const certified = getCertifiedRate();
+  if (certified) return certified;
+  if (!orgId) return null;
+  try {
+    const result = await supabaseServiceRestRequest(
+      `exchange_rates?organization_id=eq.${encodeURIComponent(orgId)}&select=rate&order=created_at.desc&limit=1`
+    );
+    const persisted = Array.isArray(result.data) && result.data[0] ? Number(result.data[0].rate) : 0;
+    return Number.isFinite(persisted) && persisted > 1 ? persisted : null;
+  } catch {
+    return null;
+  }
 }
 
 // Helper to get Caracas date and hour (UTC-4)
@@ -2157,7 +2241,7 @@ app.get('/api/inventory/movements', async (req, res) => {
             quantity: -Math.abs(Number(item.quantity) || 1),
             unit_price_usd: Number(item.unit_price_usd) || 0,
             unit_cost_usd: 0,
-            exchange_rate: Number(sale.exchange_rate) || 1,
+            exchange_rate: Number(sale.exchange_rate) || 0,
             total_usd: Number(item.total_usd) || 0,
             total_ves: Number(item.total_ves) || (Number(item.total_usd) * Number(sale.exchange_rate)),
             previous_stock: 0,
@@ -2192,7 +2276,7 @@ app.get('/api/inventory/movements', async (req, res) => {
             quantity: Math.abs(Number(item.quantity) || 1),
             unit_price_usd: 0,
             unit_cost_usd: Number(item.unit_cost_usd) || 0,
-            exchange_rate: Number(pur.exchange_rate) || 1,
+            exchange_rate: Number(pur.exchange_rate) || 0,
             total_usd: Number(item.total_usd) || 0,
             total_ves: Number(item.total_ves) || (Number(item.total_usd) * Number(pur.exchange_rate)),
             previous_stock: 0,
@@ -2308,7 +2392,7 @@ app.post('/api/inventory/adjustments', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Tipo de ajuste no reconocido.' });
     }
 
-    const rate = Number(exchange_rate) || 1;
+    const rate = resolveTransactionRate(exchange_rate).rate;
     const unitVal = Number(unit_cost_usd) || Number(product.cost_usd) || Number(product.price_usd) || 0;
     const totalUsd = Math.round(Math.abs(netDelta) * unitVal * 100) / 100;
     const totalVes = Math.round(totalUsd * rate * 100) / 100;
@@ -2378,6 +2462,7 @@ app.post('/api/inventory/adjustments', async (req, res) => {
       new_stock: nextStock
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error registrando ajuste de inventario' });
   }
 });
@@ -2525,7 +2610,8 @@ app.post('/api/orders', async (req, res) => {
     }
     const effectiveCustomerEmail = sessionEmail || (typeof customer_email === 'string' ? customer_email.trim() : '');
 
-    const effectiveRate = Number(exchange_rate) || lastCertifiedRate?.appliedRate || 877.90;
+    // Tasa del pedido resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const effectiveRate = resolveTransactionRate(exchange_rate).rate;
 
     // Resolver organización del pedido: sesión autenticada > store_slug / organization_id público > default
     let orderOrgId = (res as AuthenticatedResponse).locals?.supabaseContext?.organizationId || '';
@@ -2589,8 +2675,7 @@ app.post('/api/orders', async (req, res) => {
       };
     });
 
-    const { vesAmount: totalVES } = calculateTransactionVES(subtotalUSD, Number(exchange_rate) || undefined);
-    // effectiveRate is already defined at line 1593
+    const { vesAmount: totalVES } = calculateTransactionVES(subtotalUSD, effectiveRate);
     const totalUSD = Math.round(subtotalUSD * 100) / 100;
     const nowIso = new Date().toISOString();
 
@@ -2746,6 +2831,7 @@ app.post('/api/orders', async (req, res) => {
 
     return res.json({ success: true, data: newOrder });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error procesando pedido' });
   }
 });
@@ -2979,9 +3065,6 @@ app.get('/api/public/organization', async (_req, res) => {
 });
 
 app.get('/api/public/config', async (_req, res) => {
-  const effectiveRate = lastCertifiedRate?.appliedRate || 877.90;
-  const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
-
   let o: any = null;
   let branches: Array<{ id: string; name: string; address?: string }> = [];
   try {
@@ -3008,6 +3091,8 @@ app.get('/api/public/config', async (_req, res) => {
     // ignore
   }
 
+  const effectiveRate = await resolvePublicRate(o?.id);
+  const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
   const resolvedAddress = o?.address?.trim() || DEFAULT_PUBLIC_BUSINESS_PROFILE.address;
   return res.json({
     success: true,
@@ -3062,8 +3147,6 @@ app.get('/api/public/config/:slug', async (_req, res) => {
   if (!slug) {
     return res.status(400).json({ success: false, error: 'Slug requerido.' });
   }
-  const effectiveRate = lastCertifiedRate?.appliedRate || 877.90;
-  const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
 
   try {
     const o = await findOrganizationBySlug(
@@ -3084,6 +3167,8 @@ app.get('/api/public/config/:slug', async (_req, res) => {
       }
     }
 
+    const effectiveRate = await resolvePublicRate(o.id);
+    const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
     const resolvedAddress = o.address?.trim() || DEFAULT_PUBLIC_BUSINESS_PROFILE.address;
     return res.json({
       success: true,
@@ -3824,7 +3909,7 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
       return res.status(400).json({ success: false, error: 'Datos de cotizaciÃ³n incompletos (cliente e Ã­tems requeridos).' });
     }
 
-    const rate = Number(exchangeRate) || 1;
+    const rate = resolveTransactionRate(exchangeRate).rate;
     const subtotal = items.reduce((acc: number, it: any) => acc + (Number(it.quantity) || 1) * (Number(it.unit_price_usd) || 0), 0);
     const totalVes = Math.round(subtotal * rate * 100) / 100;
 
@@ -3955,6 +4040,7 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
       }
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error en servidor registrando cotizaciÃ³n.' });
   }
 });
@@ -3970,7 +4056,7 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
       return res.status(400).json({ success: false, error: 'La cotizaciÃ³n debe tener al menos un Ã­tem.' });
     }
 
-    const rate = Number(exchangeRate) || 1;
+    const rate = resolveTransactionRate(exchangeRate).rate;
     const subtotal = items.reduce((acc: number, it: any) => acc + (Number(it.quantity) || 1) * (Number(it.unit_price_usd) || 0), 0);
     const totalVes = Math.round(subtotal * rate * 100) / 100;
 
@@ -4031,6 +4117,7 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
       data: { id: quoteId, ...updateData, sale_items: insertItems.data || itemsPayload }
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error en servidor actualizando cotizaciÃ³n.' });
   }
 });
@@ -4537,7 +4624,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     if (!Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ success: false, error: 'El monto del movimiento debe ser un nÃºmero positivo.' });
     }
-    const numRate = Number(rate) > 0 ? Number(rate) : 1;
+    const numRate = resolveTransactionRate(rate).rate;
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
     const commType = ['Fija', 'Porcentual'].includes(commissionType) ? commissionType : 'Fija';
     const effectiveCommission = commType === 'Porcentual'
@@ -4657,6 +4744,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
       new_balance: newBalance
     });
   } catch (error) {
+    if (sendRateUnavailable(res, error)) return;
     return res.status(200).json({ success: false, error: error instanceof Error ? error.message : 'Error procesando movimiento bancario.' });
   }
 });
@@ -4682,7 +4770,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
     if (!Number.isFinite(numSrcAmount) || numSrcAmount <= 0 || !Number.isFinite(numTgtAmount) || numTgtAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Los montos deben ser nÃºmeros positivos.' });
     }
-    const numRate = Number(rate) > 0 ? Number(rate) : 1;
+    const numRate = resolveTransactionRate(rate).rate;
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
     const commType = ['Fija', 'Porcentual'].includes(commissionType) ? commissionType : 'Fija';
     const effectiveCommission = commType === 'Porcentual'
@@ -4845,6 +4933,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
 
     return res.json({ success: true, data: transferData });
   } catch (error) {
+    if (sendRateUnavailable(res, error)) return;
     return res.status(200).json({ success: false, error: error instanceof Error ? error.message : 'Error procesando la transferencia.' });
   }
 });
@@ -6194,6 +6283,9 @@ app.post('/api/expenses', async (req, res: AuthenticatedResponse) => {
       delete expensePayload.payment_account_id;
     }
 
+    // La tasa del gasto se resuelve aquí: nunca se guarda el default 1.
+    expensePayload.exchange_rate = resolveTransactionRate(expensePayload.exchange_rate).rate;
+
     let attempts = 0;
     let lastError: string | null = null;
 
@@ -6225,6 +6317,7 @@ app.post('/api/expenses', async (req, res: AuthenticatedResponse) => {
     );
     return res.json({ success: true, data: { ...rawExpense, ...saved }, source: 'local' });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error en servidor' });
   }
 });
@@ -6357,6 +6450,8 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
     }
 
     const payDate = paidAt || new Date().toISOString().split('T')[0];
+    // Tasa del pago resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const paymentRate = resolveTransactionRate(exchangeRate).rate;
 
     // 1. Registrar pago en expense_payments
     try {
@@ -6367,7 +6462,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
           organization_id: orgId,
           amount: numAmount,
           currency: currency || 'USD',
-          exchange_rate: exchangeRate || 1.0,
+          exchange_rate: paymentRate,
           paid_at: new Date().toISOString(),
           payment_method: paymentMethod || 'Transferencia bancaria',
           bank_account_id: bankAccountId || null,
@@ -6413,7 +6508,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
             concept: notes || `Pago de gasto operativo (${currency || 'USD'} ${numAmount.toFixed(2)})`,
             reference: reference || `EXP-${id.slice(0, 8)}`,
             user_name: 'AdministraciÃ³n / Gastos',
-            rate: exchangeRate || 1.0,
+            rate: paymentRate,
             commission: 0,
             commission_type: 'Fija',
             amount: deductionAmount,
@@ -6462,6 +6557,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
       data: updateRes.data || updates
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error procesando pago de gasto' });
   }
 });
@@ -6670,6 +6766,10 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     }
 
     // 2. Insertar la venta (organization_id es inyectado por el servidor)
+    // La tasa se resuelve en el servidor: nunca se guarda 1 ni una tasa vieja.
+    const saleRateInfo = resolveTransactionRate(saleInput.exchange_rate);
+    if (saleRateInfo.warning) warnings.push(saleRateInfo.warning);
+    const saleTotalUsd = roundMoney(saleInput.total_usd);
     const cleanSale = {
       branch_id: saleInput.branch_id && isValidUuid(saleInput.branch_id) ? saleInput.branch_id : null,
       customer_id: saleInput.customer_id && isValidUuid(saleInput.customer_id) ? saleInput.customer_id : null,
@@ -6678,13 +6778,17 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       doc_number: saleInput.doc_number,
       status: saleInput.status || 'COMPLETADA',
       payment_type: saleInput.payment_type || 'CONTADO',
-      exchange_rate: roundMoney(saleInput.exchange_rate) || 1,
+      exchange_rate: saleRateInfo.rate,
       subtotal_usd: roundMoney(saleInput.subtotal_usd),
       discount_usd: roundMoney(saleInput.discount_usd),
       tax_usd: roundMoney(saleInput.tax_usd),
       igtf_usd: roundMoney(saleInput.igtf_usd),
-      total_usd: roundMoney(saleInput.total_usd),
-      total_ves: roundMoney(saleInput.total_ves),
+      total_usd: saleTotalUsd,
+      // Si el servidor tuvo que corregir la tasa, el total en Bs se recalcula
+      // para que coincida con la tasa realmente registrada.
+      total_ves: saleRateInfo.source === 'CLIENTE' && Number(saleInput.total_ves) > 0
+        ? roundMoney(saleInput.total_ves)
+        : roundMoney(saleTotalUsd * saleRateInfo.rate),
       notes: saleInput.notes || null,
       created_at: saleInput.created_at || new Date().toISOString()
     };
@@ -6725,7 +6829,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
         method: p.method || 'Efectivo',
         amount_usd: roundMoney(p.amount_usd),
         amount_ves: roundMoney(p.amount_ves),
-        exchange_rate: roundMoney(p.exchange_rate) || cleanSale.exchange_rate,
+        exchange_rate: Number(p.exchange_rate) > 1 ? roundRate(Number(p.exchange_rate)) : cleanSale.exchange_rate,
         bank_account_id: isValidUuid(p.bank_account_id) ? p.bank_account_id : null
       }));
       const payIns = await authenticatedSupabaseRestRequest(res, 'payments', { method: 'POST', body: paymentsPayload });
@@ -6824,7 +6928,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
                 bank_account_id: isValidUuid(p.bank_account_id) ? p.bank_account_id : null,
                 amount_usd: roundMoney(p.amount_usd),
                 amount_ves: roundMoney(p.amount_ves),
-                exchange_rate: roundMoney(p.exchange_rate) || cleanSale.exchange_rate,
+                exchange_rate: Number(p.exchange_rate) > 1 ? roundRate(Number(p.exchange_rate)) : cleanSale.exchange_rate,
                 payment_method: p.method || 'Efectivo',
                 reference: p.reference || cleanSale.doc_number,
                 payment_date: new Date().toISOString()
@@ -7041,7 +7145,7 @@ async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> 
           receivable_id: item.id,
           amount_usd: Number(p.amount_usd) || 0,
           amount_ves: Number(p.amount_ves) || 0,
-          exchange_rate: Number(p.exchange_rate) || 1,
+          exchange_rate: Number(p.exchange_rate) || 0,
           payment_method: p.method || 'Efectivo USD',
           reference: p.reference_number || 'PAGO CONTADO/CRÉDITO',
           payment_date: p.created_at
@@ -7061,12 +7165,14 @@ async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> 
 
       if (paidDiff > currentSum + 0.01) {
         const missing = Math.round((paidDiff - currentSum) * 100) / 100;
+        // Sin tasa histórica se usa la certificada; nunca una tasa inventada.
+        const repairRate = Number(item.sales?.exchange_rate || item.exchange_rate) || getCertifiedRate() || 0;
         mergedPayments.unshift({
           id: `pago-registrado-${item.id}`,
           receivable_id: item.id,
           amount_usd: missing,
-          amount_ves: Math.round(missing * (Number(item.sales?.exchange_rate || item.exchange_rate) || 877.90) * 100) / 100,
-          exchange_rate: Number(item.sales?.exchange_rate || item.exchange_rate) || 877.90,
+          amount_ves: Math.round(missing * repairRate * 100) / 100,
+          exchange_rate: repairRate,
           payment_method: 'Cancelación registrada',
           reference: 'PAGO-COMPLETO',
           payment_date: item.updated_at || item.created_at || new Date().toISOString()
@@ -7197,6 +7303,8 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
     }
 
     const orgId = res.locals.supabaseContext!.organizationId;
+    // Tasa del abono resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const paymentRate = resolveTransactionRate(exchange_rate).rate;
 
     // 1. Obtener registro actual
     let currentRec: any = null;
@@ -7222,8 +7330,8 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
       receivable_id: id,
       bank_account_id: bank_account_id || null,
       amount_usd: amt,
-      amount_ves: Number(amount_ves) || (amt * (Number(exchange_rate) || 1)),
-      exchange_rate: Number(exchange_rate) || 1,
+      amount_ves: Number(amount_ves) || (amt * paymentRate),
+      exchange_rate: paymentRate,
       payment_method: payment_method || 'Abono en cuenta',
       reference: reference || 'PAGO',
       payment_date: new Date().toISOString()
@@ -7292,7 +7400,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
 
       if (bAcc && targetBankAccountId) {
         paymentRecord.bank_account_id = targetBankAccountId;
-        const depositAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * (Number(exchange_rate) || 1))) : amt;
+        const depositAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * paymentRate)) : amt;
         const newBal = Math.round(((Number(bAcc.balance) || 0) + depositAmt) * 100) / 100;
 
         await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(targetBankAccountId)}`, {
@@ -7313,7 +7421,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
           concept: `Cobro de CxC - ${currentRec.customer_name || 'Cliente'} (${currentRec.doc_number || id})`,
           reference: refMatch,
           user_name: 'Gerente / Cobranzas',
-          rate: Number(exchange_rate) || 1,
+          rate: paymentRate,
           commission: 0,
           commission_type: 'Fija',
           amount: depositAmt,
@@ -7349,6 +7457,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
       remaining_amount: newRemaining
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error procesando abono' });
   }
 });
@@ -7417,7 +7526,7 @@ app.get('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
       refunded_usd: Number(row.refunded_usd) || 0,
       balance_usd: Number(row.balance_usd) || 0,
       amount_original: Number(row.amount_original) || 0,
-      exchange_rate: Number(row.exchange_rate) || 1,
+      exchange_rate: Number(row.exchange_rate) || 0,
       customer_name: row.customers?.name || 'Cliente'
     }));
 
@@ -7464,7 +7573,7 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
     const raw = req.body || {};
     const amount = parseMoney(raw.amount_original);
     const currency = String(raw.currency || 'USD').toUpperCase() === 'VES' ? 'VES' : 'USD';
-    const rate = Number(raw.exchange_rate) > 0 ? Number(raw.exchange_rate) : 1;
+    const rate = resolveTransactionRate(raw.exchange_rate).rate;
 
     if (!raw.customer_id) {
       return res.status(400).json({ success: false, error: 'El cliente es obligatorio.' });
@@ -7502,6 +7611,7 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
 
     return res.json({ success: true, ...(rpc.data || {}) });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error registrando el anticipo.' });
   }
 });
@@ -8113,12 +8223,14 @@ async function fetchReconciledAccountsPayable(orgId: string): Promise<any[]> {
     }
     if (paidDiff > currentSum + 0.01) {
       const missing = Math.round((paidDiff - currentSum) * 100) / 100;
+      // Sin tasa histórica se usa la certificada; nunca una tasa inventada.
+      const repairRate = Number(item.exchange_rate) || getCertifiedRate() || 0;
       pays.unshift({
         id: `abono-pay-${id}`,
         payable_id: id,
         amount_usd: missing,
-        amount_ves: missing * (Number(item.exchange_rate) || 1),
-        exchange_rate: Number(item.exchange_rate) || 1,
+        amount_ves: missing * repairRate,
+        exchange_rate: repairRate,
         payment_method: 'Abono registrado',
         reference: 'ABONO',
         payment_date: item.updated_at || item.created_at || new Date().toISOString()
@@ -8150,7 +8262,7 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
     const queryRate = Number(req.query.rate);
     const activeRate = Number.isFinite(queryRate) && queryRate > 0
       ? queryRate
-      : (lastCertifiedRate?.appliedRate || 1);
+      : (getCertifiedRate() || 0);
 
     // 1) Ventas de la organización primero: sus ids delimitan los renglones (sale_items
     //    no tiene columna organization_id, sin este filtro el top vendidos era global).
@@ -8240,7 +8352,7 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
     let totalExpensesUsd = 0;
     for (const e of expenses) {
       const amt = Number(e.amount) || 0;
-      const rate = Number(e.exchange_rate) || activeRate || 1;
+      const rate = Number(e.exchange_rate) || activeRate || 0;
       const expenseUsd = e.currency === 'VES' && rate > 0 ? amt / rate : amt;
       totalExpensesUsd += expenseUsd;
     }
@@ -8384,6 +8496,9 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
       }
     }
 
+    // Tasa del compromiso resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const payableRate = resolveTransactionRate(raw.exchange_rate).rate;
+
     const record = {
       ...raw,
       id: newId,
@@ -8395,6 +8510,7 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
       concept: (raw.concept || 'Compra o compromiso comercial').trim(),
       description: raw.description?.trim() || null,
       origin: raw.origin || 'Compra Interna',
+      exchange_rate: payableRate,
       total_usd: totalUsd,
       balance_usd: calculatedBalance,
       status: calculatedStatus,
@@ -8406,7 +8522,7 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
     // Procesar abono inicial si fue indicado
     let initialPaymentRecord: any = null;
     if (initialPaymentUsd > 0) {
-      const rate = Number(raw.exchange_rate) || 1;
+      const rate = payableRate;
       initialPaymentRecord = {
         id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'pay-init-' + Date.now(),
         payable_id: newId,
@@ -8456,7 +8572,7 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
             concept: `Abono inicial a proveedor - ${finalSupplierName} (${record.doc_number || newId})`,
             reference: refMatch,
             user_name: 'Contabilidad / Tesorería',
-            rate: Number(initialPaymentRecord.exchange_rate) || 1,
+            rate: payableRate,
             commission: 0,
             commission_type: 'Fija',
             amount: debitAmt,
@@ -8528,6 +8644,7 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
 
     return res.json({ success: true, data: record });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error guardando cuenta por pagar' });
   }
 });
@@ -8542,6 +8659,8 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
     }
 
     const orgId = res.locals.supabaseContext!.organizationId;
+    // Tasa del abono resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const paymentRate = resolveTransactionRate(exchange_rate).rate;
 
     // 1. Obtener cuenta por pagar actual
     let currentPay: any = null;
@@ -8567,8 +8686,8 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
       payable_id: id,
       bank_account_id: bank_account_id || null,
       amount_usd: amt,
-      amount_ves: Number(amount_ves) || (amt * (Number(exchange_rate) || 1)),
-      exchange_rate: Number(exchange_rate) || 1,
+      amount_ves: Number(amount_ves) || (amt * paymentRate),
+      exchange_rate: paymentRate,
       payment_method: payment_method || 'Abono en cuenta',
       reference: reference || 'PAGO',
       payment_date: new Date().toISOString()
@@ -8612,7 +8731,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
           const accListRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bank_account_id)}&limit=1`);
           if (!accListRes.error && Array.isArray(accListRes.data) && accListRes.data.length > 0) {
             const bAcc = accListRes.data[0];
-            const withdrawAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * (Number(exchange_rate) || 1))) : amt;
+            const withdrawAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * paymentRate)) : amt;
             const newBal = Math.round(((Number(bAcc.balance) || 0) - withdrawAmt) * 100) / 100;
 
             await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bank_account_id)}`, {
@@ -8629,7 +8748,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
               concept: `Pago a proveedor - ${currentPay.supplier_name || 'Proveedor'} (${currentPay.doc_number || id})`,
               reference: refMatch,
               user_name: 'Gerente / Pagos',
-              rate: Number(exchange_rate) || 1,
+              rate: paymentRate,
               commission: 0,
               commission_type: 'Fija',
               amount: withdrawAmt,
@@ -8667,6 +8786,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
       remaining_amount: newRemaining
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(500).json({ success: false, error: err?.message || 'Error procesando pago a proveedor' });
   }
 });
@@ -8715,7 +8835,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
     const body = req.body || {};
     const items = Array.isArray(body.items) ? body.items : (Array.isArray(body.p_items) ? body.p_items : []);
     const subtotalUsd = items.reduce((sum: number, it: any) => sum + ((Number(it.quantity) || 0) * (Number(it.unitCostUSD || it.unit_cost_usd) || 0)), 0);
-    const { vesAmount: totalVes, rate } = calculateTransactionVES(subtotalUsd, Number(body.exchangeRate || body.p_exchange_rate) || undefined);
+    const { vesAmount: totalVes, rate } = calculateTransactionVES(subtotalUsd, body.exchangeRate || body.p_exchange_rate);
     const totalUsd = Math.round(subtotalUsd * 100) / 100;
 
     const docNumber = body.docNumber || body.doc_number || `CMP-${Date.now().toString().slice(-5)}`;
@@ -8779,6 +8899,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
         doc_number: invoiceNumber,
         concept: `Compra de inventario (${docNumber})`,
         origin: 'Compra Interna',
+        exchange_rate: rate,
         total_usd: totalUsd,
         balance_usd: totalUsd,
         status: 'PENDIENTE',
@@ -8858,6 +8979,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
       data: purchaseRecord
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error procesando compra' });
   }
 });

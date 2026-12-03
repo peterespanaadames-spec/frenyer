@@ -66,4 +66,24 @@
 - **Venta Libre con tope 12** (`Sales.tsx`): `FREE_ITEM_MAX_QTY = 12` + helper `isFreeItem` (stock 9999 o SKU `VL-`). El botón `+` del modal y del carrito se detiene en 12; la cantidad escrita a mano se respeta aunque sea mayor y nunca se recorta al pulsar `+`. Ficha: `02-DOCS/wiki/features/2026-12-02-tope-venta-libre.md`.
 - **Verificación**: build OK, lint limpio, 13/13 tests; `/api/products` sin sesión = 11 productos de la org demo (una sola organización); `/api/products/MOT-0001` = 404.
 
+## Estado (2026-12-03, auditoría de tasa BCV por transacción)
+- **Registran tasa**: `sales` (6681), `payments` (6728), `inventory_movements` de venta (6782), `purchases` (8742), `expenses`/`expense_payments` (6370), `orders` (2615), cotizaciones (3827), `receivable_payments` (7226), `payable_payments` (8571), `bank_movements` (4540/4685), `customer_advances` (7467).
+- **No registran tasa**: `accounts_receivable` (no tiene columna; la CxC de venta a crédito 6803 y la manual no guardan tasa) y la CxP creada por compra a crédito (8773 servidor / 2312 `db.ts`), que queda en el default 1.
+- **Riesgo de tasa falsa**: casi todos los endpoints usan `Number(rate) || 1` y ventas `roundMoney(...) || 1`; compras/pedidos usan `lastCertifiedRate?.appliedRate || 877.90` (974, 2528, 2982, `src/lib/currency.ts:3`). El `GET /api/bcv/rates` NO persiste en `exchange_rates` (solo el guardado manual, 1307), así que tras reiniciar el server el fallback es 877.90 (hoy BCV 934.2954, −6 %).
+- **Lecturas**: `SalesReport.tsx` (97/640) y la columna VES del P&L (`ProfitLoss.tsx:279`) reconvierten el histórico con la tasa de hoy; `AccountsReport.tsx` sí usa `m.rate` por movimiento.
+- **Datos reales**: la org de prueba solo tiene 8 `bank_movements` de octubre con tasa 886.23–888.12 (distinta de la de hoy) → el almacenamiento histórico funciona ahí; no hay ventas/compras/gastos para muestrear.
+- **Implementado en esta sesión (2026-12-03)**: resolución de tasa por transacción en el servidor (`api/server.ts`):
+  - `resolveTransactionRate(providedRate)`: usa la tasa del cliente si >1 y dentro ±20 % de la certificada; ignora la heredada 877.90 si hay tasa certificada distinta; usa la certificada si falta la del cliente; lanza `RateUnavailableError` y responde 409 si no hay ninguna. Recalcula `total_ves = total_usd * rate` cuando el servidor corrige la tasa.
+  - `getCertifiedRate()`: devuelve la tasa certificada en memoria o null.
+  - `RateUnavailableError`: error personalizado para rechazar operaciones sin tasa.
+  - `calculateTransactionVES(usdAmount, providedRate)`: usa `resolveTransactionRate` internamente.
+  - Endpoints migrados a resolver de tasa: `/api/sales` POST, `/api/quotes` POST/PATCH, `/api/orders`, `/api/expenses` POST/PATCH, `/api/expenses/:id/pay`, `/api/bank-movements`, `/api/bank-transfers`, `/api/customer-advances`, `/api/inventory/adjustments`, `/api/accounts-receivable/:id/payments`, `/api/accounts-payable` y `/api/accounts-payable/:id/payments`, `/api/purchases`.
+  - `/api/public/config` y `/api/public/config/:slug` usan `resolvePublicRate()` (memoria o última fila de `exchange_rates`).
+  - `DashboardLayout.tsx`: refresco cada 30 min (`RATE_REFRESH_MS`) y al volver a la pestaña (`visibilitychange`).
+  - `src/lib/supabase/db.ts`: `createPurchaseInSupabase` usa `getActiveExchangeRate()` en vez de `1`.
+- **SalesReport.tsx**: cada documento de venta conserva su tasa histórica (`exchange_rate`, `total_ves`); las KPIs y exportaciones (Excel/CSV/Print) usan `rateFor(s)` / `vesFor(s)` para mostrar los bolívares del momento de la transacción, no reconvertidos con la tasa de hoy; agregados de productos y métodos de pago suman usando la tasa de cada venta.
+- **Compilación**: `npm run build` OK, `npm run lint` limpio, `npm run test` 13/13 aprobados.
+- **Servidor**: `tsx server.ts` en http://0.0.0.0:3000, BCV hoy 934.2954 (`BCV_DIRECT`, 2026-12-03).
+- Pendiente de decisión del usuario: añadir columna `exchange_rate` a `accounts_receivable` (requiere migración de esquema).
+
 

@@ -41,6 +41,10 @@ interface SaleRecord {
   display_number: string;
   created_at: string;
   total_usd: number;
+  /** Tasa BCV con la que se registró el documento (histórica). */
+  exchange_rate?: number;
+  /** Total en bolívares tal como quedó grabado al emitir el documento. */
+  total_ves?: number;
   status: string;
   customer_name: string;
   customer_doc?: string;
@@ -60,6 +64,18 @@ export const SalesReportPage = () => {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [exchangeRate, setExchangeRate] = useState(getActiveExchangeRate());
+
+  // Tasa histórica de cada documento. Los reportes deben mostrar los bolívares
+  // del momento de la venta, no reconvertir el histórico con la tasa de hoy.
+  const rateFor = (record: SaleRecord): number => {
+    const rate = Number(record.exchange_rate);
+    return Number.isFinite(rate) && rate > 1 ? rate : exchangeRate;
+  };
+  const vesFor = (record: SaleRecord): number => {
+    const stored = Number(record.total_ves);
+    if (Number.isFinite(stored) && stored > 0) return stored;
+    return (Number(record.total_usd) || 0) * rateFor(record);
+  };
   
   // Modal state
   const [selectedMovementDetail, setSelectedMovementDetail] = useState<SaleRecord | null>(null);
@@ -166,6 +182,8 @@ export const SalesReportPage = () => {
           display_number: displayNumber,
           created_at: s.created_at,
           total_usd: Number(s.total_usd) || 0,
+          exchange_rate: Number(s.exchange_rate) > 1 ? Number(s.exchange_rate) : undefined,
+          total_ves: Number(s.total_ves) > 0 ? Number(s.total_ves) : undefined,
           status: s.status || 'COMPLETADA',
           customer_name: customerName,
           customer_doc: customerDoc,
@@ -212,6 +230,8 @@ export const SalesReportPage = () => {
                 display_number: displayNum,
                 created_at: o.created_at,
                 total_usd: Number(o.total_usd) || 0,
+                exchange_rate: Number(o.exchange_rate) > 1 ? Number(o.exchange_rate) : undefined,
+                total_ves: Number(o.total_ves) > 0 ? Number(o.total_ves) : undefined,
                 status: o.delivery_status || o.payment_status || 'ENTREGADO',
                 customer_name: o.customer_name || 'Cliente Web',
                 customer_doc: o.customer_doc || 'N/A',
@@ -298,10 +318,12 @@ export const SalesReportPage = () => {
       name: string;
       totalQuantity: number;
       totalUsd: number;
+      totalVes: number;
       ordersCount: number;
     }>();
 
     salesMatchingPeriodAndDoc.forEach(s => {
+      const saleRate = rateFor(s);
       (s.items || []).forEach(it => {
         const key = (it.sku && it.sku !== 'S/N' && it.sku !== 'WEB') ? it.sku : it.name;
         const current = map.get(key) || {
@@ -309,10 +331,12 @@ export const SalesReportPage = () => {
           name: it.name || 'Producto sin nombre',
           totalQuantity: 0,
           totalUsd: 0,
+          totalVes: 0,
           ordersCount: 0
         };
         current.totalQuantity += Number(it.quantity) || 1;
         current.totalUsd += Number(it.total_usd) || 0;
+        current.totalVes += (Number(it.total_usd) || 0) * saleRate;
         current.ordersCount += 1;
         map.set(key, current);
       });
@@ -334,19 +358,23 @@ export const SalesReportPage = () => {
       method: string;
       transactionsCount: number;
       totalUsd: number;
+      totalVes: number;
     }>();
 
     salesMatchingPeriodAndDoc.forEach(s => {
+      const saleRate = rateFor(s);
       if (s.payments && s.payments.length > 0) {
         s.payments.forEach(p => {
           const key = p.method || 'Efectivo';
           const current = map.get(key) || {
             method: key,
             transactionsCount: 0,
-            totalUsd: 0
+            totalUsd: 0,
+            totalVes: 0
           };
           current.transactionsCount += 1;
           current.totalUsd += Number(p.amount_usd) || 0;
+          current.totalVes += (Number(p.amount_usd) || 0) * saleRate;
           map.set(key, current);
         });
       } else {
@@ -354,10 +382,12 @@ export const SalesReportPage = () => {
         const current = map.get(key) || {
           method: key,
           transactionsCount: 0,
-          totalUsd: 0
+          totalUsd: 0,
+          totalVes: 0
         };
         current.transactionsCount += 1;
         current.totalUsd += Number(s.total_usd) || 0;
+        current.totalVes += (Number(s.total_usd) || 0) * saleRate;
         map.set(key, current);
       }
     });
@@ -374,8 +404,11 @@ export const SalesReportPage = () => {
 
   const totalOrders = salesMatchingPeriodAndDoc.length;
   const totalIncome = salesMatchingPeriodAndDoc.reduce((sum, s) => sum + Number(s.total_usd || 0), 0);
+  // Suma de los bolívares realmente facturados (cada venta con su tasa histórica)
+  const totalIncomeVes = salesMatchingPeriodAndDoc.reduce((sum, s) => sum + vesFor(s), 0);
   const estimatedProfit = totalIncome * 0.35;
   const averageTicket = totalOrders > 0 ? totalIncome / totalOrders : 0;
+  const averageTicketVes = totalOrders > 0 ? totalIncomeVes / totalOrders : 0;
 
   // Exportar a Excel (.xlsx) adaptado a la vista activa
   const handleExportExcel = () => {
@@ -388,7 +421,7 @@ export const SalesReportPage = () => {
         'Cantidad Vendida': p.totalQuantity,
         'Precio Promedio USD': (p.totalQuantity > 0 ? (p.totalUsd / p.totalQuantity).toFixed(2) : '0.00'),
         'Total USD': p.totalUsd.toFixed(2),
-        'Total VES': (p.totalUsd * exchangeRate).toFixed(2),
+        'Total VES': p.totalVes.toFixed(2),
         '% Participación': totalIncome > 0 ? `${((p.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
       }));
       const worksheet = createWorksheetWithBusinessHeader('Reporte de Productos Más Vendidos', rows);
@@ -404,7 +437,7 @@ export const SalesReportPage = () => {
         'Método de Pago': m.method,
         'N° Transacciones': m.transactionsCount,
         'Total Recaudado USD': m.totalUsd.toFixed(2),
-        'Total Recaudado VES': (m.totalUsd * exchangeRate).toFixed(2),
+        'Total Recaudado VES': m.totalVes.toFixed(2),
         'Ticket Promedio USD': (m.transactionsCount > 0 ? (m.totalUsd / m.transactionsCount).toFixed(2) : '0.00'),
         '% Participación': totalIncome > 0 ? `${((m.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
       }));
@@ -425,7 +458,7 @@ export const SalesReportPage = () => {
       'Identificación / RIF': s.customer_doc || 'N/A',
       'Métodos de Pago': s.payment_method,
       'Monto USD': Number(s.total_usd).toFixed(2),
-      'Monto VES': (Number(s.total_usd) * exchangeRate).toFixed(2),
+      'Monto VES': vesFor(s).toFixed(2),
       'Estado': s.status
     }));
 
@@ -454,7 +487,7 @@ export const SalesReportPage = () => {
         p.totalQuantity,
         (p.totalQuantity > 0 ? (p.totalUsd / p.totalQuantity).toFixed(2) : '0.00'),
         p.totalUsd.toFixed(2),
-        (p.totalUsd * exchangeRate).toFixed(2),
+        p.totalVes.toFixed(2),
         totalIncome > 0 ? `"${((p.totalUsd / totalIncome) * 100).toFixed(1)}%"` : '"0%"'
       ].join(','));
       const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
@@ -476,7 +509,7 @@ export const SalesReportPage = () => {
         `"${m.method.replace(/"/g, '""')}"`,
         m.transactionsCount,
         m.totalUsd.toFixed(2),
-        (m.totalUsd * exchangeRate).toFixed(2),
+        m.totalVes.toFixed(2),
         (m.transactionsCount > 0 ? (m.totalUsd / m.transactionsCount).toFixed(2) : '0.00'),
         totalIncome > 0 ? `"${((m.totalUsd / totalIncome) * 100).toFixed(1)}%"` : '"0%"'
       ].join(','));
@@ -516,7 +549,7 @@ export const SalesReportPage = () => {
         `"${(s.customer_doc || 'N/A').replace(/"/g, '""')}"`,
         `"${(s.payment_method || '').replace(/"/g, '""')}"`,
         Number(s.total_usd || 0).toFixed(2),
-        (Number(s.total_usd || 0) * exchangeRate).toFixed(2),
+        vesFor(s).toFixed(2),
         `"${s.status || ''}"`
       ].join(',');
     });
@@ -575,7 +608,7 @@ export const SalesReportPage = () => {
                 <td style="text-align: center;">${p.totalQuantity}</td>
                 <td style="text-align: right;">$${p.totalQuantity > 0 ? (p.totalUsd / p.totalQuantity).toFixed(2) : '0.00'}</td>
                 <td style="text-align: right;">$${p.totalUsd.toFixed(2)}</td>
-                <td style="text-align: right;">Bs. ${(p.totalUsd * exchangeRate).toFixed(2)}</td>
+                <td style="text-align: right;">Bs. ${p.totalVes.toFixed(2)}</td>
                 <td style="text-align: right;">${totalIncome > 0 ? `${((p.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'}</td>
               </tr>
             `).join('')}
@@ -602,7 +635,7 @@ export const SalesReportPage = () => {
                 <td><b>${m.method}</b></td>
                 <td style="text-align: center;">${m.transactionsCount}</td>
                 <td style="text-align: right;">$${m.totalUsd.toFixed(2)}</td>
-                <td style="text-align: right;">Bs. ${(m.totalUsd * exchangeRate).toFixed(2)}</td>
+                <td style="text-align: right;">Bs. ${m.totalVes.toFixed(2)}</td>
                 <td style="text-align: right;">$${m.transactionsCount > 0 ? (m.totalUsd / m.transactionsCount).toFixed(2) : '0.00'}</td>
                 <td style="text-align: right;">${totalIncome > 0 ? `${((m.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'}</td>
               </tr>
@@ -637,7 +670,7 @@ export const SalesReportPage = () => {
                 <td>${s.customer_doc || 'N/A'}</td>
                 <td>${s.payment_method}</td>
                 <td style="text-align: right;">$${Number(s.total_usd).toFixed(2)}</td>
-                <td style="text-align: right;">Bs. ${(Number(s.total_usd) * exchangeRate).toFixed(2)}</td>
+                <td style="text-align: right;">Bs. ${vesFor(s).toFixed(2)}</td>
                 <td>${s.status}</td>
               </tr>
             `).join('')}
@@ -667,7 +700,7 @@ export const SalesReportPage = () => {
         </style>
       </head>
       <body>
-        ${getReportHeaderHtml(title, `Generado el: ${new Date().toLocaleString()} | Tasa BCV: ${exchangeRate.toFixed(2)} Bs/USD`)}
+        ${getReportHeaderHtml(title, `Generado el: ${new Date().toLocaleString()} | Tasa BCV de referencia: ${exchangeRate.toFixed(2)} Bs/USD (cada documento conserva la tasa de su fecha)`)}
         ${tableHtml}
         ${getReportFooterHtml()}
         <script>
@@ -936,7 +969,7 @@ export const SalesReportPage = () => {
         <Card>
           <div className="kpi-label">Total Ingresos Facturados</div>
           <div className="kpi-value">{isLoading ? '—' : formatUSD(totalIncome)}</div>
-          <div className="muted small">Equivalente: {formatVES(totalIncome * exchangeRate)}</div>
+          <div className="muted small">Equivalente: {formatVES(totalIncomeVes)}</div>
         </Card>
         <Card>
           <div className="kpi-label">Utilidad Estimada</div>
@@ -946,7 +979,7 @@ export const SalesReportPage = () => {
         <Card>
           <div className="kpi-label">Ticket Promedio</div>
           <div className="kpi-value">{isLoading ? '—' : formatUSD(averageTicket)}</div>
-          <div className="muted small">Equivalente: {formatVES(averageTicket * exchangeRate)}</div>
+          <div className="muted small">Equivalente: {formatVES(averageTicketVes)}</div>
         </Card>
       </div>
 
@@ -1055,7 +1088,7 @@ export const SalesReportPage = () => {
                           />
                           {formatUSD(Number(mov.total_usd))}
                         </td>
-                        <td className="num muted rep-col-oculta">{formatVES(Number(mov.total_usd) * exchangeRate)}</td>
+                        <td className="num muted rep-col-oculta">{formatVES(vesFor(mov))}</td>
                         <td className="rep-col-oculta">
                           <span className={`badge ${mov.status === 'COMPLETADA' || mov.status === 'ENTREGADO' || mov.status === 'PAGADO' ? 'success' : 'warning'}`}>
                             {mov.status}
@@ -1153,7 +1186,7 @@ export const SalesReportPage = () => {
                           </td>
                           <td className="num muted">{formatUSD(avgPrice)}</td>
                           <td className="num font-bold">{formatUSD(prod.totalUsd)}</td>
-                          <td className="num muted">{formatVES(prod.totalUsd * exchangeRate)}</td>
+                          <td className="num muted">{formatVES(prod.totalVes)}</td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                               <div 
@@ -1236,7 +1269,7 @@ export const SalesReportPage = () => {
                             </span>
                           </td>
                           <td className="num font-bold">{formatUSD(m.totalUsd)}</td>
-                          <td className="num muted">{formatVES(m.totalUsd * exchangeRate)}</td>
+                          <td className="num muted">{formatVES(m.totalVes)}</td>
                           <td className="num muted">{formatUSD(avgTicket)}</td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

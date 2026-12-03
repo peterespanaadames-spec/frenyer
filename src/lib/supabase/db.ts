@@ -1,5 +1,6 @@
 import { supabase, hasBrowserSupabaseClient as isSupabaseConfigured } from './client';
 import { authenticatedFetch, withSessionInit } from './api';
+import { getActiveExchangeRate } from '../currency';
 
 export interface DbCustomer {
   id: string;
@@ -2070,7 +2071,7 @@ export async function createPurchaseInSupabase(input: {
 }): Promise<{ success: boolean; purchaseId?: string; docNumber?: string; error?: string }> {
   try {
     const orgId = (await getActiveOrgId()) || '00000000-0000-0000-0000-000000000001';
-    const rate = Number(input.exchangeRate) || 1;
+    const rate = Number(input.exchangeRate) > 1 ? Number(input.exchangeRate) : getActiveExchangeRate();
 
     // Calcular totales
     const subtotal = input.items.reduce((acc, it) => acc + (it.quantity * it.unitCostUSD), 0);
@@ -2200,6 +2201,7 @@ export async function createPurchaseInSupabase(input: {
             name: it.name,
             quantity: it.quantity,
             unit_cost_usd: it.unitCostUSD,
+            exchange_rate: rate,
             total_usd: Math.round(it.quantity * it.unitCostUSD * 100) / 100,
             total_ves: Math.round(it.quantity * it.unitCostUSD * rate * 100) / 100
           }));
@@ -2315,6 +2317,7 @@ export async function createPurchaseInSupabase(input: {
         doc_number: input.invoiceNumber.trim() || docNumber,
         concept: `Compra de inventario (${docNumber})`,
         origin: 'Compra Interna',
+        exchange_rate: rate,
         total_usd: totalUsd,
         balance_usd: totalUsd,
         status: 'PENDIENTE',
