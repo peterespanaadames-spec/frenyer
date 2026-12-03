@@ -74,6 +74,10 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
   });
 
   useEffect(() => {
+    setUserPermissions(['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios']);
+  }, []);
+
+  useEffect(() => {
     const handleUserChange = () => {
       try {
         const stored = localStorage.getItem('frenyer_active_user');
