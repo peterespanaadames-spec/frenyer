@@ -546,8 +546,18 @@ export function Sales() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // Categories list
-  const categories = ['Todas', ...Array.from(new Set(catalog.map(p => p.category)))];
+  // Categories list: 'Todas' + top 4 most sold categories by product rotation
+  const categories = (() => {
+    const counts: Record<string, number> = {};
+    for (const p of catalog) {
+      if (p.category) {
+        counts[p.category] = (counts[p.category] || 0) + (productRotation[p.sku] || 0);
+      }
+    }
+    const allCats = Array.from(new Set(catalog.map(p => p.category).filter(Boolean)));
+    allCats.sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
+    return ['Todas', ...allCats.slice(0, 4)];
+  })();
 
   // Cart operations
   const addToCart = (product: PosProduct) => {
