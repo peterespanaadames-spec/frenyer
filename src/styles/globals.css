@@ -4146,6 +4146,69 @@ button:active:not(:disabled) {
 .mobile-fab { position: fixed; right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); width: 48px; height: 48px; border-radius: 9999px; border: none; background: #2D2E32; color: #FFFFFF; display: grid; place-items: center; box-shadow: 0 6px 16px rgba(45,46,50,0.35); cursor: pointer; z-index: 45; }
 .mobile-page { padding: 12px; }
 /* =====================================================================
+   POS ESCRITORIO — tarjetas de producto compactas.
+   Reduce altura y tipografía y suma columnas en pantallas anchas para
+   que se vean más productos cargados sin desplazarse. El tramo móvil
+   (≤767px) conserva su propio bloque más abajo y no se ve afectado.
+   ===================================================================== */
+@media (min-width: 768px) {
+  .pos-root .pos-products-grid {
+    /* Columnas automáticas: el número depende del ancho real del panel,
+       no del ancho de la ventana (la barra lateral y el carrito lo reducen). */
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)) !important;
+    gap: 6px !important;
+  }
+  .pos-root .pos-product-card {
+    min-height: 74px !important;
+    padding: 6px 8px !important;
+    border-radius: 10px !important;
+    min-width: 0;
+  }
+  .pos-root .pos-product-top {
+    margin-bottom: 3px !important;
+    gap: 4px !important;
+  }
+  .pos-root .pos-product-sku {
+    font-size: 9.5px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pos-root .pos-product-stock,
+  .pos-root .pos-product-rot {
+    font-size: 9px !important;
+    padding: 1px 5px !important;
+    line-height: 1.2;
+    flex-shrink: 0;
+  }
+  .pos-root .pos-product-title {
+    font-size: 11px !important;
+    line-height: 1.22 !important;
+    margin-bottom: 4px !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .pos-root .pos-product-price-row { padding-top: 5px !important; }
+  .pos-root .pos-product-price-bs {
+    font-size: 12.5px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pos-root .pos-product-price-usd { font-size: 10px !important; flex-shrink: 0; }
+  .pos-root .pos-free-card {
+    min-height: 74px !important;
+    padding: 6px !important;
+    gap: 4px !important;
+  }
+  .pos-root .pos-free-card svg { width: 18px !important; height: 18px !important; }
+  .pos-root .pos-free-title { font-size: 11px !important; }
+  .pos-root .pos-free-sub { font-size: 10px !important; }
+}
+
+/* =====================================================================
    POS MÓVIL REPARADO (≤767px y ≤360px) — bloque final en cascada.
    Cubre todo el tramo móvil del AppShell (≤767px) con clases semánticas
    propias (.pos-main-grid, .pos-products-grid, .pos-cart-item, .pos-cobrar-btn)

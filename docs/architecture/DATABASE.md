@@ -211,7 +211,7 @@ crea solo vía el trigger `SECURITY DEFINER`.
 | `status` | text | **NN**, DF `'Activo'` | `0001:6` |
 | `created_at` | timestamptz | **NN**, DF `now()` | `0001:6` |
 | `barcode`, `cost_usd`, `min_stock`, `unit`, `image_url` | — | ⚠ **faltan** — solo en el no-op `0002:86-94`; `cost_usd` lo **exigen** `0013:257` y el trigger de stock | `0002:86` |
-| `brand`, `description` | text | ⚠ **nunca declaradas**, pero se envían en `DEFAULT_CATALOG_PRODUCTS` (`server.ts:1044-1045`) y se tipan en `DbProduct` | — |
+| `brand`, `description` | text | ⚠ **nunca declaradas** en migraciones, pero se envían desde el catálogo (`POST /api/products`) y se tipan en `DbProduct` | — |
 
 **Índices:** `products_org_idx` (`0001:7`), `idx_products_org` (`0002:99`),
 `idx_products_sku` (`0002:100`), `idx_products_branch` (`0015:35`).

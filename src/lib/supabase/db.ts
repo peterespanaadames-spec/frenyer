@@ -274,10 +274,6 @@ export async function deleteCustomerFromSupabase(id: string): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 export async function fetchSuppliersFromSupabase(organizationId?: string): Promise<DbSupplier[]> {
-  const rawLocal: DbSupplier[] = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('frenyer_local_suppliers') || '[]')
-    : [];
-
   let serverData: DbSupplier[] = [];
   try {
     const res = await authenticatedFetch('/api/suppliers');
@@ -301,16 +297,10 @@ export async function fetchSuppliersFromSupabase(organizationId?: string): Promi
 
       let { data, error } = await query;
       if (!error && (!data || data.length === 0) && scopedOrganizationId) {
-        // Fallback: consultar sin restricción de organization_id para recuperar proveedores globales o de demostración
-        try {
-          const { data: allData, error: allErr } = await supabase
-            .from('suppliers')
-            .select('id, name, doc_number, doc_type, phone, email, address, contact_person, status, organization_id, created_at, balance_usd')
-            .order('created_at', { ascending: false });
-          if (!allErr && allData && allData.length > 0) {
-            data = allData;
-          }
-        } catch { }
+        // Sin resultados para esta organización: se devuelve lista vacía.
+        // NUNCA se consulta sin organization_id, porque expondría proveedores
+        // de otras empresas (fuga entre inquilinos).
+        data = [];
       }
 
       if (!error && data) {
@@ -356,21 +346,8 @@ export async function fetchSuppliersFromSupabase(organizationId?: string): Promi
     }
   }
 
-  // 3. Fusionar datos de localStorage solo si no están ya registrados
-  for (const s of rawLocal) {
-    if (!s) continue;
-    const k = getSupplierKey(s);
-    if (!canonicalMap.has(k)) {
-      canonicalMap.set(k, s);
-    }
-  }
-
-  const merged = Array.from(canonicalMap.values());
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('frenyer_local_suppliers', JSON.stringify(merged));
-  }
-
-  return merged.length > 0 ? merged : rawLocal;
+  // Solo filas que existen en Supabase: nada del almacenamiento del navegador.
+  return Array.from(canonicalMap.values());
 }
 
 export async function createSupplierInSupabase(
@@ -966,17 +943,14 @@ export async function recordSaleInSupabase(
 // ---------------------------------------------------------------------------
 
 export async function fetchQuotesFromSupabase(): Promise<DbQuote[]> {
-  const localQuotes: DbQuote[] = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('frenyer_local_quotes') || '[]')
-    : [];
-
   // 1. Intentar proxy del servidor primero si está disponible
   try {
     const res = await authenticatedFetch('/api/quotes');
     if (res.ok) {
       const json = await res.json();
-      if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-        return json.data;
+      if (json.success && Array.isArray(json.data)) {
+        // Se respeta la respuesta aunque venga vacía: el tenant no tiene cotizaciones.
+        return json.data as DbQuote[];
       }
     }
   } catch {
@@ -984,7 +958,7 @@ export async function fetchQuotesFromSupabase(): Promise<DbQuote[]> {
   }
 
   if (!isSupabaseConfigured) {
-    return localQuotes;
+    return [];
   }
 
   // 2. Cliente directo de Supabase: consulta sobre la tabla core 'sales'
@@ -1064,7 +1038,7 @@ export async function fetchQuotesFromSupabase(): Promise<DbQuote[]> {
       }
 
       console.warn('Aviso al consultar cotizaciones en Supabase:', error.message);
-      return localQuotes;
+      return [];
     }
 
     const dbQuotes = (data || []).map((q: any) => ({
@@ -1073,17 +1047,11 @@ export async function fetchQuotesFromSupabase(): Promise<DbQuote[]> {
       items: q.sale_items || q.items || []
     })) as DbQuote[];
 
-    // Si la base de datos tiene cotizaciones, devolverlas (unificando cualquier cotización local no persistida)
-    if (dbQuotes.length > 0) {
-      const dbIds = new Set(dbQuotes.map(q => q.id));
-      const missingLocal = localQuotes.filter(lq => !dbIds.has(lq.id));
-      return [...dbQuotes, ...missingLocal];
-    }
-
-    return localQuotes;
+    // Solo cotizaciones existentes en Supabase: nada del navegador.
+    return dbQuotes;
   } catch (err) {
     console.warn('Aviso de red consultando cotizaciones en Supabase:', err);
-    return localQuotes;
+    return [];
   }
 }
 
@@ -2034,17 +2002,14 @@ export interface DbPurchase {
 }
 
 export async function fetchPurchasesFromSupabase(): Promise<DbPurchase[]> {
-  const localPurchases: DbPurchase[] = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('frenyer_local_purchases') || '[]')
-    : [];
-
-  // 1. Intentar endpoint proxy del servidor
+  // 1. Intentar endpoint proxy del servidor (fuente real: Supabase)
   try {
     const res = await authenticatedFetch('/api/purchases');
     if (res.ok) {
       const json = await res.json();
-      if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-        return json.data;
+      if (json.success && Array.isArray(json.data)) {
+        // Se respeta la respuesta aunque venga vacía: el tenant no tiene compras.
+        return json.data as DbPurchase[];
       }
     }
   } catch {
@@ -2052,7 +2017,7 @@ export async function fetchPurchasesFromSupabase(): Promise<DbPurchase[]> {
   }
 
   if (!isSupabaseConfigured) {
-    return localPurchases;
+    return [];
   }
 
   // 2. Cliente directo Supabase
@@ -2068,16 +2033,15 @@ export async function fetchPurchasesFromSupabase(): Promise<DbPurchase[]> {
     }
 
     const { data, error } = await query;
-    if (!error && Array.isArray(data) && data.length > 0) {
-      const dbIds = new Set(data.map((p: any) => p.id));
-      const missingLocal = localPurchases.filter(lp => !dbIds.has(lp.id));
-      return [...data, ...missingLocal] as DbPurchase[];
+    if (!error && Array.isArray(data)) {
+      return data as DbPurchase[];
     }
   } catch (err) {
     console.warn('Aviso consultando compras en Supabase:', err);
   }
 
-  return localPurchases;
+  // Sin respaldo del navegador: si Supabase no respondió, no hay compras que mostrar.
+  return [];
 }
 
 export async function createPurchaseInSupabase(input: {
@@ -3178,27 +3142,18 @@ export async function recordExpensePaymentInSupabase(
 // ---------------------------------------------------------------------------
 
 export async function fetchInventoryMovementsFromSupabase(): Promise<DbInventoryMovement[]> {
-  const localAdjustments: DbInventoryMovement[] = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('frenyer_local_adjustments') || '[]')
-    : [];
-  const localPurchases: any[] = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('frenyer_local_purchases') || '[]')
-    : [];
-
   // 1. Intentar endpoint proxy del servidor (unifica inventory_movements, sales y purchases reales)
   try {
     const res = await authenticatedFetch('/api/inventory/movements');
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        const loggedKeys = new Set(json.data.map((m: any) => `${m.doc_number}-${m.sku}`));
-        const missingAdjustments = localAdjustments.filter(a => !loggedKeys.has(`${a.doc_number}-${a.sku}`));
-        const merged = [...json.data, ...missingAdjustments].sort((a, b) => {
+        // Solo movimientos reales del servidor: nada del navegador.
+        return [...json.data].sort((a: any, b: any) => {
           const tA = new Date(a.created_at).getTime() || 0;
           const tB = new Date(b.created_at).getTime() || 0;
           return tB - tA;
         });
-        return merged;
       }
     }
   } catch (err) {
@@ -3207,7 +3162,7 @@ export async function fetchInventoryMovementsFromSupabase(): Promise<DbInventory
 
   // 2. Cliente directo de Supabase con reconstrucción automática
   if (!isSupabaseConfigured) {
-    return localAdjustments;
+    return [];
   }
 
   try {
@@ -3289,12 +3244,9 @@ export async function fetchInventoryMovementsFromSupabase(): Promise<DbInventory
         .order('created_at', { ascending: false })
         .limit(250);
 
-      const dbPurchases = (!purErr && Array.isArray(purData)) ? purData : [];
-      const dbIds = new Set(dbPurchases.map((p: any) => p.id));
-      const extraLocalPurchases = localPurchases.filter(lp => !dbIds.has(lp.id));
-      const allPurchases = [...dbPurchases, ...extraLocalPurchases];
+      const dbPurchases: any[] = (!purErr && Array.isArray(purData)) ? purData : [];
 
-      for (const pur of allPurchases) {
+      for (const pur of dbPurchases) {
         const items = Array.isArray(pur.purchase_items) ? pur.purchase_items : (pur.items || []);
         const suppName = (pur as any).suppliers?.name || (pur as any).supplier_name || 'Proveedor';
         for (const item of items) {
@@ -3330,13 +3282,11 @@ export async function fetchInventoryMovementsFromSupabase(): Promise<DbInventory
       console.warn('Aviso consultando compras para kárdex:', purErr);
     }
 
-    // 2.D: Unificar todas las fuentes
-    const missingAdjustments = localAdjustments.filter(a => !loggedKeys.has(`${a.doc_number}-${a.sku}`));
+    // 2.D: Unificar todas las fuentes (todas de Supabase)
     const combined = [
       ...directMovements,
       ...salesMovements,
-      ...purchasesMovements,
-      ...missingAdjustments
+      ...purchasesMovements
     ].sort((a, b) => {
       const tA = new Date(a.created_at).getTime() || 0;
       const tB = new Date(b.created_at).getTime() || 0;
@@ -3348,7 +3298,7 @@ export async function fetchInventoryMovementsFromSupabase(): Promise<DbInventory
     console.warn('Aviso consultando kárdex directo:', err);
   }
 
-  return localAdjustments;
+  return [];
 }
 
 export async function recordInventoryAdjustmentInSupabase(adjustment: {
@@ -3487,16 +3437,14 @@ export async function recordInventoryAdjustmentInSupabase(adjustment: {
         // ignore
       }
 
-      return {
-        success: true,
-        data: movPayload as DbInventoryMovement
-      };
+      // Sin confirmación de Supabase no se puede afirmar que el ajuste exista.
+      return { success: false, error: 'No se pudo registrar el ajuste de inventario.' };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error en ajuste de inventario.' };
     }
   }
 
-  return { success: false, error: 'Supabase no está configurado.' };
+  return { success: false, error: 'No se pudo registrar el ajuste de inventario.' };
 }
 
 // ---------------------------------------------------------------------------

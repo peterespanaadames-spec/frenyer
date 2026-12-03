@@ -224,8 +224,8 @@ Se activa cuando Supabase **no está configurado** o cuando se define `FRENYER_A
 
 ### 7.3 Modo público (sin sesión)
 
-Sin sesión, la aplicación sigue funcionando como **tienda pública**: el catálogo se sirve con
-`DEFAULT_CATALOG_PRODUCTS` y `POST /api/orders` acepta compras.
+Sin sesión, la aplicación sigue funcionando como **tienda pública**: el catálogo se sirve solo con
+filas reales de Supabase de la organización demo y `POST /api/orders` acepta compras.
 
 ---
 

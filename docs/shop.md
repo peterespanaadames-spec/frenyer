@@ -92,7 +92,7 @@ Cliente** (`CustomerPortal.tsx`), con cuatro pestañas:
 
 | Regla | Detalle |
 |---|---|
-| **Acceso sin cuenta** | La tienda se navega y se compra sin registrarse. El catálogo cae a `DEFAULT_CATALOG_PRODUCTS` (10 ítems) si no hay productos en la base de datos. |
+| **Acceso sin cuenta** | La tienda se navega y se compra sin registrarse. Sin `slug` solo se muestra el catálogo real de la organización demo; si esa organización no tiene productos, la tienda aparece vacía (nunca con datos inventados). |
 | **Stock nunca negativo** | El servidor rechaza con 400 un pedido que lo dejaría negativo. |
 | **Estados de entrega** | `RECIBIDO` → `PREPARADO` → `LISTO_PARA_ENTREGAR` → `EN_CAMINO` → `ENTREGADO`. `CANCELADO` es irreversible. |
 | **Estados de pago** | `PENDIENTE` → `PAGADO`, o `REEMBOLSADO`. |

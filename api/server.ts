@@ -1749,158 +1749,12 @@ async function authenticatedSupabaseRestRequest(
   return res_supa;
 }
 
-const DEFAULT_CATALOG_PRODUCTS = [
-  {
-    id: '5e9ce423-ba0d-4870-9f6f-44332d1e4189',
-    sku: 'MOT-0001',
-    barcode: '7591001000112',
-    name: 'Amortiguador Delantero Reforzado Gas',
-    category: 'Repuestos',
-    brand: 'Monroe',
-    description: 'Amortiguador delantero presurizado con nitrÃ³geno de alta durabilidad para vÃ­as venezolanas.',
-    unit: 'UND',
-    cost_usd: 25.15,
-    price_usd: 35.00,
-    stock: 22,
-    min_stock: 5,
-    status: 'Activo'
-  },
-  {
-    id: '6f0de534-ca1e-4981-a070-55443e2f5290',
-    sku: 'BAT-0002',
-    barcode: '7591001000229',
-    name: 'BaterÃ­a Automotriz 12V 800AMP Libre Mantenimiento',
-    category: 'Electricidad',
-    brand: 'Duncan',
-    description: 'BaterÃ­a sellada de alta capacidad de arranque en frÃ­o 800AMP con garantÃ­a nacional.',
-    unit: 'UND',
-    cost_usd: 72.00,
-    price_usd: 95.00,
-    stock: 15,
-    min_stock: 3,
-    status: 'Activo'
-  },
-  {
-    id: '7a1ef645-db2f-4a92-b181-66554f306301',
-    sku: 'LUB-0003',
-    barcode: '7591001000336',
-    name: 'Aceite de Motor SintÃ©tico 20W50 1 GalÃ³n',
-    category: 'Lubricantes',
-    brand: 'Castrol',
-    description: 'Lubricante sintÃ©tico con aditivos antidesgaste para mÃ¡xima protecciÃ³n tÃ©rmica y antifricciÃ³n.',
-    unit: 'GLN',
-    cost_usd: 8.50,
-    price_usd: 12.00,
-    stock: 45,
-    min_stock: 10,
-    status: 'Activo'
-  },
-  {
-    id: '8b2fa756-ec30-4b03-c292-776650417412',
-    sku: 'FRE-0004',
-    barcode: '7591001000443',
-    name: 'Pastillas de Freno CerÃ¡mica Delanteras',
-    category: 'Frenos',
-    brand: 'Wagner',
-    description: 'Juego de pastillas cerÃ¡micas de bajo desprendimiento de polvo y frenado suave sin chirridos.',
-    unit: 'JGO',
-    cost_usd: 19.00,
-    price_usd: 28.00,
-    stock: 18,
-    min_stock: 4,
-    status: 'Activo'
-  },
-  {
-    id: '9c30b867-fd41-4c14-d3a3-887761528523',
-    sku: 'FLT-0005',
-    barcode: '7591001000550',
-    name: 'Filtro de Aire Alto Rendimiento Flujo Directo',
-    category: 'Filtros',
-    brand: 'K&N',
-    description: 'Filtro de aire de algodÃ³n de alta permeabilidad lavable y de flujo Ã³ptimo.',
-    unit: 'UND',
-    cost_usd: 9.80,
-    price_usd: 15.00,
-    stock: 30,
-    min_stock: 8,
-    status: 'Activo'
-  },
-  {
-    id: '0d41c978-0e52-4d25-e4b4-998872639634',
-    sku: 'BUJ-0006',
-    barcode: '7591001000667',
-    name: 'BujÃ­as de Iridio Punta Platino (Pack x4)',
-    category: 'Encendido',
-    brand: 'NGK',
-    description: 'Juego de 4 bujÃ­as lÃ¡ser con electrodo central de iridio para encendido instantÃ¡neo.',
-    unit: 'PACK',
-    cost_usd: 16.50,
-    price_usd: 24.00,
-    stock: 25,
-    min_stock: 5,
-    status: 'Activo'
-  },
-  {
-    id: '1e52da89-1f63-4e36-f5c5-0a998374a745',
-    sku: 'LMP-0007',
-    barcode: '7591001000774',
-    name: 'Bombillo LED H4 Alta y Baja 6000K Blanco FrÃ­o',
-    category: 'IluminaciÃ³n',
-    brand: 'Philips',
-    description: 'Kit de 2 bombillos LED de alta intensidad 12.000 lÃºmenes con disipador pasivo.',
-    unit: 'PAR',
-    cost_usd: 11.20,
-    price_usd: 18.00,
-    stock: 12,
-    min_stock: 4,
-    status: 'Activo'
-  },
-  {
-    id: '2f63eb90-2074-4f47-06d6-1ba09485b856',
-    sku: 'COR-0008',
-    barcode: '7591001000881',
-    name: 'Correa de DistribuciÃ³n Reforzada HNBR',
-    category: 'Motor',
-    brand: 'Gates',
-    description: 'Correa dentada de caucho sintÃ©tico reforzado resistente a altas temperaturas y aceites.',
-    unit: 'UND',
-    cost_usd: 14.00,
-    price_usd: 22.00,
-    stock: 8,
-    min_stock: 2,
-    status: 'Activo'
-  },
-  {
-    id: '3a74fc01-3185-4058-17e7-2cb10596c967',
-    sku: 'REF-0009',
-    barcode: '7591001000998',
-    name: 'Refrigerante Anticorrosivo 50/50 1 GalÃ³n Verde',
-    category: 'Lubricantes',
-    brand: 'Prestone',
-    description: 'LÃ­quido refrigerante y anticongelante formulado para evitar corrosiÃ³n y cavitaciÃ³n de bomba.',
-    unit: 'GLN',
-    cost_usd: 9.50,
-    price_usd: 14.50,
-    stock: 35,
-    min_stock: 6,
-    status: 'Activo'
-  },
-  {
-    id: '4b850d12-4296-4169-28f8-3dc216a7da78',
-    sku: 'DIS-0010',
-    barcode: '7591001001001',
-    name: 'Disco de Freno Ventilado Delantero',
-    category: 'Frenos',
-    brand: 'Brembo',
-    description: 'Rotor de disco de freno en hierro fundido tratado contra deformaciones tÃ©rmicas.',
-    unit: 'UND',
-    cost_usd: 28.00,
-    price_usd: 42.00,
-    stock: 10,
-    min_stock: 2,
-    status: 'Activo'
-  }
-];
+/**
+ * Organizacion demo/legacy por defecto (marcada con is_demo = true en la BD).
+ * Solo se usa como alcance de lectura para accesos SIN sesion: nunca como
+ * respaldo de datos inventados.
+ */
+const DEMO_ORGANIZATION_ID = '00000000-0000-0000-0000-000000000001';
 
 app.get('/api/products', async (req, res: AuthenticatedResponse) => {
   try {
@@ -1910,9 +1764,11 @@ app.get('/api/products', async (req, res: AuthenticatedResponse) => {
       if (session) applySessionContext(res, session);
     }
     const orgId = res.locals?.supabaseContext?.organizationId;
-    const endpoint = orgId
-      ? `products?select=*&organization_id=eq.${encodeURIComponent(orgId)}&order=name.asc`
-      : 'products?select=*&order=name.asc';
+    // Sin sesion activa solo se consulta el catalogo demo/legacy. La clave de
+    // servicio salta el RLS, asi que omitir el filtro devolveria los productos
+    // de TODOS los inquilinos en una misma respuesta (fuga cross-tenant).
+    const scopeOrgId = orgId || DEMO_ORGANIZATION_ID;
+    const endpoint = `products?select=*&organization_id=eq.${encodeURIComponent(scopeOrgId)}&order=name.asc`;
 
     let result;
     if (res.locals?.supabaseContext) {
@@ -1921,7 +1777,7 @@ app.get('/api/products', async (req, res: AuthenticatedResponse) => {
       result = await supabaseRestRequest(endpoint);
     }
 
-    if (!result.error && Array.isArray(result.data) && result.data.length > 0) {
+    if (!result.error && Array.isArray(result.data)) {
       const map = new Map<string, any>();
       result.data.forEach((p: any) => {
         if (p.sku && !map.has(p.sku)) {
@@ -1931,23 +1787,18 @@ app.get('/api/products', async (req, res: AuthenticatedResponse) => {
       return res.json({ success: true, data: Array.from(map.values()) });
     }
 
-    // Fallback de catalogo demo solo para acceso no autenticado (legacy).
-    if (!res.locals?.supabaseContext) {
-      return res.json({ success: true, data: DEFAULT_CATALOG_PRODUCTS });
-    }
+    // Supabase responde con error: se devuelve lista vacia en lugar de un
+    // catalogo inventado, para no mostrar al usuario datos que no existen.
     return res.json({ success: true, data: [] });
   } catch (err: any) {
-    if (!res.locals?.supabaseContext) {
-      return res.status(200).json({ success: true, data: DEFAULT_CATALOG_PRODUCTS });
-    }
     return res.status(200).json({ success: true, data: [] });
   }
 });
 
 app.get('/api/public/products', async (_req, res) => {
   try {
-    const result = await supabaseRestRequest('products?select=*&organization_id=eq.00000000-0000-0000-0000-000000000001&order=name.asc');
-    if (!result.error && Array.isArray(result.data) && result.data.length > 0) {
+    const result = await supabaseRestRequest(`products?select=*&organization_id=eq.${DEMO_ORGANIZATION_ID}&order=name.asc`);
+    if (!result.error && Array.isArray(result.data)) {
       const map = new Map<string, any>();
       result.data.forEach((p: any) => {
         if (p.sku && !map.has(p.sku)) {
@@ -1956,9 +1807,10 @@ app.get('/api/public/products', async (_req, res) => {
       });
       return res.json({ success: true, data: Array.from(map.values()) });
     }
-    return res.json({ success: true, data: DEFAULT_CATALOG_PRODUCTS });
+    // Nunca se responde con un catalogo inventado: lista vacia si Supabase fallo.
+    return res.json({ success: true, data: [] });
   } catch {
-    return res.json({ success: true, data: DEFAULT_CATALOG_PRODUCTS });
+    return res.json({ success: true, data: [] });
   }
 });
 
@@ -2108,23 +1960,11 @@ app.get('/api/products/:sku', async (req, res: AuthenticatedResponse) => {
       return res.json({ success: true, data: result.data[0] });
     }
 
-    if (!res.locals?.supabaseContext) {
-      const fallback = DEFAULT_CATALOG_PRODUCTS.find(p => p.sku === sku);
-      if (fallback) {
-        return res.json({ success: true, data: fallback });
-      }
-    }
-
-    return res.json({
-      success: true,
-      data: {
-        sku,
-        name: 'Producto',
-        category: 'General',
-        price_usd: 0,
-        stock: 0,
-        status: 'Activo'
-      }
+    // Producto inexistente: se responde 404 en lugar de fabricar una ficha
+    // generica o rellenar con el catalogo demo.
+    return res.status(404).json({
+      success: false,
+      error: 'Producto no encontrado.'
     });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message });
@@ -2149,12 +1989,6 @@ app.get(['/api/products/:sku/stock', '/api/stock/:sku'], async (req, res: Authen
 
     if (!result.error && Array.isArray(result.data) && result.data.length > 0) {
       return res.json({ success: true, sku, stock: Number(result.data[0].stock) || 0 });
-    }
-
-    if (!res.locals?.supabaseContext) {
-      const fallback = DEFAULT_CATALOG_PRODUCTS.find(p => p.sku === sku);
-      const stock = fallback ? fallback.stock : 0;
-      return res.json({ success: true, sku, stock });
     }
 
     return res.json({ success: true, sku, stock: 0 });
@@ -8345,16 +8179,16 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
         res,
         `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate`
       ).catch(() => ({ error: 'err', data: null })),
-      fetchReconciledAccountsReceivable(orgId).catch(() => loadPersistedReceivables(orgId)),
-      fetchReconciledAccountsPayable(orgId).catch(() => loadPersistedPayables(orgId))
+      fetchReconciledAccountsReceivable(orgId).catch(() => []),
+      fetchReconciledAccountsPayable(orgId).catch(() => [])
     ]);
 
-    // Catálogo demo SOLO como último recurso cuando Supabase falló (error de red/5xx).
-    // Si la organización responde con una lista vacía, el tenant realmente no tiene
-    // productos: nunca se rellena con datos de otra empresa.
+    // Catálogo: solo lo que responda Supabase. Si la consulta falla se usa
+    // lista vacía, nunca un catálogo inventado (el usuario vería productos
+    // que no existen en su organización).
     const rawProducts = (!productsRes.error && Array.isArray(productsRes.data))
       ? productsRes.data
-      : (productsRes.error ? DEFAULT_CATALOG_PRODUCTS : []);
+      : [];
     const prodDedup = new Map<string, any>();
     for (const p of rawProducts) {
       if (p?.sku && !prodDedup.has(p.sku)) prodDedup.set(p.sku, p);
@@ -8363,12 +8197,12 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
 
     const allSales = (!salesRes.error && Array.isArray(salesRes.data))
       ? salesRes.data
-      : localSales.load(orgId);
+      : [];
     const sales = allSales.filter((s: any) => !s.status || s.status === 'COMPLETADA');
     const saleItems = (!saleItemsRes.error && Array.isArray(saleItemsRes.data)) ? saleItemsRes.data : [];
     const expenses = (!expensesRes.error && Array.isArray(expensesRes.data))
       ? expensesRes.data
-      : localExpenses.load(orgId);
+      : [];
 
     const productCostMap = new Map<string, number>();
     const productMap = new Map<string, any>();
@@ -8396,7 +8230,9 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
     let totalCostUsd = 0;
     for (const s of sales) {
       const amount = Number(s.total_usd) || 0;
-      const saleCost = costBySale.get(s.id) || (amount * 0.45);
+      // Solo se usa el costo real de sale_items; si no hay detalle de costo
+      // se asume 0 en lugar de inventar un margen fijo.
+      const saleCost = costBySale.get(s.id) || 0;
       totalSalesUsd += amount;
       totalCostUsd += saleCost;
     }

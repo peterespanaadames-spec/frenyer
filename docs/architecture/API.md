@@ -135,8 +135,8 @@ la página HTML por defecto de Express.
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| `GET` | `/api/products` | Pública | Usa el token de sesión si existe; si no, la anon key. Fallback a `DEFAULT_CATALOG_PRODUCTS` (10 ítems, `server.ts:1037-1188`) |
-| `GET` | `/api/public/products` | Pública | Igual, siempre con la anon key |
+| `GET` | `/api/products` | Pública | Usa el token de sesión si existe; sin sesión devuelve solo el catálogo real de la organización demo (`DEMO_ORGANIZATION_ID`). Nunca mezcla inquilinos ni rellena con un catálogo inventado |
+| `GET` | `/api/public/products` | Pública | Igual, siempre con la anon key, limitado a la organización demo |
 | `POST` | `/api/products` | **Protegida** | Crea o **actualiza por SKU** (SKU existente → PATCH). Sanitiza `branch_id` no-UUID. Reintenta hasta 6 veces descartando columnas ausentes |
 | `PUT` | `/api/products/:sku` | **Protegida** | PATCH por SKU, mismo bucle de reintento. En error devuelve **200 con `{ success: false }`** |
 | `DELETE` | `/api/products/:sku` | **Protegida** | DELETE por SKU. 🐛 La rama de error (`server.ts:1350`) referencia `orgId`, que no existe en ese ámbito → `ReferenceError` → devuelve la colección de **cotizaciones** en lugar de productos |

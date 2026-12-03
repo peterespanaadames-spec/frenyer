@@ -218,33 +218,15 @@ export function BankAccountsPage() {
         }
       }
 
-      let localMovs: BankMovement[] = [];
-      if (typeof window !== 'undefined') {
-        try {
-          localMovs = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-        } catch {}
-      }
-
-      const map = new Map<string, BankMovement>();
-      for (const m of localMovs) {
-        if (m.id) map.set(m.id, m);
-      }
-      for (const m of serverMovs) {
-        if (m.id) map.set(m.id, m);
-      }
-      setBankMovements(Array.from(map.values()).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
+      // Solo movimientos reales de Supabase: nada del navegador.
+      setBankMovements(serverMovs.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
     } catch {
       const direct = await fetchBankAccountsFromSupabase();
       if (direct.success) {
         setAccounts(direct.data);
       }
-      let localMovs: BankMovement[] = [];
-      if (typeof window !== 'undefined') {
-        try {
-          localMovs = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-        } catch {}
-      }
-      setBankMovements(localMovs);
+      // Sin respaldo local: si el servidor no responde, la lista queda vacía.
+      setBankMovements([]);
     } finally {
       setIsLoading(false);
     }
@@ -586,39 +568,20 @@ export function BankAccountsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const json = await res.json();
-      const newMov: BankMovement = json.success && json.data ? json.data : {
-        id: 'mov-' + Date.now(),
-        bank_account_id: accountId,
-        type,
-        concept: notes.trim() || (type === 'ENTRADA' ? 'Ingreso de saldo manual' : 'Retiro de saldo manual'),
-        reference: ref.trim() || (type === 'ENTRADA' ? 'Depósito' : 'Retiro'),
-        user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-        rate: activeRate,
-        commission: 0,
-        commission_type: 'Fija',
-        amount: amt,
-        created_at: new Date().toISOString()
-      };
-
-      if (typeof window !== 'undefined') {
-        try {
-          const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-          local.unshift(newMov);
-          localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-        } catch {}
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data) {
+        // Sin respaldo local: el movimiento solo existe si Supabase lo guardó.
+        showToast(json?.error || 'No se pudo registrar el movimiento bancario.', 'info');
+        return false;
       }
 
+      const newMov: BankMovement = json.data;
       setBankMovements(prev => [newMov, ...prev.filter(m => m.id !== newMov.id)]);
-      setAccounts(prev => prev.map(a => a.id === accountId ? {
-        ...a,
-        balance: Math.round(((a.balance || 0) + (type === 'ENTRADA' ? amt : -amt)) * 100) / 100
-      } : a));
-      if (selectedAccountForMovements && selectedAccountForMovements.id === accountId) {
-        setSelectedAccountForMovements(prev => prev ? {
-          ...prev,
-          balance: Math.round(((prev.balance || 0) + (type === 'ENTRADA' ? amt : -amt)) * 100) / 100
-        } : null);
+      if (json.new_balance != null) {
+        setAccounts(prev => prev.map(a => a.id === accountId ? { ...a, balance: json.new_balance } : a));
+        if (selectedAccountForMovements && selectedAccountForMovements.id === accountId) {
+          setSelectedAccountForMovements(prev => prev ? { ...prev, balance: json.new_balance } : null);
+        }
       }
 
       showToast(type === 'ENTRADA' ? 'Ingreso procesado con éxito.' : 'Retiro procesado con éxito.');
@@ -628,43 +591,8 @@ export function BankAccountsPage() {
       }
       return true;
     } catch {
-      const newMov: BankMovement = {
-        id: 'mov-' + Date.now(),
-        bank_account_id: accountId,
-        type,
-        concept: notes.trim() || (type === 'ENTRADA' ? 'Ingreso de saldo manual' : 'Retiro de saldo manual'),
-        reference: ref.trim() || (type === 'ENTRADA' ? 'Depósito' : 'Retiro'),
-        user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-        rate: activeRate,
-        commission: 0,
-        commission_type: 'Fija',
-        amount: amt,
-        created_at: new Date().toISOString()
-      };
-      if (typeof window !== 'undefined') {
-        try {
-          const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-          local.unshift(newMov);
-          localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-        } catch {}
-      }
-      setBankMovements(prev => [newMov, ...prev.filter(m => m.id !== newMov.id)]);
-      setAccounts(prev => prev.map(a => a.id === accountId ? {
-        ...a,
-        balance: Math.round(((a.balance || 0) + (type === 'ENTRADA' ? amt : -amt)) * 100) / 100
-      } : a));
-      if (selectedAccountForMovements && selectedAccountForMovements.id === accountId) {
-        setSelectedAccountForMovements(prev => prev ? {
-          ...prev,
-          balance: Math.round(((prev.balance || 0) + (type === 'ENTRADA' ? amt : -amt)) * 100) / 100
-        } : null);
-      }
-      showToast(type === 'ENTRADA' ? 'Ingreso procesado localmente.' : 'Retiro procesado localmente.');
-      loadAllData();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
-      }
-      return true;
+      showToast('No se pudo registrar el movimiento bancario. Verifica tu conexión.', 'info');
+      return false;
     }
   };
 
@@ -716,116 +644,12 @@ export function BankAccountsPage() {
           reference: tfReference.trim() || 'Transferencia'
         })
       });
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setAccounts(prev => prev.map(a => {
-          if (a.id === tfSourceId) {
-            return { ...a, balance: Math.round(((a.balance || 0) - (amt + comm)) * 100) / 100 };
-          }
-          if (a.id === tfTargetId) {
-            return { ...a, balance: Math.round(((a.balance || 0) + depositAmount) * 100) / 100 };
-          }
-          return a;
-        }));
-
-        if (selectedAccountForMovements) {
-          if (selectedAccountForMovements.id === tfSourceId) {
-            setSelectedAccountForMovements(prev => prev ? {
-              ...prev,
-              balance: Math.round(((prev.balance || 0) - (amt + comm)) * 100) / 100
-            } : null);
-          } else if (selectedAccountForMovements.id === tfTargetId) {
-            setSelectedAccountForMovements(prev => prev ? {
-              ...prev,
-              balance: Math.round(((prev.balance || 0) + depositAmount) * 100) / 100
-            } : null);
-          }
-        }
-
-        const srcMov = result.data?.source_movement || {
-          id: 'mov-' + Date.now() + '-src',
-          bank_account_id: tfSourceId,
-          type: 'SALIDA',
-          concept: `Transferencia enviada a ${tgtAccount.bank_name}: ${tfNotes.trim() || 'Transferencia'}`,
-          reference: tfReference.trim() || 'Transferencia',
-          user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-          rate,
-          commission: comm,
-          commission_type: tfCommissionType,
-          amount: amt,
-          created_at: new Date().toISOString()
-        };
-
-        const tgtMov = result.data?.target_movement || {
-          id: 'mov-' + Date.now() + '-tgt',
-          bank_account_id: tfTargetId,
-          type: 'ENTRADA',
-          concept: `Transferencia recibida de ${srcAccount.bank_name}: ${tfNotes.trim() || 'Transferencia'}`,
-          reference: tfReference.trim() || 'Transferencia',
-          user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-          rate,
-          commission: 0,
-          commission_type: 'Fija',
-          amount: depositAmount,
-          created_at: new Date().toISOString()
-        };
-
-        setBankMovements(prev => [srcMov, tgtMov, ...prev.filter(m => m.id !== srcMov.id && m.id !== tgtMov.id)]);
-
-        if (typeof window !== 'undefined') {
-          try {
-            const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-            local.unshift(srcMov, tgtMov);
-            localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-          } catch {}
-        }
-
-        showToast('Transferencia realizada con éxito.');
-        setIsTransferModalOpen(false);
-        setTfSourceId('');
-        setTfTargetId('');
-        setTfAmount('');
-        setTfRate(activeRate.toString());
-        setTfCommission('0');
-        setTfCommissionType('Fija');
-        setTfReference('');
-        setTfNotes('');
-        loadAllData();
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
-        }
-      } else {
-        showToast(result.error || 'No se pudo completar la transferencia.', 'info');
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.success) {
+        // Sin respaldo local: la transferencia solo existe si Supabase la guardó.
+        showToast(result?.error || 'No se pudo completar la transferencia. Verifica tu conexión.', 'info');
+        return;
       }
-    } catch (error) {
-      // Manejo resiliente local ante fallo de red
-      const srcMov: BankMovement = {
-        id: 'mov-' + Date.now() + '-src',
-        bank_account_id: tfSourceId,
-        type: 'SALIDA',
-        concept: `Transferencia enviada a ${tgtAccount.bank_name}: ${tfNotes.trim() || 'Transferencia'}`,
-        reference: tfReference.trim() || 'Transferencia',
-        user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-        rate,
-        commission: comm,
-        commission_type: tfCommissionType,
-        amount: amt,
-        created_at: new Date().toISOString()
-      };
-
-      const tgtMov: BankMovement = {
-        id: 'mov-' + Date.now() + '-tgt',
-        bank_account_id: tfTargetId,
-        type: 'ENTRADA',
-        concept: `Transferencia recibida de ${srcAccount.bank_name}: ${tfNotes.trim() || 'Transferencia'}`,
-        reference: tfReference.trim() || 'Transferencia',
-        user_name: userRole === 'Gerente General' ? 'Gerente General' : 'Cajero',
-        rate,
-        commission: 0,
-        commission_type: 'Fija',
-        amount: depositAmount,
-        created_at: new Date().toISOString()
-      };
 
       setAccounts(prev => prev.map(a => {
         if (a.id === tfSourceId) {
@@ -851,17 +675,13 @@ export function BankAccountsPage() {
         }
       }
 
-      setBankMovements(prev => [srcMov, tgtMov, ...prev.filter(m => m.id !== srcMov.id && m.id !== tgtMov.id)]);
-
-      if (typeof window !== 'undefined') {
-        try {
-          const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-          local.unshift(srcMov, tgtMov);
-          localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-        } catch {}
+      const srcMov = result.data?.source_movement;
+      const tgtMov = result.data?.target_movement;
+      if (srcMov && tgtMov) {
+        setBankMovements(prev => [srcMov, tgtMov, ...prev.filter(m => m.id !== srcMov.id && m.id !== tgtMov.id)]);
       }
 
-      showToast('Transferencia procesada localmente.');
+      showToast('Transferencia realizada con éxito.');
       setIsTransferModalOpen(false);
       setTfSourceId('');
       setTfTargetId('');
@@ -875,6 +695,8 @@ export function BankAccountsPage() {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
       }
+    } catch (error) {
+      showToast('No se pudo completar la transferencia. Verifica tu conexión.', 'info');
     } finally {
       setIsSubmittingTransfer(false);
     }

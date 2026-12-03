@@ -416,7 +416,7 @@ guiones) → nombre normalizado (minúsculas, espacios colapsados) → código `
 
 ### 9.1 Compra sin cuenta
 
-- Catálogo público con fallback a `DEFAULT_CATALOG_PRODUCTS` (10 ítems).
+- Catálogo público: solo filas reales de Supabase de la organización demo; sin catálogo de respaldo inventado.
 - `POST /api/orders` es **público** y está limitado a **10 pedidos/hora/IP**.
 - El pedido se guarda **primero** en `data/orders.json` y después se intenta Supabase.
 - Se **descuenta stock** y se escribe el movimiento de inventario.

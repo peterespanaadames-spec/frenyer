@@ -1194,37 +1194,14 @@ export function Sales() {
                 })
               });
               const result = await response.json();
-              let createdMov = null;
               if (!response.ok || !result.success) {
+                // Sin movimiento inventado: si Supabase no lo guardó, no existe.
                 bankMovementErrors.push(result.error || 'No se pudo registrar un movimiento bancario.');
-              } else {
-                if (result.new_balance != null) {
-                  setDbAccounts(prev => prev.map(a => a.id === bankId ? { ...a, balance: result.new_balance } : a));
-                }
-                if (result.data) createdMov = result.data;
+              } else if (result.new_balance != null) {
+                setDbAccounts(prev => prev.map(a => a.id === bankId ? { ...a, balance: result.new_balance } : a));
               }
-              if (!createdMov) {
-                createdMov = {
-                  id: 'mov-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-                  bank_account_id: bankId,
-                  type: 'ENTRADA',
-                  concept,
-                  reference: movementRef,
-                  user_name: 'Cajero POS',
-                  rate: activeRate,
-                  commission: 0,
-                  commission_type: 'Fija',
-                  amount: originalAmount,
-                  created_at: new Date().toISOString()
-                };
-              }
-              if (typeof window !== 'undefined') {
-                try {
-                  const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-                  local.unshift(createdMov);
-                  localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-                } catch {}
-              }
+              // El listado de movimientos se refresca desde Supabase con el
+              // evento 'frenyer:bank-updated'; no se guarda nada en el navegador.
             } catch (error) {
               bankMovementErrors.push(error instanceof Error ? error.message : 'Error de conexión con movimientos bancarios.');
             }

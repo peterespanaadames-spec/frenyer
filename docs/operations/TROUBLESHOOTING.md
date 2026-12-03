@@ -406,7 +406,7 @@ corre **después** del montaje. `ProtectedRoute.allowedRoles` existe pero **nunc
 |---|---|
 | Sin productos en Supabase | `curl http://localhost:3000/api/public/products` |
 | La sesión bloquea la lectura | Se usa el token si existe; si no, la anon key |
-| RLS bloquea la anon key | `GET /api/products` tiene fallback a `DEFAULT_CATALOG_PRODUCTS`; si tampoco aparece, revisa `/api/supabase/status` |
+| RLS bloquea la anon key | `GET /api/products` ya no tiene catálogo de respaldo: si la lista sale vacía, revisa `/api/supabase/status` y que la organización tenga productos cargados |
 
 ---
 

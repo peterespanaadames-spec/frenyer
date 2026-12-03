@@ -34,7 +34,6 @@ import { CedulaLookupButton } from '../../../components/ui/CedulaLookupButton';
 import { isConsultaDocType, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { Badge } from '../../../components/ui/Badge';
 import { formatUSD, formatVES, getActiveExchangeRate } from '../../../lib/currency';
-import { supabase } from '../../../lib/supabase/client';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { createCustomerInSupabase } from '../../../lib/supabase/db';
 import { CustomerAdvancesPanel } from '../components/CustomerAdvancesPanel';
@@ -603,38 +602,15 @@ export function Accounts() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(movementPayload)
         });
-        let createdMov = null;
-        if (movRes.ok) {
-          const movJson = await movRes.json();
-          if (movJson.success) {
-            if (typeof movJson.new_balance === 'number') {
-              setBankAccounts(prev => prev.map(b => b.id === payBankId ? { ...b, balance: movJson.new_balance } : b));
-            }
-            if (movJson.data) createdMov = movJson.data;
+        const movJson = await movRes.json().catch(() => null);
+        if (movRes.ok && movJson?.success) {
+          if (typeof movJson.new_balance === 'number') {
+            setBankAccounts(prev => prev.map(b => b.id === payBankId ? { ...b, balance: movJson.new_balance } : b));
           }
+        } else {
+          console.warn('Aviso: el movimiento bancario del cobro no fue registrado.', movJson?.error);
         }
-        if (!createdMov) {
-          createdMov = {
-            id: 'mov-' + Date.now(),
-            bank_account_id: payBankId,
-            type: 'ENTRADA',
-            concept: `Cobro de CxC - ${selectedAccount.customer_name} (${selectedAccount.doc_number})`,
-            reference: payReference.trim() || 'COBRO-CXT',
-            user_name: 'Gerente / Cobranzas',
-            rate: activeRate,
-            commission: 0,
-            commission_type: 'Fija',
-            amount: targetBank?.currency === 'VES' ? amt * activeRate : amt,
-            created_at: new Date().toISOString()
-          };
-        }
-        if (typeof window !== 'undefined') {
-          try {
-            const local = JSON.parse(localStorage.getItem('frenyer_local_bank_movements') || '[]');
-            local.unshift(createdMov);
-            localStorage.setItem('frenyer_local_bank_movements', JSON.stringify(local));
-          } catch {}
-        }
+        // Nada en localStorage: los movimientos se leen de Supabase.
         window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
       } catch (movErr) {
         console.warn('Aviso registrando movimiento bancario:', movErr);
@@ -650,32 +626,26 @@ export function Accounts() {
         reference: payReference.trim() || 'COBRO-CXT'
       };
 
+      let paymentSaved = false;
       try {
-        await authenticatedFetch(`/api/accounts-receivable/${selectedAccount.id}/payments`, {
+        const payRes = await authenticatedFetch(`/api/accounts-receivable/${selectedAccount.id}/payments`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payPayload)
         });
+        const payJson = await payRes.json().catch(() => null);
+        paymentSaved = Boolean(payRes.ok && payJson?.success);
+        if (!paymentSaved) {
+          showToast(payJson?.error || 'No se pudo registrar el pago en el sistema.', 'info');
+          return;
+        }
       } catch (payApiErr) {
         console.warn('Aviso registrando pago en proxy de servidor:', payApiErr);
+        showToast('No se pudo registrar el pago. Verifica tu conexión.', 'info');
+        return;
       }
 
-      // 3. Fallback directo a Supabase
-      if (!selectedAccount.id.startsWith('acc_') && selectedAccount.id.length > 10) {
-        try {
-          await supabase.from('receivable_payments').insert({
-            receivable_id: selectedAccount.id,
-            bank_account_id: payBankId,
-            amount_usd: amt,
-            amount_ves: amt * activeRate,
-            exchange_rate: activeRate,
-            payment_method: bankName,
-            reference: payReference.trim() || 'COBRO-CXT'
-          });
-        } catch {}
-      }
-
-      // 4. Update local selectedAccount state immediately
+      // 3. Update local selectedAccount state immediately
       const newPaid = Math.round((selectedAccount.paid_amount + amt) * 100) / 100;
       const newRemaining = Math.max(0, Math.round((selectedAccount.total_amount - newPaid) * 100) / 100);
       const newStatus = newRemaining <= 0.01 ? 'Pagada' : 'Parcial';
@@ -694,18 +664,6 @@ export function Accounts() {
         status: newStatus,
         payments_history: updatedHistory
       });
-
-      if (!selectedAccount.id.startsWith('acc_') && selectedAccount.id.length > 10) {
-        try {
-          await supabase
-            .from('accounts_receivable')
-            .update({
-              balance_usd: newRemaining,
-              status: newRemaining <= 0.01 ? 'PAGADO' : 'PARCIAL'
-            })
-            .eq('id', selectedAccount.id);
-        } catch {}
-      }
 
       showToast(`Pago de $${amt.toFixed(2)} registrado e ingresado a ${bankName}.`);
       setIsPayModalOpen(false);

@@ -56,3 +56,13 @@
 - Mockup «Explora la interfaz real de Frenyer»: las pestañas Dashboard / Ventas Flash / Tienda Online rotan solas cada 3.5 s (`PREVIEW_ORDER` + `previewAuto` en `LoginPage.tsx`); un clic en cualquier pestaña detiene la rotación y no corre con la pestaña del navegador oculta.
 - Verificado en navegador: 5 cambios en 12.5 s y estable 10 s tras clic manual; build OK, lint limpio, 13/13 tests.
 
+## Estado (2026-12-02, datos reales y POS compacto)
+- **Fuga cross-tenant corregida**: `GET /api/products` y `/api/public/products` sin sesión consultaban con la clave de servicio SIN filtro → devolvían productos de todas las organizaciones. Ahora se limitan a `DEMO_ORGANIZATION_ID` (constante nueva en `api/server.ts`).
+- **Catálogo demo eliminado**: `DEFAULT_CATALOG_PRODUCTS` (152 líneas) borrado. Ya no se devuelve catálogo inventado en `/api/products`, `/api/public/products`, detalle de producto, stock ni `/api/dashboard/summary`; si Supabase falla se responde lista vacía y el detalle devuelve 404.
+- **Dashboard**: fuera `localSales/localExpenses.load()`, `loadPersistedReceivables/Payables` y el margen falso `amount * 0.45` (el costo sin `sale_items` ahora es 0).
+- **Frontend sin datos fabricados**: `Sales.tsx` ya no crea movimientos `mov-<timestamp>` ni escribe `frenyer_local_bank_movements`; `BankAccounts.tsx` y `Accounts.tsx` dejan de inventar movimientos/transferencias y de marcar pagos como guardados si el API falla (devuelven error y no tocan saldos).
+- **Listas sin mezcla**: `db.ts` ya no fusiona `localStorage` en proveedores, cotizaciones, compras, kárdex ni proveedores globales (se quitó la consulta sin `organization_id`). Ajuste de inventario sin confirmación de Supabase devuelve error.
+- **POS escritorio compacto** (`globals.css`, bloque `@media (min-width:768px)`): grid `repeat(auto-fit, minmax(145px,1fr))`, tarjetas minHeight 74, título 11px a 2 líneas, precio 12.5px. Medido a 1296×886: 4 columnas de 147×98 px, 13 tarjetas sin desborde horizontal (antes 5 columnas de 116×110).
+- **Verificación**: build OK, lint limpio, 13/13 tests; `/api/products` sin sesión = 11 productos de la org demo (una sola organización); `/api/products/MOT-0001` = 404.
+
+
