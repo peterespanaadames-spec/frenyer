@@ -25,6 +25,7 @@ Asistente inteligente corporativo: **Alma**, con acceso a datos solo por funcion
 ## Cambios por fecha
 
 - [2026-11-28 — Identidad del negocio y tienda por tenant](./features/2026-11-28-identidad-negocio-y-tienda-por-tenant.md)
+- [2026-12-02 — Venta Libre: tope de 12 unidades](./features/2026-12-02-tope-venta-libre.md)
 
 ## Documentación hermana (en `docs/`, de origen del proyecto)
 

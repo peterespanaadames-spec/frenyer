@@ -133,6 +133,17 @@ interface PaymentEntry {
   bank_account_id?: string;
 }
 
+/**
+ * Tope de cantidad para ítems de Venta Libre: el botón «+» no pasa de 12.
+ * Si el usuario escribe otra cantidad a mano, esa cantidad se respeta.
+ */
+const FREE_ITEM_MAX_QTY = 12;
+
+/** Un ítem de venta libre no tiene stock real: se crea con stock 9999 y SKU «VL-». */
+function isFreeItem(item: CartItem): boolean {
+  return item.stock >= 9999 || String(item.sku).startsWith('VL-');
+}
+
 async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> {
   const res = await authenticatedFetch(`/api/sales/last-doc-number?type=${type}`);
   const json = await res.json();
@@ -591,6 +602,14 @@ export function Sales() {
         .map(item => {
           if (item.sku === sku) {
             const currentQty = Number(item.quantity) || 1;
+            // Venta libre: el botón «+» topa en 12; una cantidad escrita a mano se respeta.
+            if (delta > 0 && isFreeItem(item) && currentQty >= FREE_ITEM_MAX_QTY) {
+              showToast(
+                `La cantidad máxima por defecto en Venta Libre es ${FREE_ITEM_MAX_QTY}. Escribe la cantidad a mano si necesitas más.`,
+                'info'
+              );
+              return item;
+            }
             // Kilogramo/Metro: cantidades con decimales a 2 casillas
             const newQty = isDecimalUnit(item.unit)
               ? roundQuantity2(currentQty + delta)
@@ -707,6 +726,7 @@ export function Sales() {
     e.preventDefault();
     const price = parseFloat(freeItemPriceUSD);
     if (isNaN(price) || price <= 0) return;
+    // La cantidad escrita a mano se respeta; el tope de 12 aplica solo al botón «+».
     const qty = Math.max(1, parseInt(freeItemQuantity) || 1);
 
     const sku = `VL-${Date.now().toString().slice(-4)}`;
@@ -1722,7 +1742,11 @@ export function Sales() {
                                 outline: 'none',
                                 padding: 0
                               }}
-                              title={`Stock disponible: ${item.stock}. Puedes escribir la cantidad deseada.`}
+                              title={
+                                isFreeItem(item)
+                                  ? `Cantidad máxima por defecto: ${FREE_ITEM_MAX_QTY}. Escribe la cantidad si necesitas más.`
+                                  : `Stock disponible: ${item.stock}. Puedes escribir la cantidad deseada.`
+                              }
                             />
                             <button
                               type="button"
@@ -3455,7 +3479,13 @@ export function Sales() {
                   />
                   <button
                     type="button"
-                    onClick={() => setFreeItemQuantity(prev => ((parseInt(prev) || 0) + 1).toString())}
+                    onClick={() =>
+                      setFreeItemQuantity(prev => {
+                        const current = parseInt(prev) || 0;
+                        // Nunca reduce una cantidad escrita a mano por encima del tope.
+                        return current >= FREE_ITEM_MAX_QTY ? prev : (current + 1).toString();
+                      })
+                    }
                     style={{
                       width: 38,
                       height: 38,
@@ -3475,7 +3505,7 @@ export function Sales() {
                   </button>
                 </div>
                 <span className="muted small" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
-                  Puedes escribir la cantidad directamente o usar los botones - / +.
+                  El botón <b>+</b> llega hasta {FREE_ITEM_MAX_QTY} unidades. Si necesitas más, escribe la cantidad directamente en el campo.
                 </span>
               </div>
 

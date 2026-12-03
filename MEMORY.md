@@ -50,7 +50,7 @@
 - **POS movil (Sales.tsx)**: fila de busqueda de cliente con `flexWrap: wrap` e input `flex: 1 1 200px` (boton «Consumidor Final» pasa a la linea siguiente); toolbar con `flexWrap: wrap`; cards minHeight 90 / padding 6 / gap 6; web top 20 (o aleatorio) y movil top 7.
 - **Cuentas**: fila «Resumen por cliente / Todas las ordenes / Expandir-Colapsar» con `flexWrap: wrap` (se salia 50px en 320px).
 - **Bug corregido**: `api/server.ts` quedo con un `if` sin cerrar tras eliminar el abono duplicado de pagos (commit 39f3948); `npm run build` no lo detecta porque `tsc -b` solo cubre `src/`, y `npm run dev` (tsx) si fallaba. Regla: probar `npm run dev` tras tocar `api/server.ts`.
-- **Verificacion movil con iframe** (no hay emulador de viewport): inyectar `<iframe>` de 320/375/768 px en la pagina y medir `scrollWidth`/columnas del grid. Resultado: POS 2 columnas a 320 y 4 a 768, checkout pasos 1 y 2 sin desborde, `/cuentas/cobrar` y `/cuentas/anticipos` sin desborde, hoja «Mas» completa. La org de pruebas tiene 0 productos (el catalogo vacio es dato, no layout).
+- **Verificacion movil con iframe** (no hay emulador de viewport): inyectar `<iframe>` de 320/375/768 px en la pagina y medir `scrollWidth`/columnas del grid. Resultado: POS 2 columnas a 320 y 4 a 768, checkout pasos 1 y 2 sin desborde, `/cuentas/cobrar` y `/cuentas/anticipos` sin desborde, hoja «Mas» completa. En esa prueba la org no tenía productos (el catalogo vacio es dato, no layout).
 
 ## Estado (2026-12-01, login)
 - Mockup «Explora la interfaz real de Frenyer»: las pestañas Dashboard / Ventas Flash / Tienda Online rotan solas cada 3.5 s (`PREVIEW_ORDER` + `previewAuto` en `LoginPage.tsx`); un clic en cualquier pestaña detiene la rotación y no corre con la pestaña del navegador oculta.
@@ -63,6 +63,7 @@
 - **Frontend sin datos fabricados**: `Sales.tsx` ya no crea movimientos `mov-<timestamp>` ni escribe `frenyer_local_bank_movements`; `BankAccounts.tsx` y `Accounts.tsx` dejan de inventar movimientos/transferencias y de marcar pagos como guardados si el API falla (devuelven error y no tocan saldos).
 - **Listas sin mezcla**: `db.ts` ya no fusiona `localStorage` en proveedores, cotizaciones, compras, kárdex ni proveedores globales (se quitó la consulta sin `organization_id`). Ajuste de inventario sin confirmación de Supabase devuelve error.
 - **POS escritorio compacto** (`globals.css`, bloque `@media (min-width:768px)`): grid `repeat(auto-fit, minmax(145px,1fr))`, tarjetas minHeight 74, título 11px a 2 líneas, precio 12.5px. Medido a 1296×886: 4 columnas de 147×98 px, 13 tarjetas sin desborde horizontal (antes 5 columnas de 116×110).
+- **Venta Libre con tope 12** (`Sales.tsx`): `FREE_ITEM_MAX_QTY = 12` + helper `isFreeItem` (stock 9999 o SKU `VL-`). El botón `+` del modal y del carrito se detiene en 12; la cantidad escrita a mano se respeta aunque sea mayor y nunca se recorta al pulsar `+`. Ficha: `02-DOCS/wiki/features/2026-12-02-tope-venta-libre.md`.
 - **Verificación**: build OK, lint limpio, 13/13 tests; `/api/products` sin sesión = 11 productos de la org demo (una sola organización); `/api/products/MOT-0001` = 404.
 
 
