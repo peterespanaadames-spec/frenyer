@@ -390,6 +390,12 @@ export function Sales() {
   // Step 2: Payment Methods & Toggles
   const [paymentType, setPaymentType] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
   const [discountPercent, setDiscountPercent] = useState(0);
+  // Texto tal como se escribe: permite "7." y "7.5" sin que el input numérico
+  // recorte el punto decimal al re-renderizar.
+  const [discountPercentText, setDiscountPercentText] = useState('');
+  // Cargo adicional escrito en caja: motivo y monto (USD).
+  const [surchargeReason, setSurchargeReason] = useState('');
+  const [surchargeAmountUSD, setSurchargeAmountUSD] = useState('');
   const [isTaxSubject, setIsTaxSubject] = useState(false);
   const [isIgtfApplied, setIsIgtfApplied] = useState(false);
   const [payments, setPayments] = useState<PaymentEntry[]>([]);
@@ -422,6 +428,10 @@ export function Sales() {
     totalVES: number;
     rate: number;
     paymentMethod: string;
+    discountPercent?: number;
+    discountUSD?: number;
+    surchargeUSD?: number;
+    surchargeReason?: string;
   } | null>(null);
 
   // Fetch real products, customers, bank accounts, BCV rate, and next correlative from Supabase
@@ -546,8 +556,18 @@ export function Sales() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // Categories list
-  const categories = ['Todas', ...Array.from(new Set(catalog.map(p => p.category)))];
+  // Categories list: 'Todas' + top 4 most sold categories by product rotation
+  const categories = (() => {
+    const counts: Record<string, number> = {};
+    for (const p of catalog) {
+      if (p.category) {
+        counts[p.category] = (counts[p.category] || 0) + (productRotation[p.sku] || 0);
+      }
+    }
+    const allCats = Array.from(new Set(catalog.map(p => p.category).filter(Boolean)));
+    allCats.sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
+    return ['Todas', ...allCats.slice(0, 3)];
+  })();
 
   // Cart operations
   const addToCart = (product: PosProduct) => {
@@ -768,9 +788,51 @@ export function Sales() {
   const taxableBaseUSD = Math.max(0, rawSubtotalUSD - discountAmountUSD);
   const taxAmountUSD = isTaxSubject ? taxableBaseUSD * 0.16 : 0;
   const igtfAmountUSD = isIgtfApplied ? taxableBaseUSD * 0.03 : 0;
-  const grandTotalUSD = Math.round((taxableBaseUSD + taxAmountUSD + igtfAmountUSD) * 100) / 100;
+  const surchargeUSDNum = Math.max(0, Number(surchargeAmountUSD) || 0);
+  const grandTotalUSD = Math.round((taxableBaseUSD + taxAmountUSD + igtfAmountUSD + surchargeUSDNum) * 100) / 100;
   const grandTotalVES = convertUSDtoVES(grandTotalUSD, activeRate);
   const cartUnitsCount = cart.reduce((acc, item) => acc + (Number(item.quantity) || 0), 0);
+
+  // Recalcula el importe del abono pendiente cuando cambia el descuento, el
+  // cargo adicional o los impuestos. Evita que el cobro quede desfasado.
+  const updatePaymentAmountsForTotals = (opts?: {
+    tax?: boolean;
+    igtf?: boolean;
+    discountPct?: number;
+    surchargeUSD?: number;
+    accOverride?: typeof dbAccounts[0];
+  }) => {
+    const discountPct = opts?.discountPct ?? discountPercent;
+    const surcharge = opts?.surchargeUSD ?? surchargeUSDNum;
+    const newTaxSubject = opts?.tax ?? isTaxSubject;
+    const newIgtfApplied = opts?.igtf ?? isIgtfApplied;
+
+    const newDiscountUSD = rawSubtotalUSD * (discountPct / 100);
+    const newBaseUSD = Math.max(0, rawSubtotalUSD - newDiscountUSD);
+    const newTaxAmountUSD = newTaxSubject ? newBaseUSD * 0.16 : 0;
+    const newIgtfAmountUSD = newIgtfApplied ? newBaseUSD * 0.03 : 0;
+    const newGrandTotalUSD = Math.round((newBaseUSD + newTaxAmountUSD + newIgtfAmountUSD + surcharge) * 100) / 100;
+
+    const acc = opts?.accOverride || dbAccounts.find(a => a.id === currentPaymentMethod) || dbAccounts[0] || {
+      id: 'ACC-CASH-DEFAULT',
+      bank_name: 'Efectivo / Caja Mostrador',
+      currency: 'USD'
+    };
+    const isVES = acc.currency === 'VES';
+
+    // Calculate remaining difference after previously confirmed abonos
+    const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
+    const newRemainingUSD = Math.max(0, Math.round((newGrandTotalUSD - currentPaid) * 100) / 100);
+    const newRemainingVES = convertUSDtoVES(newRemainingUSD, activeRate);
+
+    if (isVES) {
+      setCurrentPaymentAmountVES(newRemainingVES.toFixed(2));
+      setCurrentPaymentAmountUSD(newRemainingUSD.toFixed(2));
+    } else {
+      setCurrentPaymentAmountUSD(newRemainingUSD.toFixed(2));
+      setCurrentPaymentAmountVES(newRemainingVES.toFixed(2));
+    }
+  };
 
   // Initialize payment entry when entering step 2
   const startCheckout = () => {
@@ -810,7 +872,7 @@ export function Sales() {
 
     const calcTaxUSD = isTaxSubject ? taxableBaseUSD * 0.16 : 0;
     const calcIgtfUSD = isUSDAccount ? taxableBaseUSD * 0.03 : 0;
-    const calcTotalUSD = Math.round((taxableBaseUSD + calcTaxUSD + calcIgtfUSD) * 100) / 100;
+    const calcTotalUSD = Math.round((taxableBaseUSD + calcTaxUSD + calcIgtfUSD + surchargeUSDNum) * 100) / 100;
     const calcTotalVES = convertUSDtoVES(calcTotalUSD, activeRate);
 
     // Multi-abonos system: initialize payments as empty list of confirmed abonos
@@ -827,31 +889,13 @@ export function Sales() {
     setCheckoutStep(1);
   };
 
-  // Auto-recalculate payment amount when tax or IGTF toggles change
+  // Auto-recalculate payment amount when tax, IGTF, descuento o cargo change
   const updatePaymentAmountsForTaxes = (newTaxSubject: boolean, newIgtfApplied: boolean, accOverride?: typeof dbAccounts[0]) => {
-    const newTaxAmountUSD = newTaxSubject ? taxableBaseUSD * 0.16 : 0;
-    const newIgtfAmountUSD = newIgtfApplied ? taxableBaseUSD * 0.03 : 0;
-    const newGrandTotalUSD = Math.round((taxableBaseUSD + newTaxAmountUSD + newIgtfAmountUSD) * 100) / 100;
-
-    const acc = accOverride || dbAccounts.find(a => a.id === currentPaymentMethod) || dbAccounts[0] || {
-      id: 'ACC-CASH-DEFAULT',
-      bank_name: 'Efectivo / Caja Mostrador',
-      currency: 'USD'
-    };
-    const isVES = acc.currency === 'VES';
-
-    // Calculate remaining difference after previously confirmed abonos
-    const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
-    const newRemainingUSD = Math.max(0, Math.round((newGrandTotalUSD - currentPaid) * 100) / 100);
-    const newRemainingVES = convertUSDtoVES(newRemainingUSD, activeRate);
-
-    if (isVES) {
-      setCurrentPaymentAmountVES(newRemainingVES.toFixed(2));
-      setCurrentPaymentAmountUSD(newRemainingUSD.toFixed(2));
-    } else {
-      setCurrentPaymentAmountUSD(newRemainingUSD.toFixed(2));
-      setCurrentPaymentAmountVES(newRemainingVES.toFixed(2));
-    }
+    updatePaymentAmountsForTotals({
+      tax: newTaxSubject,
+      igtf: newIgtfApplied,
+      accOverride
+    });
   };
 
   // Add multiple payment entry (Abonar a cuenta)
@@ -1163,6 +1207,9 @@ export function Sales() {
           rate_value_date: rateValueDate,
           subtotal_usd: rawSubtotalUSD,
           discount_usd: discountAmountUSD,
+          discount_percent: discountPercent,
+          surcharge_usd: surchargeUSDNum,
+          surcharge_reason: surchargeReason.trim(),
           tax_usd: taxAmountUSD,
           igtf_usd: igtfAmountUSD,
           total_usd: grandTotalUSD,
@@ -1265,12 +1312,20 @@ export function Sales() {
         totalUSD: grandTotalUSD,
         totalVES: grandTotalVES,
         rate: activeRate,
-        paymentMethod: paymentMethodLabel
+        paymentMethod: paymentMethodLabel,
+        discountPercent,
+        discountUSD: discountAmountUSD,
+        surchargeUSD: surchargeUSDNum,
+        surchargeReason: surchargeReason.trim()
       });
 
 // Reset cart and checkout
       setCart([]);
       setCheckoutStep(null);
+      setDiscountPercent(0);
+      setDiscountPercentText('');
+      setSurchargeAmountUSD('');
+      setSurchargeReason('');
       setHasInitialCapitalDownPayment(false);
       setInitialCapitalAmountUSD('');
       setInitialCapitalAmountVES('');
@@ -1645,27 +1700,7 @@ export function Sales() {
                 )}
               </div>
 
-              {/* Client Bar in Cart */}
-              <div className="pos-cart-client" style={{ padding: '8px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div className="pos-cart-client-info" style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-                  <User size={15} style={{ color: 'var(--brand-600)', flexShrink: 0 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <b style={{ fontSize: 12, color: '#1e293b', display: 'block', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                      {clientName}
-                    </b>
-                    <span className="muted small" style={{ fontSize: 10 }}>{clientRif}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="pos-cart-new-client-btn"
-                  onClick={handleOpenNewCustomerModal}
-                  title="Registrar o asignar nuevo cliente"
-                  style={{ background: 'transparent', border: 'none', color: 'var(--brand-600)', cursor: 'pointer', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
-                >
-                  <UserPlus size={13} /> + Nuevo
-                </button>
-              </div>
+
 
               {/* Items List */}
               <div className="pos-cart-items" style={{ minHeight: 220, maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2139,6 +2174,75 @@ export function Sales() {
                       <b>{formatUSD(igtfAmountUSD)}</b>
                     </div>
                   )}
+                  {surchargeUSDNum > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="muted" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        Cargo adicional{surchargeReason.trim() ? ` (${surchargeReason.trim()})` : ''}:
+                      </span>
+                      <b style={{ whiteSpace: 'nowrap' }}>{formatUSD(surchargeUSDNum)}</b>
+                    </div>
+                  )}
+                </div>
+
+                {/* Ajustes: descuento por porcentaje y cargo adicional con motivo */}
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 8 }}>
+                    <div className="field" style={{ margin: 0 }}>
+                      <label style={{ fontSize: 10, fontWeight: 700 }}>DESCUENTO (%)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        max={100}
+                        step={0.01}
+                        value={discountPercentText}
+                        placeholder="0"
+                        style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setDiscountPercentText(raw);
+                          const pct = raw.trim() === '' ? 0 : Math.min(100, Math.max(0, Number(raw) || 0));
+                          setDiscountPercent(pct);
+                          updatePaymentAmountsForTotals({ discountPct: pct });
+                        }}
+                        onBlur={() => {
+                          // Al salir del campo se normaliza el texto visible.
+                          setDiscountPercentText(discountPercent > 0 ? String(discountPercent) : '');
+                        }}
+                      />
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
+                      <label style={{ fontSize: 10, fontWeight: 700 }}>CARGO ADICIONAL (USD)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        step={0.01}
+                        value={surchargeAmountUSD}
+                        placeholder="0.00"
+                        style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setSurchargeAmountUSD(raw);
+                          updatePaymentAmountsForTotals({ surchargeUSD: Math.max(0, Number(raw) || 0) });
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="field" style={{ margin: 0 }}>
+                    <label style={{ fontSize: 10, fontWeight: 700 }}>MOTIVO DEL CARGO</label>
+                    <input
+                      className="input"
+                      type="text"
+                      value={surchargeReason}
+                      maxLength={300}
+                      placeholder="Ej.: flete, instalación, recargo por tarjeta"
+                      style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                      onChange={(e) => setSurchargeReason(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -3110,13 +3214,21 @@ export function Sales() {
                     <b>{formatUSD(rawSubtotalUSD)} <span className="muted small">({formatVES(convertUSDtoVES(rawSubtotalUSD, activeRate))})</span></b>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', color: '#15803D' }}>
-                    <span>Descuento:</span>
+                    <span>Descuento{discountPercent > 0 ? ` (${discountPercent}%)` : ''}:</span>
                     <b>-{formatUSD(discountAmountUSD)} <span className="muted small">({formatVES(convertUSDtoVES(discountAmountUSD, activeRate))})</span></b>
                   </div>
                   {isTaxSubject && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span className="muted">IVA (16%):</span>
                       <b>{formatUSD(taxAmountUSD)} <span className="muted small">({formatVES(convertUSDtoVES(taxAmountUSD, activeRate))})</span></b>
+                    </div>
+                  )}
+                  {surchargeUSDNum > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="muted" style={{ minWidth: 0 }}>
+                        Cargo adicional{surchargeReason.trim() ? ` (${surchargeReason.trim()})` : ''}:
+                      </span>
+                      <b style={{ whiteSpace: 'nowrap' }}>{formatUSD(surchargeUSDNum)} <span className="muted small">({formatVES(convertUSDtoVES(surchargeUSDNum, activeRate))})</span></b>
                     </div>
                   )}
                   {isIgtfApplied && (
@@ -3656,6 +3768,20 @@ export function Sales() {
                 <span className="muted">Subtotal:</span>
                 <b>${printDocument.subtotalUSD.toFixed(2)} &nbsp;·&nbsp; Bs. {printDocument.subtotalVES.toFixed(2)}</b>
               </div>
+              {(printDocument.discountUSD || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', width: 280, fontSize: 12, color: '#15803D' }}>
+                  <span>Descuento{printDocument.discountPercent ? ` (${printDocument.discountPercent}%)` : ''}:</span>
+                  <b>-${(printDocument.discountUSD || 0).toFixed(2)}</b>
+                </div>
+              )}
+              {(printDocument.surchargeUSD || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', width: 280, fontSize: 12, gap: 8 }}>
+                  <span style={{ minWidth: 0, textAlign: 'left' }}>
+                    Cargo adicional{printDocument.surchargeReason ? ` (${printDocument.surchargeReason})` : ''}:
+                  </span>
+                  <b style={{ whiteSpace: 'nowrap' }}>+${(printDocument.surchargeUSD || 0).toFixed(2)}</b>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', width: 280, fontSize: 14, fontWeight: 900, color: '#0f172a', marginTop: 4 }}>
                 <span>TOTAL A PAGAR:</span>
                 <span>${printDocument.totalUSD.toFixed(2)} &nbsp;·&nbsp; Bs. {printDocument.totalVES.toFixed(2)}</span>

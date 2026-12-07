@@ -41,8 +41,14 @@ interface SaleFullDetail {
   exchange_rate: number;
   subtotal_usd: number;
   discount_usd: number;
+  /** Porcentaje de descuento aplicado (0-100). */
+  discount_percent?: number;
   tax_usd: number;
   igtf_usd: number;
+  /** Cargo adicional cobrado en la venta, en USD. */
+  surcharge_usd?: number;
+  /** Motivo del cargo adicional. */
+  surcharge_reason?: string;
   total_usd: number;
   total_ves: number;
   notes?: string;
@@ -157,8 +163,11 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
           exchange_rate: Number(saleData.exchange_rate) || 1,
           subtotal_usd: Number(saleData.subtotal_usd) || 0,
           discount_usd: Number(saleData.discount_usd) || 0,
+          discount_percent: Number(saleData.discount_percent) || 0,
           tax_usd: Number(saleData.tax_usd) || 0,
           igtf_usd: Number(saleData.igtf_usd) || 0,
+          surcharge_usd: Number(saleData.surcharge_usd) || 0,
+          surcharge_reason: saleData.surcharge_reason || '',
           total_usd: Number(saleData.total_usd) || 0,
           total_ves: Number(saleData.total_ves) || (Number(saleData.total_usd || 0) * Number(saleData.exchange_rate || 1)),
           notes: saleData.notes || '',
@@ -199,8 +208,11 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
               exchange_rate: Number(foundOrder.exchange_rate) || 1,
               subtotal_usd: Number(foundOrder.subtotal_usd) || 0,
               discount_usd: Number(foundOrder.discount_usd) || 0,
+              discount_percent: Number(foundOrder.discount_percent) || 0,
               tax_usd: Number(foundOrder.tax_usd) || 0,
               igtf_usd: Number(foundOrder.igtf_usd) || 0,
+              surcharge_usd: Number(foundOrder.surcharge_usd) || 0,
+              surcharge_reason: foundOrder.surcharge_reason || '',
               total_usd: Number(foundOrder.total_usd) || 0,
               total_ves: Number(foundOrder.total_ves) || (Number(foundOrder.total_usd || 0) * Number(foundOrder.exchange_rate || 1)),
               notes: foundOrder.notes || '',
@@ -411,13 +423,24 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
               <div style={{ fontSize: 11, lineHeight: 1.6 }}>
                 <div className="iv-row"><span>Subtotal</span><span>{formatUSD(data.subtotal_usd || data.total_usd)}</span></div>
                 {data.discount_usd > 0 && (
-                  <div className="iv-row"><span>Descuento</span><span>- {formatUSD(data.discount_usd)}</span></div>
+                  <div className="iv-row">
+                    <span>Descuento{(data.discount_percent || 0) > 0 ? ` (${data.discount_percent}%)` : ''}</span>
+                    <span>- {formatUSD(data.discount_usd)}</span>
+                  </div>
                 )}
                 {data.tax_usd > 0 && (
                   <div className="iv-row"><span>IVA</span><span>{formatUSD(data.tax_usd)}</span></div>
                 )}
                 {data.igtf_usd > 0 && (
                   <div className="iv-row"><span>IGTF</span><span>{formatUSD(data.igtf_usd)}</span></div>
+                )}
+                {(data.surcharge_usd || 0) > 0 && (
+                  <div className="iv-row">
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      Cargo adicional{data.surcharge_reason ? ` (${data.surcharge_reason})` : ''}
+                    </span>
+                    <span style={{ whiteSpace: 'nowrap' }}>+ {formatUSD(data.surcharge_usd || 0)}</span>
+                  </div>
                 )}
                 <div className="iv-row iv-row-strong">
                   <span>Total factura</span>

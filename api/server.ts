@@ -6770,7 +6770,14 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     const saleRateInfo = resolveTransactionRate(saleInput.exchange_rate);
     if (saleRateInfo.warning) warnings.push(saleRateInfo.warning);
     const saleTotalUsd = roundMoney(saleInput.total_usd);
-    const cleanSale = {
+    // Descuento y cargos adicionales tal como se escribieron en caja; quedan
+    // guardados en la factura para auditoría y para los reportes.
+    const discountPercentValue = Math.min(100, Math.max(0, Number(saleInput.discount_percent) || 0));
+    const surchargeUsdValue = Math.max(0, roundMoney(saleInput.surcharge_usd));
+    const surchargeReasonValue = typeof saleInput.surcharge_reason === 'string'
+      ? saleInput.surcharge_reason.trim().slice(0, 300)
+      : '';
+    const cleanSale: Record<string, any> = {
       branch_id: saleInput.branch_id && isValidUuid(saleInput.branch_id) ? saleInput.branch_id : null,
       customer_id: saleInput.customer_id && isValidUuid(saleInput.customer_id) ? saleInput.customer_id : null,
       user_id: saleInput.user_id && isValidUuid(saleInput.user_id) ? saleInput.user_id : null,
@@ -6781,6 +6788,9 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       exchange_rate: saleRateInfo.rate,
       subtotal_usd: roundMoney(saleInput.subtotal_usd),
       discount_usd: roundMoney(saleInput.discount_usd),
+      discount_percent: Math.round(discountPercentValue * 1000) / 1000,
+      surcharge_usd: surchargeUsdValue,
+      surcharge_reason: surchargeReasonValue || null,
       tax_usd: roundMoney(saleInput.tax_usd),
       igtf_usd: roundMoney(saleInput.igtf_usd),
       total_usd: saleTotalUsd,
@@ -6793,11 +6803,25 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       created_at: saleInput.created_at || new Date().toISOString()
     };
 
-    const saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
+    let saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
       method: 'POST',
       headers: { 'Prefer': 'return=representation' },
       body: [cleanSale]
     });
+    // Compatibilidad mientras no se aplique la migración 0041: si la base no
+    // tiene aún las columnas nuevas, la venta se registra igual sin ese detalle.
+    if (saleIns.error && /column|does not exist|schema cache/i.test(String(saleIns.error))) {
+      const legacySale = { ...cleanSale };
+      delete legacySale.discount_percent;
+      delete legacySale.surcharge_usd;
+      delete legacySale.surcharge_reason;
+      warnings.push('La base de datos no tiene las columnas de descuento/cargo adicional (migración 0041 pendiente). La venta se registró sin ese detalle.');
+      saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
+        method: 'POST',
+        headers: { 'Prefer': 'return=representation' },
+        body: [legacySale]
+      });
+    }
     if (saleIns.error || !saleIns.data) {
       return res.status(200).json({ success: false, error: saleIns.error || 'Supabase no devolvió la venta registrada.' });
     }

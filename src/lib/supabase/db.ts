@@ -86,6 +86,12 @@ export interface DbSale {
   rate_value_date?: string;
   subtotal_usd: number;
   discount_usd: number;
+  /** Porcentaje de descuento escrito en caja (0-100). */
+  discount_percent?: number;
+  /** Cargo adicional cobrado en la venta, en USD. */
+  surcharge_usd?: number;
+  /** Motivo del cargo adicional. */
+  surcharge_reason?: string;
   tax_usd: number;
   igtf_usd: number;
   total_usd: number;

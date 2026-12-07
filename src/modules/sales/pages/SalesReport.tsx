@@ -45,6 +45,12 @@ interface SaleRecord {
   exchange_rate?: number;
   /** Total en bolívares tal como quedó grabado al emitir el documento. */
   total_ves?: number;
+  /** Descuento aplicado: porcentaje escrito en caja y monto en USD. */
+  discount_percent?: number;
+  discount_usd?: number;
+  /** Cargo adicional: monto en USD y motivo. */
+  surcharge_usd?: number;
+  surcharge_reason?: string;
   status: string;
   customer_name: string;
   customer_doc?: string;
@@ -184,6 +190,10 @@ export const SalesReportPage = () => {
           total_usd: Number(s.total_usd) || 0,
           exchange_rate: Number(s.exchange_rate) > 1 ? Number(s.exchange_rate) : undefined,
           total_ves: Number(s.total_ves) > 0 ? Number(s.total_ves) : undefined,
+          discount_percent: Number(s.discount_percent) || 0,
+          discount_usd: Number(s.discount_usd) || 0,
+          surcharge_usd: Number(s.surcharge_usd) || 0,
+          surcharge_reason: s.surcharge_reason || '',
           status: s.status || 'COMPLETADA',
           customer_name: customerName,
           customer_doc: customerDoc,
@@ -232,6 +242,10 @@ export const SalesReportPage = () => {
                 total_usd: Number(o.total_usd) || 0,
                 exchange_rate: Number(o.exchange_rate) > 1 ? Number(o.exchange_rate) : undefined,
                 total_ves: Number(o.total_ves) > 0 ? Number(o.total_ves) : undefined,
+                discount_percent: Number(o.discount_percent) || 0,
+                discount_usd: Number(o.discount_usd) || 0,
+                surcharge_usd: Number(o.surcharge_usd) || 0,
+                surcharge_reason: o.surcharge_reason || '',
                 status: o.delivery_status || o.payment_status || 'ENTREGADO',
                 customer_name: o.customer_name || 'Cliente Web',
                 customer_doc: o.customer_doc || 'N/A',
@@ -458,6 +472,10 @@ export const SalesReportPage = () => {
       'Identificación / RIF': s.customer_doc || 'N/A',
       'Métodos de Pago': s.payment_method,
       'Monto USD': Number(s.total_usd).toFixed(2),
+      'Descuento %': (Number(s.discount_percent) || 0) > 0 ? Number(s.discount_percent).toFixed(2) : '0.00',
+      'Descuento USD': (Number(s.discount_usd) || 0) > 0 ? Number(s.discount_usd).toFixed(2) : '0.00',
+      'Cargo Adicional USD': (Number(s.surcharge_usd) || 0) > 0 ? Number(s.surcharge_usd).toFixed(2) : '0.00',
+      'Motivo del Cargo': s.surcharge_reason || '',
       'Monto VES': vesFor(s).toFixed(2),
       'Estado': s.status
     }));
@@ -535,6 +553,10 @@ export const SalesReportPage = () => {
       'Identificación / RIF',
       'Métodos de Pago',
       'Monto USD',
+      'Descuento %',
+      'Descuento USD',
+      'Cargo Adicional USD',
+      'Motivo del Cargo',
       'Monto VES',
       'Estado'
     ];
@@ -549,6 +571,10 @@ export const SalesReportPage = () => {
         `"${(s.customer_doc || 'N/A').replace(/"/g, '""')}"`,
         `"${(s.payment_method || '').replace(/"/g, '""')}"`,
         Number(s.total_usd || 0).toFixed(2),
+        Number(s.discount_percent || 0).toFixed(2),
+        Number(s.discount_usd || 0).toFixed(2),
+        Number(s.surcharge_usd || 0).toFixed(2),
+        `"${(s.surcharge_reason || '').replace(/"/g, '""')}"`,
         vesFor(s).toFixed(2),
         `"${s.status || ''}"`
       ].join(',');
@@ -656,6 +682,8 @@ export const SalesReportPage = () => {
               <th>RIF / C.I.</th>
               <th>Métodos de Pago</th>
               <th style="text-align: right;">Monto USD</th>
+              <th style="text-align: right;">Descuento</th>
+              <th style="text-align: right;">Cargo Adicional</th>
               <th style="text-align: right;">Monto VES</th>
               <th>Estado</th>
             </tr>
@@ -670,6 +698,16 @@ export const SalesReportPage = () => {
                 <td>${s.customer_doc || 'N/A'}</td>
                 <td>${s.payment_method}</td>
                 <td style="text-align: right;">$${Number(s.total_usd).toFixed(2)}</td>
+                <td style="text-align: right;">
+                  ${(Number(s.discount_usd) || 0) > 0
+                    ? `-$${Number(s.discount_usd).toFixed(2)}${(Number(s.discount_percent) || 0) > 0 ? ` (${Number(s.discount_percent).toFixed(2)}%)` : ''}`
+                    : '—'}
+                </td>
+                <td style="text-align: right;">
+                  ${(Number(s.surcharge_usd) || 0) > 0
+                    ? `+$${Number(s.surcharge_usd).toFixed(2)}${s.surcharge_reason ? `<br><span style="font-size:10px;color:#64748b;">${s.surcharge_reason}</span>` : ''}`
+                    : '—'}
+                </td>
                 <td style="text-align: right;">Bs. ${vesFor(s).toFixed(2)}</td>
                 <td>${s.status}</td>
               </tr>
@@ -1087,6 +1125,16 @@ export const SalesReportPage = () => {
                             }}
                           />
                           {formatUSD(Number(mov.total_usd))}
+                          {(Number(mov.discount_usd) || 0) > 0 && (
+                            <div className="small muted" style={{ fontWeight: 500, color: '#15803D' }}>
+                              Desc.{mov.discount_percent ? ` ${mov.discount_percent}%` : ''} -{formatUSD(Number(mov.discount_usd))}
+                            </div>
+                          )}
+                          {(Number(mov.surcharge_usd) || 0) > 0 && (
+                            <div className="small muted" style={{ fontWeight: 500 }} title={mov.surcharge_reason || 'Cargo adicional'}>
+                              Cargo +{formatUSD(Number(mov.surcharge_usd))}
+                            </div>
+                          )}
                         </td>
                         <td className="num muted rep-col-oculta">{formatVES(vesFor(mov))}</td>
                         <td className="rep-col-oculta">
