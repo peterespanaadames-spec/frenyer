@@ -390,10 +390,13 @@ export function Sales() {
   // Step 2: Payment Methods & Toggles
   const [paymentType, setPaymentType] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
   const [discountPercent, setDiscountPercent] = useState(0);
+  // Check que habilita el descuento; al desmarcarlo se limpia el porcentaje.
+  const [discountEnabled, setDiscountEnabled] = useState(false);
   // Texto tal como se escribe: permite "7." y "7.5" sin que el input numérico
   // recorte el punto decimal al re-renderizar.
   const [discountPercentText, setDiscountPercentText] = useState('');
   // Cargo adicional escrito en caja: motivo y monto (USD).
+  const [surchargeEnabled, setSurchargeEnabled] = useState(false);
   const [surchargeReason, setSurchargeReason] = useState('');
   const [surchargeAmountUSD, setSurchargeAmountUSD] = useState('');
   const [isTaxSubject, setIsTaxSubject] = useState(false);
@@ -1324,6 +1327,8 @@ export function Sales() {
       setCheckoutStep(null);
       setDiscountPercent(0);
       setDiscountPercentText('');
+      setDiscountEnabled(false);
+      setSurchargeEnabled(false);
       setSurchargeAmountUSD('');
       setSurchargeReason('');
       setHasInitialCapitalDownPayment(false);
@@ -2186,62 +2191,107 @@ export function Sales() {
 
                 {/* Ajustes: descuento por porcentaje y cargo adicional con motivo */}
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 8 }}>
-                    <div className="field" style={{ margin: 0 }}>
-                      <label style={{ fontSize: 10, fontWeight: 700 }}>DESCUENTO (%)</label>
+                  {/* Descuento: se habilita con un check */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 30, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                      <span>Aplicar descuento (%)</span>
                       <input
-                        className="input"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        max={100}
-                        step={0.01}
-                        value={discountPercentText}
-                        placeholder="0"
-                        style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                        type="checkbox"
+                        checked={discountEnabled}
+                        style={{ width: 18, height: 18, cursor: 'pointer', accentColor: PAYMENT_PALETTE.anthracite }}
                         onChange={(e) => {
-                          const raw = e.target.value;
-                          setDiscountPercentText(raw);
-                          const pct = raw.trim() === '' ? 0 : Math.min(100, Math.max(0, Number(raw) || 0));
-                          setDiscountPercent(pct);
-                          updatePaymentAmountsForTotals({ discountPct: pct });
-                        }}
-                        onBlur={() => {
-                          // Al salir del campo se normaliza el texto visible.
-                          setDiscountPercentText(discountPercent > 0 ? String(discountPercent) : '');
+                          const checked = e.target.checked;
+                          setDiscountEnabled(checked);
+                          if (!checked) {
+                            setDiscountPercent(0);
+                            setDiscountPercentText('');
+                            updatePaymentAmountsForTotals({ discountPct: 0 });
+                          }
                         }}
                       />
-                    </div>
-                    <div className="field" style={{ margin: 0 }}>
-                      <label style={{ fontSize: 10, fontWeight: 700 }}>CARGO ADICIONAL (USD)</label>
-                      <input
-                        className="input"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        step={0.01}
-                        value={surchargeAmountUSD}
-                        placeholder="0.00"
-                        style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setSurchargeAmountUSD(raw);
-                          updatePaymentAmountsForTotals({ surchargeUSD: Math.max(0, Number(raw) || 0) });
-                        }}
-                      />
-                    </div>
+                    </label>
+                    {discountEnabled && (
+                      <div className="field" style={{ margin: 0 }}>
+                        <label style={{ fontSize: 10, fontWeight: 700 }}>PORCENTAJE DE DESCUENTO</label>
+                        <input
+                          className="input"
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={100}
+                          step={0.01}
+                          value={discountPercentText}
+                          placeholder="0"
+                          style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setDiscountPercentText(raw);
+                            const pct = raw.trim() === '' ? 0 : Math.min(100, Math.max(0, Number(raw) || 0));
+                            setDiscountPercent(pct);
+                            updatePaymentAmountsForTotals({ discountPct: pct });
+                          }}
+                          onBlur={() => {
+                            // Al salir del campo se normaliza el texto visible.
+                            setDiscountPercentText(discountPercent > 0 ? String(discountPercent) : '');
+                          }}
+                        />
+                      </div>
+                    )}
                   </div>
-                  <div className="field" style={{ margin: 0 }}>
-                    <label style={{ fontSize: 10, fontWeight: 700 }}>MOTIVO DEL CARGO</label>
-                    <input
-                      className="input"
-                      type="text"
-                      value={surchargeReason}
-                      maxLength={300}
-                      placeholder="Ej.: flete, instalación, recargo por tarjeta"
-                      style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
-                      onChange={(e) => setSurchargeReason(e.target.value)}
-                    />
+
+                  {/* Cargo adicional: se habilita con un check */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
+                    <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 30, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                      <span>Cargo adicional</span>
+                      <input
+                        type="checkbox"
+                        checked={surchargeEnabled}
+                        style={{ width: 18, height: 18, cursor: 'pointer', accentColor: PAYMENT_PALETTE.anthracite }}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSurchargeEnabled(checked);
+                          if (!checked) {
+                            setSurchargeAmountUSD('');
+                            setSurchargeReason('');
+                            updatePaymentAmountsForTotals({ surchargeUSD: 0 });
+                          }
+                        }}
+                      />
+                    </label>
+                    {surchargeEnabled && (
+                      <>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label style={{ fontSize: 10, fontWeight: 700 }}>MONTO DEL CARGO (USD)</label>
+                          <input
+                            className="input"
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            step={0.01}
+                            value={surchargeAmountUSD}
+                            placeholder="0.00"
+                            style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setSurchargeAmountUSD(raw);
+                              updatePaymentAmountsForTotals({ surchargeUSD: Math.max(0, Number(raw) || 0) });
+                            }}
+                          />
+                        </div>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label style={{ fontSize: 10, fontWeight: 700 }}>MOTIVO DEL CARGO</label>
+                          <input
+                            className="input"
+                            type="text"
+                            value={surchargeReason}
+                            maxLength={300}
+                            placeholder="Ej.: flete, instalación, recargo por tarjeta"
+                            style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 34, height: 34 }}
+                            onChange={(e) => setSurchargeReason(e.target.value)}
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
