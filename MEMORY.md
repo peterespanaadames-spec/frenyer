@@ -89,7 +89,7 @@
 
 ## Estado (2026-12-07, descuento y cargo adicional en ventas)
 - **POS (`Sales.tsx`, paso 2 «Resumen de la Venta»)**: check «Aplicar descuento (%)» que al marcarse revela el campo de porcentaje (decimales mediante `discountPercentText`) y check «Cargo adicional» que revela monto (USD) + motivo. Al desmarcar se limpian los valores y se recalcula el abono. El cargo se suma **después** de IVA/IGTF (no entra en la base imponible). `grandTotalUSD = subtotal - descuento + IVA + IGTF + cargo`, redondeado a 2 decimales. `updatePaymentAmountsForTotals` recalcula el abono pendiente al cambiar descuento, cargo o impuestos.
-- **Persistencia**: columnas nuevas en `sales` (`discount_percent numeric(6,3)`, `surcharge_usd numeric(18,4)`, `surcharge_reason text`) en `supabase/migrations/0041_sales_discount_surcharge.sql` (aditiva, aún sin aplicar). `/api/sales` normaliza los valores; si la base aún no tiene las columnas reintenta el `INSERT` sin ellas y avisa (la venta no se pierde).
+- **Persistencia**: columnas nuevas en `sales` (`discount_percent numeric(6,3)`, `surcharge_usd numeric(18,4)`, `surcharge_reason text`) en `supabase/migrations/0041_sales_discount_surcharge.sql`, **ya aplicada en Supabase (2026-12-07)**; verificado por REST que las columnas existen y devuelven 0 por defecto. `/api/sales` normaliza los valores; el reintento sin columnas queda solo como respaldo.
 - **Trazabilidad**: el comprobante impreso, el resumen móvil, el reporte de ventas (líneas bajo «Monto USD»), las exportaciones Excel/CSV/print y la ficha `SaleDetailPage` muestran descuento (%) y cargo con su motivo.
 - **Verificación**: build OK (exit 0), lint limpio, 13/13 tests. No se pudo validar en navegador: la app exige sesión y no hay cuenta de prueba disponible.
 
