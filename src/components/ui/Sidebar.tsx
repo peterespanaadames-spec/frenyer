@@ -74,6 +74,10 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
   });
 
   useEffect(() => {
+    setUserPermissions(['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios']);
+  }, []);
+
+  useEffect(() => {
     const handleUserChange = () => {
       try {
         const stored = localStorage.getItem('frenyer_active_user');
@@ -207,10 +211,10 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
   }, [location.pathname]);
 
   const toggleExpand = (label: string) => {
-    setExpanded((prev) => {
-      const isAlreadyOpen = !!prev[label];
-      return isAlreadyOpen ? {} : { [label]: true };
-    });
+    setExpanded((prev) => ({
+      ...prev,
+      [label]: !prev[label]
+    }));
   };
 
   return (
