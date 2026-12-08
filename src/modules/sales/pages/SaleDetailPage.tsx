@@ -10,6 +10,10 @@ import { Button } from '../../../components/ui/Button';
 import { formatUSD, getActiveExchangeRate } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { authenticatedFetch } from '../../../lib/supabase/api';
+import { getPrintSettings } from '../../../lib/printSettings';
+import { ReceiptPrintButtons } from '../../../components/print/ReceiptPrintButtons';
+import { ReceiptIntegrityBadge } from '../../../components/print/ReceiptIntegrityBadge';
+import type { ReceiptData } from '../../../lib/receiptPrint';
 
 interface SaleItemDetail {
   id: string;
@@ -54,6 +58,10 @@ interface SaleFullDetail {
   notes?: string;
   items: SaleItemDetail[];
   payments: PaymentRecordDetail[];
+  /** Sello de integridad encadenado (migración 0042). */
+  integrity_hash?: string;
+  previous_hash?: string;
+  hash_seq?: number | null;
 }
 
 interface SaleDetailPageProps {
@@ -168,6 +176,9 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
           igtf_usd: Number(saleData.igtf_usd) || 0,
           surcharge_usd: Number(saleData.surcharge_usd) || 0,
           surcharge_reason: saleData.surcharge_reason || '',
+          integrity_hash: saleData.integrity_hash || '',
+          previous_hash: saleData.previous_hash || '',
+          hash_seq: saleData.hash_seq == null ? null : Number(saleData.hash_seq),
           total_usd: Number(saleData.total_usd) || 0,
           total_ves: Number(saleData.total_ves) || (Number(saleData.total_usd || 0) * Number(saleData.exchange_rate || 1)),
           notes: saleData.notes || '',
@@ -262,6 +273,54 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
   const docInfo = data ? getDocTypeFormatted(data.doc_type) : { label: 'VENTA', prefix: '#', tone: 'brand' as const };
   const displayDocNum = data ? (data.doc_number.startsWith('FACT-') || data.doc_number.startsWith('NE-') || data.doc_number.startsWith('PED-') || data.doc_number.startsWith('#') ? data.doc_number : `${docInfo.prefix}${data.doc_number}`) : '';
 
+  // Datos preparados para las tres opciones de impresión del comprobante.
+  const receiptData: ReceiptData | null = data
+    ? (() => {
+        const business = getBusinessProfile();
+        return {
+          saleId: data.id,
+          docType: data.doc_type,
+          docNumber: displayDocNum,
+          date: new Date(data.created_at).toLocaleString('es-VE'),
+          status: data.status,
+          clientName: data.customer_name || 'Consumidor Final',
+          clientDoc: data.customer_doc,
+          clientAddress: undefined,
+          clientPhone: data.customer_phone,
+          items: data.items.map(item => ({
+            name: item.name,
+            quantity: item.quantity,
+            unitPriceUSD: item.unit_price_usd
+          })),
+          subtotalUSD: data.subtotal_usd,
+          discountUSD: data.discount_usd,
+          discountPercent: data.discount_percent,
+          taxUSD: data.tax_usd,
+          igtfUSD: data.igtf_usd,
+          surchargeUSD: data.surcharge_usd,
+          surchargeReason: data.surcharge_reason,
+          totalUSD: data.total_usd,
+          totalVES: data.total_ves,
+          rate: data.exchange_rate,
+          payments: data.payments.map(payment => ({
+            method: payment.method,
+            amountUSD: payment.amount_usd,
+            amountVES: payment.amount_ves
+          })),
+          integrityHash: data.integrity_hash,
+          previousHash: data.previous_hash,
+          chainSeq: data.hash_seq,
+          business: {
+            name: business.businessName,
+            rif: business.rif,
+            address: business.address,
+            phone: business.phone
+          },
+          footerNote: getPrintSettings().footerMessage
+        };
+      })()
+    : null;
+
   // Montos abonados y saldo pendiente para la factura
   const paidUsd = data ? data.payments.reduce((acc, p) => acc + (Number(p.amount_usd) || 0), 0) : 0;
   const balanceUsd = data ? Math.max(0, Math.round((data.total_usd - paidUsd) * 100) / 100) : 0;
@@ -281,9 +340,13 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
           <Button variant="secondary" onClick={loadSaleData}>
             <RefreshCcw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} /> Actualizar
           </Button>
-          <Button variant="primary" onClick={() => window.print()}>
-            <Printer className="w-4 h-4" /> Imprimir Comprobante
-          </Button>
+          {receiptData ? (
+            <ReceiptPrintButtons data={receiptData} variant="primary" />
+          ) : (
+            <Button variant="primary" onClick={() => window.print()}>
+              <Printer className="w-4 h-4" /> Imprimir Comprobante
+            </Button>
+          )}
         </div>
       </div>
 
@@ -456,6 +519,16 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Sello de integridad y QR de verificación (solo pantalla) */}
+          <div className="no-print" style={{ marginTop: 10 }}>
+            <ReceiptIntegrityBadge
+              saleId={data.id}
+              integrityHash={data.integrity_hash}
+              chainSeq={data.hash_seq}
+              qrSize={72}
+            />
           </div>
 
           {/* Pie del comprobante */}

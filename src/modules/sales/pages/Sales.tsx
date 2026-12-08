@@ -46,6 +46,10 @@ import {
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import { getPrintSettings } from '../../../lib/printSettings';
+import { ReceiptPrintButtons } from '../../../components/print/ReceiptPrintButtons';
+import { ReceiptIntegrityBadge } from '../../../components/print/ReceiptIntegrityBadge';
+import type { ReceiptData } from '../../../lib/receiptPrint';
 import { isDecimalUnit, roundQuantity2, parseQuantityInput } from '../../../lib/inventory/units';
 
 /**
@@ -435,6 +439,13 @@ export function Sales() {
     discountUSD?: number;
     surchargeUSD?: number;
     surchargeReason?: string;
+    taxUSD?: number;
+    igtfUSD?: number;
+    saleId?: string;
+    integrityHash?: string;
+    previousHash?: string;
+    chainSeq?: number | null;
+    payments?: Array<{ method: string; amountUSD: number; amountVES: number }>;
   } | null>(null);
 
   // Fetch real products, customers, bank accounts, BCV rate, and next correlative from Supabase
@@ -1319,7 +1330,18 @@ export function Sales() {
         discountPercent,
         discountUSD: discountAmountUSD,
         surchargeUSD: surchargeUSDNum,
-        surchargeReason: surchargeReason.trim()
+        surchargeReason: surchargeReason.trim(),
+        taxUSD: taxAmountUSD,
+        igtfUSD: igtfAmountUSD,
+        saleId: saleResult.saleId,
+        integrityHash: saleResult.integrityHash ?? undefined,
+        previousHash: saleResult.previousHash ?? undefined,
+        chainSeq: saleResult.chainSeq ?? null,
+        payments: paymentsPayload.map(p => ({
+          method: p.method,
+          amountUSD: p.amount_usd,
+          amountVES: p.amount_ves
+        }))
       });
 
 // Reset cart and checkout
@@ -1392,6 +1414,51 @@ export function Sales() {
       : (!isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
           ? (hasRotationData ? sortedByRotation.slice(0, 20) : shuffle(filteredProducts).slice(0, 20))
           : filteredProducts);
+
+  // Datos del comprobante para las tres opciones de impresión (Carta/80/58 mm),
+  // con QR verificable y sello de integridad encadenado.
+  const receiptData: ReceiptData | null = printDocument
+    ? (() => {
+        const business = getBusinessProfile();
+        return {
+          saleId: printDocument.saleId,
+          docType: printDocument.docType,
+          docNumber: printDocument.correlative,
+          date: printDocument.date,
+          clientName: printDocument.client.name || 'Consumidor Final',
+          clientDoc: printDocument.client.rif,
+          clientAddress: printDocument.client.address,
+          clientPhone: printDocument.client.phone,
+          items: printDocument.items.map(item => ({
+            sku: item.sku,
+            name: item.name,
+            quantity: item.quantity,
+            unitPriceUSD: item.priceUSD
+          })),
+          subtotalUSD: printDocument.subtotalUSD,
+          discountUSD: printDocument.discountUSD,
+          discountPercent: printDocument.discountPercent,
+          taxUSD: printDocument.taxUSD,
+          igtfUSD: printDocument.igtfUSD,
+          surchargeUSD: printDocument.surchargeUSD,
+          surchargeReason: printDocument.surchargeReason,
+          totalUSD: printDocument.totalUSD,
+          totalVES: printDocument.totalVES,
+          rate: printDocument.rate,
+          payments: printDocument.payments,
+          integrityHash: printDocument.integrityHash,
+          previousHash: printDocument.previousHash,
+          chainSeq: printDocument.chainSeq,
+          business: {
+            name: business.businessName,
+            rif: business.rif,
+            address: business.address,
+            phone: business.phone
+          },
+          footerNote: getPrintSettings().footerMessage
+        };
+      })()
+    : null;
 
   return (
     <div className="content pos-root" style={{ paddingBottom: 40 }}>
@@ -3724,14 +3791,8 @@ export function Sales() {
               <span className="muted small" style={{ fontWeight: 700 }}>
                 VISTA PREVIA DE IMPRESIÓN
               </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button
-                  variant="primary"
-                  onClick={() => window.print()}
-                  style={{ fontSize: 12, padding: '6px 14px', display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  <Printer size={14} /> Imprimir Comprobante
-                </Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {receiptData && <ReceiptPrintButtons data={receiptData} variant="primary" />}
                 <Button
                   style={{ background: '#FFF275', color: '#111827', borderColor: '#FDF06F', fontSize: 12, fontWeight: 800 }}
                   onClick={() => setPrintDocument(null)}
@@ -3854,6 +3915,16 @@ export function Sales() {
             >
               Tasa BCV Aplicada: 1 USD = Bs. {printDocument.rate.toFixed(2).replace('.', ',')}
             </div>
+
+            {printDocument.saleId && (
+              <div style={{ marginBottom: 16 }}>
+                <ReceiptIntegrityBadge
+                  saleId={printDocument.saleId}
+                  integrityHash={printDocument.integrityHash}
+                  chainSeq={printDocument.chainSeq}
+                />
+              </div>
+            )}
 
             <div style={{ textAlign: 'center', fontSize: 10, color: '#94a3b8' }}>
               *** GRACIAS POR SU COMPRA ***<br />

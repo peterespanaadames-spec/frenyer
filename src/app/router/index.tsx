@@ -10,6 +10,7 @@ export const router = createBrowserRouter([
   { path: '/login', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
   { path: '/registro', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
   { path: '/auth/callback', lazy: lazyRoute(() => import('../../pages/auth/AuthCallback').then(m => ({ Component: m.AuthCallback }))) },
+  { path: '/verificar/:id', lazy: lazyRoute(() => import('../../pages/VerifyDocumentPage').then(m => ({ Component: m.VerifyDocumentPage }))) },
   {
     element: <ProtectedRoute><DashboardLayout /></ProtectedRoute>,
     children: [

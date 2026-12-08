@@ -6722,6 +6722,61 @@ const roundMoney = (value: any): number => Math.round((Number(value) || 0) * 100
 const isValidUuid = (val?: string | null): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
+// ---------------------------------------------------------------------------
+// Integridad encadenada de comprobantes (migración 0042).
+// El sello se calcula SOLO en el servidor: el cliente nunca decide el hash.
+// ---------------------------------------------------------------------------
+const SALE_INTEGRITY_FIELDS = [
+  'organization_id', 'doc_type', 'doc_number', 'created_at', 'payment_type',
+  'exchange_rate', 'subtotal_usd', 'discount_percent', 'discount_usd', 'tax_usd',
+  'igtf_usd', 'surcharge_usd', 'total_usd', 'total_ves'
+];
+
+const SALE_INTEGRITY_SCALE: Record<string, number> = {
+  exchange_rate: 4,
+  subtotal_usd: 4,
+  discount_percent: 3,
+  discount_usd: 4,
+  tax_usd: 4,
+  igtf_usd: 4,
+  surcharge_usd: 4,
+  total_usd: 4,
+  total_ves: 4
+};
+
+function saleIntegrityValue(field: string, value: any): string {
+  if (field === 'created_at') {
+    const date = value ? new Date(value) : null;
+    return date && !Number.isNaN(date.getTime()) ? date.toISOString() : '';
+  }
+  const scale = SALE_INTEGRITY_SCALE[field];
+  if (scale !== undefined) return (Number(value) || 0).toFixed(scale);
+  return value == null ? '' : String(value);
+}
+
+function computeSaleIntegrityHash(row: Record<string, any>, previousHash: string | null): string {
+  const payload = SALE_INTEGRITY_FIELDS
+    .map(field => `${field}=${saleIntegrityValue(field, row[field])}`)
+    .join('|');
+  return crypto
+    .createHash('sha256')
+    .update(`${payload}|previous_hash=${previousHash || 'GENESIS'}`, 'utf8')
+    .digest('hex');
+}
+
+async function getSaleChainHead(
+  res: AuthenticatedResponse,
+  organizationId: string
+): Promise<{ ok: boolean; seq: number; hash: string | null; error?: string }> {
+  const result = await authenticatedSupabaseRestRequest(
+    res,
+    `sales?select=hash_seq,integrity_hash&organization_id=eq.${encodeURIComponent(organizationId)}&integrity_hash=not.is.null&order=hash_seq.desc&limit=1`
+  );
+  if (result.error) return { ok: false, seq: 0, hash: null, error: result.error };
+  const row = Array.isArray(result.data) ? result.data[0] : null;
+  return { ok: true, seq: Number(row?.hash_seq) || 0, hash: row?.integrity_hash || null };
+}
+
 app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
   try {
     if (!res.locals?.supabaseContext) {
@@ -6803,27 +6858,77 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       created_at: saleInput.created_at || new Date().toISOString()
     };
 
-    let saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
-      method: 'POST',
-      headers: { 'Prefer': 'return=representation' },
-      body: [cleanSale]
-    });
-    // Compatibilidad mientras no se aplique la migración 0041: si la base no
-    // tiene aún las columnas nuevas, la venta se registra igual sin ese detalle.
-    if (saleIns.error && /column|does not exist|schema cache/i.test(String(saleIns.error))) {
+    // Sello de integridad encadenado (0042). Si la base aún no tiene las
+    // columnas, la venta se registra igual y queda sin sello.
+    const saleOrgId = res.locals?.supabaseContext?.organizationId || '';
+    const insertSaleRow = (payload: Record<string, any>) =>
+      authenticatedSupabaseRestRequest(res, 'sales', {
+        method: 'POST',
+        headers: { 'Prefer': 'return=representation' },
+        body: [payload]
+      });
+
+    let saleIns: { status: number; data: any; error?: string } | null = null;
+    let saleIntegrityHash: string | null = null;
+    let salePreviousHash: string | null = null;
+    let saleChainSeq: number | null = null;
+
+    const chainHead = saleOrgId
+      ? await getSaleChainHead(res, saleOrgId)
+      : { ok: false, seq: 0, hash: null as string | null, error: 'Sin organización activa' };
+
+    if (chainHead.ok) {
+      let head = chainHead;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const seq = (Number(head.seq) || 0) + 1;
+        const previousHash = head.hash || null;
+        const integrityHash = computeSaleIntegrityHash(
+          { ...cleanSale, organization_id: saleOrgId },
+          previousHash
+        );
+        saleIns = await insertSaleRow({
+          ...cleanSale,
+          hash_seq: seq,
+          previous_hash: previousHash,
+          integrity_hash: integrityHash
+        });
+        if (!saleIns.error) {
+          saleIntegrityHash = integrityHash;
+          salePreviousHash = previousHash;
+          saleChainSeq = seq;
+          break;
+        }
+        // Emisión simultánea: la secuencia quedó tomada. Se reintenta con la
+        // cabecera de cadena más reciente.
+        if (!/duplicate|unique|23505/i.test(String(saleIns.error))) break;
+        head = await getSaleChainHead(res, saleOrgId);
+        if (!head.ok) break;
+      }
+    } else {
+      if (/column|does not exist|schema cache/i.test(String(chainHead.error))) {
+        warnings.push('Migración 0042 pendiente: la venta se registró sin sello de integridad ni QR verificable.');
+      }
+      saleIns = await insertSaleRow(cleanSale);
+    }
+
+    // Compatibilidad mientras no se apliquen las migraciones 0041/0042: si la
+    // base no tiene las columnas nuevas, la venta se registra sin ese detalle.
+    if (saleIns?.error && /column|does not exist|schema cache/i.test(String(saleIns.error))) {
       const legacySale = { ...cleanSale };
       delete legacySale.discount_percent;
       delete legacySale.surcharge_usd;
       delete legacySale.surcharge_reason;
-      warnings.push('La base de datos no tiene las columnas de descuento/cargo adicional (migración 0041 pendiente). La venta se registró sin ese detalle.');
-      saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
-        method: 'POST',
-        headers: { 'Prefer': 'return=representation' },
-        body: [legacySale]
-      });
+      delete legacySale.hash_seq;
+      delete legacySale.previous_hash;
+      delete legacySale.integrity_hash;
+      warnings.push('La base de datos no tiene las columnas de descuento/cargo o de sello de integridad (migraciones 0041/0042 pendientes). La venta se registró sin ese detalle.');
+      saleIns = await insertSaleRow(legacySale);
+      saleIntegrityHash = null;
+      salePreviousHash = null;
+      saleChainSeq = null;
     }
-    if (saleIns.error || !saleIns.data) {
-      return res.status(200).json({ success: false, error: saleIns.error || 'Supabase no devolvió la venta registrada.' });
+    if (!saleIns || saleIns.error || !saleIns.data) {
+      return res.status(200).json({ success: false, error: saleIns?.error || 'Supabase no devolvió la venta registrada.' });
     }
     const saleRow = Array.isArray(saleIns.data) ? saleIns.data[0] : saleIns.data;
     const saleId = saleRow?.id;
@@ -7014,9 +7119,112 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       }
     }
 
-    return res.json({ success: true, saleId, warnings });
+    return res.json({
+      success: true,
+      saleId,
+      integrityHash: saleIntegrityHash,
+      previousHash: salePreviousHash,
+      chainSeq: saleChainSeq,
+      warnings
+    });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error del servidor al emitir la venta.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// VERIFICACIÓN PÚBLICA DE COMPROBANTES (sin sesión).
+// Recalcula el sello SHA-256 y comprueba el eslabón con la venta anterior.
+// ---------------------------------------------------------------------------
+app.get('/api/verify/sale/:id', async (req, res) => {
+  try {
+    const saleId = String(req.params?.id || '');
+    if (!isValidUuid(saleId)) {
+      return res.status(400).json({ valid: false, reason: 'ID_INVALIDO' });
+    }
+
+    const result = await supabaseServiceRestRequest(
+      `sales?select=id,organization_id,doc_type,doc_number,created_at,status,payment_type,exchange_rate,subtotal_usd,discount_percent,discount_usd,tax_usd,igtf_usd,surcharge_usd,surcharge_reason,total_usd,total_ves,hash_seq,previous_hash,integrity_hash&id=eq.${encodeURIComponent(saleId)}&limit=1`
+    );
+    const sale = Array.isArray(result.data) ? result.data[0] : null;
+
+    if (result.error) {
+      // Migración 0042 aún no aplicada: el sello no existe, pero el
+      // comprobante sí se puede consultar.
+      if (/column|does not exist|schema cache/i.test(String(result.error))) {
+        const basic = await supabaseServiceRestRequest(
+          `sales?select=id,doc_type,doc_number,created_at,status,exchange_rate,total_usd,total_ves&id=eq.${encodeURIComponent(saleId)}&limit=1`
+        );
+        const row = !basic.error && Array.isArray(basic.data) ? basic.data[0] : null;
+        if (!row) {
+          return res.status(basic.error ? 503 : 404).json({ valid: false, reason: basic.error ? 'BASE_NO_DISPONIBLE' : 'NO_ENCONTRADO' });
+        }
+        return res.json({
+          valid: false,
+          reason: 'SIN_SELLO',
+          document: {
+            id: row.id,
+            docType: row.doc_type,
+            docNumber: row.doc_number,
+            date: row.created_at,
+            status: row.status,
+            totalUsd: Number(row.total_usd) || 0,
+            totalVes: Number(row.total_ves) || 0,
+            rate: Number(row.exchange_rate) || 0,
+            hash: '',
+            previousHash: '',
+            seq: null
+          }
+        });
+      }
+      return res.status(503).json({ valid: false, reason: 'BASE_NO_DISPONIBLE' });
+    }
+    if (!sale) {
+      return res.status(404).json({ valid: false, reason: 'NO_ENCONTRADO' });
+    }
+
+    const document = {
+      id: sale.id,
+      docType: sale.doc_type,
+      docNumber: sale.doc_number,
+      date: sale.created_at,
+      status: sale.status,
+      totalUsd: Number(sale.total_usd) || 0,
+      totalVes: Number(sale.total_ves) || 0,
+      rate: Number(sale.exchange_rate) || 0,
+      hash: sale.integrity_hash || '',
+      previousHash: sale.previous_hash || '',
+      seq: sale.hash_seq == null ? null : Number(sale.hash_seq)
+    };
+
+    if (!sale.integrity_hash) {
+      return res.json({ valid: false, reason: 'SIN_SELLO', document });
+    }
+
+    const recomputed = computeSaleIntegrityHash(sale, sale.previous_hash || null);
+    const selfValid = recomputed === sale.integrity_hash;
+
+    let chainValid = true;
+    let previousDocNumber: string | null = null;
+    if (Number(sale.hash_seq) > 1) {
+      const prevRes = await supabaseServiceRestRequest(
+        `sales?select=doc_number,integrity_hash,hash_seq&organization_id=eq.${encodeURIComponent(sale.organization_id)}&hash_seq=eq.${Number(sale.hash_seq) - 1}&limit=1`
+      );
+      const prev = !prevRes.error && Array.isArray(prevRes.data) ? prevRes.data[0] : null;
+      chainValid = !!prev && prev.integrity_hash === sale.previous_hash;
+      previousDocNumber = prev?.doc_number || null;
+    }
+
+    return res.json({
+      valid: selfValid && chainValid,
+      selfValid,
+      chainValid,
+      reason: selfValid ? (chainValid ? 'OK' : 'CADENA_ROTA') : 'SELLO_NO_COINCIDE',
+      document,
+      previousDocNumber
+    });
+  } catch (err: any) {
+    return res.status(500).json({ valid: false, reason: 'ERROR_INTERNO' });
   }
 });
 

@@ -12,7 +12,7 @@
 
 ## Diseño y adaptación móvil
 - Sistema antracita/amarillo; componentes compartidos en `src/components/mobile/` y `Button` (radio 10px). Sin Tailwind: clases semánticas en `src/styles/globals.css`.
-- Validar 320–430px, 768px y escritorio (`m-root`, sin desbordes, targets ≥28px). No usar PowerShell `Set-Content` en `.tsx`.
+- Validar 320–430px, 768px y escritorio (`m-root`, sin desbordes, targets ≥28px). No usar PowerShell `Set-Content`/`Get-Content` en archivos de código (rompe UTF-8 y acentos): usar las herramientas `edit`/`write`.
 
 ## Estado (2026-11-28, cambios manuales del usuario verificados)
 - **Rutas**: `/` y `/login` muestran el login; `/tienda` = tienda legacy (org por defecto) y `/tienda/:slug` = tienda por tenant. `ProtectedRoute` redirige a `/login` (antes `/`).
@@ -92,5 +92,15 @@
 - **Persistencia**: columnas nuevas en `sales` (`discount_percent numeric(6,3)`, `surcharge_usd numeric(18,4)`, `surcharge_reason text`) en `supabase/migrations/0041_sales_discount_surcharge.sql`, **ya aplicada en Supabase (2026-12-07)**; verificado por REST que las columnas existen y devuelven 0 por defecto. `/api/sales` normaliza los valores; el reintento sin columnas queda solo como respaldo.
 - **Trazabilidad**: el comprobante impreso, el resumen móvil, el reporte de ventas (líneas bajo «Monto USD»), las exportaciones Excel/CSV/print y la ficha `SaleDetailPage` muestran descuento (%) y cargo con su motivo.
 - **Verificación**: build OK (exit 0), lint limpio, 13/13 tests. No se pudo validar en navegador: la app exige sesión y no hay cuenta de prueba disponible.
+
+## Estado (2026-12-07, comprobante verificable + 3 formatos de impresión)
+- **Sello encadenado (migración `0042_sales_integrity_chain.sql`, aplicada en Supabase 2026-12-07)**: columnas `sales.hash_seq`, `previous_hash`, `integrity_hash` + índice único parcial `(organization_id, hash_seq)` + trigger `trg_sales_integrity_guard` que bloquea cambiar esos 3 campos una vez sellados (otros campos siguen editables). `hash_seq` arranca en 1 por organización; `previous_hash` NULL en la primera; las ventas antiguas quedan en NULL.
+- **Servidor (`api/server.ts`)**: `SALE_INTEGRITY_FIELDS`/`saleIntegrityValue`/`computeSaleIntegrityHash` (SHA-256 solo en el servidor; cifras a 4 decimales y `discount_percent` a 3; `created_at` en ISO) y `getSaleChainHead`; el INSERT reintenta hasta 5 veces ante colisión de secuencia y, si faltan columnas (0041/0042), inserta sin sello con warning. Responde `integrityHash/previousHash/chainSeq`. Endpoint público `GET /api/verify/sale/:id` recalcula el hash y valida el eslabón anterior (`OK`, `SIN_SELLO`, `SELLO_NO_COINCIDE`, `CADENA_ROTA`, `NO_ENCONTRADO`, `BASE_NO_DISPONIBLE`).
+- **Impresión**: `src/lib/receiptPrint.ts` (`buildReceiptHtml`, `printReceipt`, `getSaleVerificationUrl`, QR con `qrcode`) + `ReceiptPrintButtons` (Carta / 80 mm / 58 mm, cada una en su ventana con `@page size`) + `ReceiptIntegrityBadge` (QR + hash corto en pantalla). Integrado en el POS (`Sales.tsx`), `SaleDetailPage` y `SaleDetailModal`; si no hay `receiptData` queda el `window.print()` de antes. Dependencias nuevas: `qrcode` y `@types/qrcode` (MIT).
+- **Ruta pública** `/verificar/:id` → `src/pages/VerifyDocumentPage.tsx` (estado válido/no validado, documento, hash y motivo; sin sesión).
+- **Verificación**: build OK, lint limpio, 13/13 tests; `/api/verify/sale/3d89bee3…` → `SIN_SELLO` con documento (antes de aplicar 0042 devolvía `BASE_NO_DISPONIBLE`), UUID inexistente → `NO_ENCONTRADO`; página renderiza bien; plantillas Carta/80/58 mm revisadas en navegador sin desbordes (TOTAL Bs. correcto, QR y hash caben en 58 mm).
+- **Pendiente**: emitir una venta con sesión iniciada para confirmar el sello, el encadenamiento y los tres botones de impresión (la app exige login y no hay cuenta de prueba).
+- **Error propio corregido (2026-12-07)**: editar `.tsx`/`.css` con `Set-Content` de PowerShell 5.1 reescribe el archivo como UTF-8 tras leerlo en ANSI → acentos rotos (245 líneas en `globals.css`, 19 en `SaleDetailModal.tsx`) y añade BOM. Se revirtió con la inversa CP1252 y se comprobó contra `HEAD` (diff solo con los cambios propios). **Regla permanente: usar la herramienta `edit`/`write`, nunca PowerShell, para modificar código.**
+- **Preexistente (no tocado)**: `api/server.ts` (87 líneas) y `src/modules/alma/pages/Config.tsx` (6) tienen acentos rotos ya commiteados en los mensajes de error en español; `HEAD` los contiene igual. Convendría un cambio aparte que los restaure.
 
 

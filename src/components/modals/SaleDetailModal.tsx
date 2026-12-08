@@ -20,6 +20,10 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { getBusinessProfile } from '../../lib/businessProfile';
 import { authenticatedFetch } from '../../lib/supabase/api';
+import { getPrintSettings } from '../../lib/printSettings';
+import { ReceiptPrintButtons } from '../print/ReceiptPrintButtons';
+import { ReceiptIntegrityBadge } from '../print/ReceiptIntegrityBadge';
+import type { ReceiptData } from '../../lib/receiptPrint';
 
 interface SaleItemDetail {
   id: string;
@@ -49,6 +53,16 @@ interface SaleDetail {
   exchange_rate: number;
   total_usd: number;
   total_ves: number;
+  subtotal_usd?: number;
+  discount_usd?: number;
+  discount_percent?: number;
+  tax_usd?: number;
+  igtf_usd?: number;
+  surcharge_usd?: number;
+  surcharge_reason?: string;
+  integrity_hash?: string;
+  previous_hash?: string;
+  hash_seq?: number | null;
   items: SaleItemDetail[];
   payments: PaymentRecordDetail[];
 }
@@ -85,7 +99,7 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
          const [saleRes, bankRes] = await Promise.all([
            supabase
              .from('sales')
-             .select('id, doc_type, doc_number, created_at, customer_id, status, exchange_rate, total_usd, total_ves, payment_type, customers(name, doc_number, doc_type, phone), sale_items(id, name, quantity, unit_price_usd, total_usd), payments(method, amount_usd, amount_ves, bank_account_id)')
+             .select('id, doc_type, doc_number, created_at, customer_id, status, exchange_rate, subtotal_usd, discount_usd, discount_percent, tax_usd, igtf_usd, surcharge_usd, surcharge_reason, integrity_hash, previous_hash, hash_seq, total_usd, total_ves, payment_type, customers(name, doc_number, doc_type, phone), sale_items(id, name, quantity, unit_price_usd, total_usd), payments(method, amount_usd, amount_ves, bank_account_id)')
              .eq('id', saleId)
              .maybeSingle(),
            supabase
@@ -161,6 +175,16 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
              exchange_rate: Number(saleData.exchange_rate) || 1,
              total_usd: Number(saleData.total_usd) || 0,
              total_ves: Number(saleData.total_ves) || (Number(saleData.total_usd || 0) * Number(saleData.exchange_rate || 1)),
+             subtotal_usd: Number((saleData as any).subtotal_usd) || 0,
+             discount_usd: Number((saleData as any).discount_usd) || 0,
+             discount_percent: Number((saleData as any).discount_percent) || 0,
+             tax_usd: Number((saleData as any).tax_usd) || 0,
+             igtf_usd: Number((saleData as any).igtf_usd) || 0,
+             surcharge_usd: Number((saleData as any).surcharge_usd) || 0,
+             surcharge_reason: (saleData as any).surcharge_reason || '',
+             integrity_hash: (saleData as any).integrity_hash || '',
+             previous_hash: (saleData as any).previous_hash || '',
+             hash_seq: (saleData as any).hash_seq == null ? null : Number((saleData as any).hash_seq),
              items,
              payments
            });
@@ -257,6 +281,62 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
     }
   };
 
+  // Datos para las tres opciones de impresión (Carta / 80 mm / 58 mm).
+  // Incluye QR verificable y sello de integridad cuando la venta lo tiene.
+  const receiptData: ReceiptData | null = data
+    ? (() => {
+        const business = getBusinessProfile();
+        const subtotal = Number(data.subtotal_usd) || 0;
+        const discount = Number(data.discount_usd) || 0;
+        const tax = Number(data.tax_usd) || 0;
+        const igtf = Number(data.igtf_usd) || 0;
+        const surcharge = Number(data.surcharge_usd) || 0;
+        const baseSubtotal = subtotal > 0
+          ? subtotal
+          : Math.max(0, Number(data.total_usd) - tax - igtf - surcharge + discount);
+        return {
+          saleId: data.id,
+          docType: data.doc_type,
+          docNumber: displayDocNum,
+          date: new Date(data.created_at).toLocaleString('es-VE'),
+          status: data.status,
+          clientName: data.customer_name || 'Consumidor Final',
+          clientDoc: data.customer_doc,
+          clientPhone: data.customer_phone,
+          items: data.items.map(item => ({
+            name: item.name,
+            quantity: item.quantity,
+            unitPriceUSD: item.unit_price_usd
+          })),
+          subtotalUSD: baseSubtotal,
+          discountUSD: discount,
+          discountPercent: data.discount_percent,
+          taxUSD: tax,
+          igtfUSD: igtf,
+          surchargeUSD: surcharge,
+          surchargeReason: data.surcharge_reason,
+          totalUSD: data.total_usd,
+          totalVES: data.total_ves,
+          rate: data.exchange_rate,
+          payments: data.payments.map(payment => ({
+            method: payment.method,
+            amountUSD: payment.amount_usd,
+            amountVES: payment.amount_ves
+          })),
+          integrityHash: data.integrity_hash,
+          previousHash: data.previous_hash,
+          chainSeq: data.hash_seq,
+          business: {
+            name: business.businessName,
+            rif: business.rif,
+            address: business.address,
+            phone: business.phone
+          },
+          footerNote: getPrintSettings().footerMessage
+        };
+      })()
+    : null;
+
   return (
     <div 
       className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
@@ -296,14 +376,20 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
           </div>
 
           <div className="flex items-center gap-2">
-            <Button 
-              variant="secondary" 
-              onClick={() => window.print()}
-              title="Imprimir Comprobante"
-              className="hidden sm:inline-flex"
-            >
-              <Printer className="w-4 h-4" /> Imprimir
-            </Button>
+            {receiptData ? (
+              <div className="hidden sm:flex items-center gap-2">
+                <ReceiptPrintButtons data={receiptData} />
+              </div>
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => window.print()}
+                title="Imprimir Comprobante"
+                className="hidden sm:inline-flex"
+              >
+                <Printer className="w-4 h-4" /> Imprimir
+              </Button>
+            )}
             <Button 
               variant="secondary" 
               onClick={handleOpenFullScreen}
@@ -499,6 +585,22 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
                   </div>
                 </div>
               </Card>
+
+              {/* Sección 5: Sello de integridad y QR verificable */}
+              {data.id && (
+                <Card>
+                  <div className="section-head">
+                    <h3>Verificación del Comprobante</h3>
+                    <span className="badge success">Encadenado</span>
+                  </div>
+                  <ReceiptIntegrityBadge
+                    saleId={data.id}
+                    integrityHash={data.integrity_hash}
+                    chainSeq={data.hash_seq}
+                    qrSize={80}
+                  />
+                </Card>
+              )}
             </>
           ) : (
             <Card className="empty">
@@ -513,7 +615,7 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
           <div className="text-xs text-muted">
             {data ? `Identificador interno: ${data.id.slice(0, 12)}...` : ''}
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
             <Button variant="secondary" onClick={onClose} className="px-4">
               Cerrar
             </Button>
@@ -528,13 +630,17 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
             >
               <ExternalLink className="w-4 h-4" /> Formulario Completo
             </Button>
-            <Button 
-              variant="primary" 
-              onClick={() => window.print()}
-              className="px-4"
-            >
-              <Printer className="w-4 h-4" /> Imprimir
-            </Button>
+            {receiptData ? (
+              <ReceiptPrintButtons data={receiptData} variant="primary" />
+            ) : (
+              <Button 
+                variant="primary" 
+                onClick={() => window.print()}
+                className="px-4"
+              >
+                <Printer className="w-4 h-4" /> Imprimir
+              </Button>
+            )}
           </div>
         </div>
       </div>

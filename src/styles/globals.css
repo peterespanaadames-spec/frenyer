@@ -6252,3 +6252,196 @@ button:active:not(:disabled) {
 }
 
 
+
+
+/* ==========================================================================
+   Impresión de comprobantes: tres formatos (Carta / 80 mm / 58 mm)
+   y página pública de verificación del sello encadenado.
+   ========================================================================== */
+.receipt-print-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.receipt-print-buttons .btn {
+  white-space: nowrap;
+}
+
+.verify-root {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--canvas, #f5f6fa);
+}
+
+.verify-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--surface-white, #ffffff);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 16px);
+  padding: 24px 22px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  text-align: center;
+}
+
+.verify-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 12px;
+}
+
+.verify-icon.ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.verify-icon.danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.verify-title {
+  font-size: 19px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0 0 6px;
+  letter-spacing: -0.01em;
+}
+
+.verify-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 0 0 16px;
+}
+
+.verify-status.ok { color: #15803d; }
+.verify-status.danger { color: #b91c1c; }
+
+.verify-muted {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.verify-doc {
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: #fafbfc;
+  margin-bottom: 16px;
+}
+
+.verify-doc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 13px;
+  color: #0f172a;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.verify-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  padding: 3px 0;
+  color: #334155;
+}
+
+.verify-row > span:first-child { color: var(--muted); }
+.verify-strong { font-weight: 800; color: #0f172a; }
+
+.verify-hash {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.verify-row-label {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 800;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.verify-hash code {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #334155;
+  word-break: break-all;
+}
+
+.verify-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand-700);
+  text-decoration: none;
+}
+
+.verify-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--brand-100, #ede9fe);
+  border-top-color: var(--brand-500);
+  animation: verify-spin 0.8s linear infinite;
+  margin: 0 auto 12px;
+}
+
+@keyframes verify-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 640px) {
+  .receipt-print-buttons {
+    width: 100%;
+    justify-content: stretch;
+    gap: 5px;
+  }
+
+  .receipt-print-buttons .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    height: 34px;
+    padding: 0 6px !important;
+    font-size: 11px !important;
+  }
+
+  .receipt-print-buttons .btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .verify-root { padding: 16px 12px; align-items: flex-start; }
+  .verify-card { padding: 20px 16px; }
+  .verify-title { font-size: 17px; }
+  .verify-row { font-size: 11.5px; }
+}
