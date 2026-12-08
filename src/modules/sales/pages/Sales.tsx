@@ -1775,7 +1775,7 @@ export function Sales() {
 
 
               {/* Items List */}
-              <div className="pos-cart-items" style={{ minHeight: 220, maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="pos-cart-items" style={{ minHeight: 220, maxHeight: 'clamp(360px, calc(100vh - 430px), 520px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {cart.length === 0 ? (
                   <div className="pos-cart-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 200, color: '#94a3b8', textAlign: 'center', gap: 8 }}>
                     <ShoppingCart size={32} strokeWidth={1.5} />

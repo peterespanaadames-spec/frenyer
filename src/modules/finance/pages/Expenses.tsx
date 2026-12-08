@@ -39,16 +39,25 @@ import {
   deleteExpenseFromSupabase,
   recordExpensePaymentInSupabase,
   fetchExpenseCategoriesFromSupabase,
+  createExpenseCategoryInSupabase,
   fetchBankAccountsFromSupabase
 } from '../../../lib/supabase/db';
-import { ALL_EXPENSE_CATEGORIES, categoriesForExpenseType } from '../../../lib/expenses/categories';
+import {
+  ALL_EXPENSE_CATEGORIES,
+  categoriesForExpenseType,
+  inferExpenseCategoryType,
+  type ExpenseCategoryOption,
+  type ExpenseCategoryType
+} from '../../../lib/expenses/categories';
 import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD } from '../../../lib/currency';
 
 type TabFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
 export function ExpensesPage() {
   const [expenses, setExpenses] = useState<DbExpense[]>([]);
-  const [categories, setCategories] = useState<string[]>(ALL_EXPENSE_CATEGORIES);
+  const [categories, setCategories] = useState<ExpenseCategoryOption[]>(
+    ALL_EXPENSE_CATEGORIES.map((name) => ({ name, type: inferExpenseCategoryType(name) }))
+  );
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeRate, setActiveRate] = useState<number>(36.5);
@@ -68,6 +77,9 @@ export function ExpensesPage() {
   const [deleteConfirmExpense, setDeleteConfirmExpense] = useState<DbExpense | null>(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
   const [isCopiedSql, setIsCopiedSql] = useState(false);
+  const [isNewCategoryOpen, setIsNewCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryType, setNewCategoryType] = useState<ExpenseCategoryType>('FIJO');
 
   // Form State
   const [formType, setFormType] = useState<ExpenseType>('FIJO');
@@ -83,11 +95,13 @@ export function ExpensesPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Rubros visibles según el tipo: los fijos y los variables nunca se mezclan.
+  // Incluye el catálogo contable y las categorías propias guardadas en Supabase.
   // Si se edita un gasto antiguo con un rubro fuera del catálogo, se conserva
   // como primera opción para no cambiarlo en silencio.
   const formCategoryOptions = (() => {
-    const base = categoriesForExpenseType(formType);
-    return formCategory && !base.includes(formCategory) ? [formCategory, ...base] : [...base];
+    const custom = categories.filter((c) => c.type === formType).map((c) => c.name);
+    const merged = Array.from(new Set([...categoriesForExpenseType(formType), ...custom]));
+    return formCategory && !merged.includes(formCategory) ? [formCategory, ...merged] : merged;
   })();
 
   // Pay Modal State
@@ -146,9 +160,12 @@ export function ExpensesPage() {
 
   // El filtro de categoría se ciñe al tipo activo: no mezcla rubros fijos con variables.
   useEffect(() => {
-    if (activeTab === 'TODOS' || categoryFilter === 'Todas') return;
-    if (!categoriesForExpenseType(activeTab).includes(categoryFilter)) setCategoryFilter('Todas');
-  }, [activeTab, categoryFilter]);
+    if (categoryFilter === 'Todas') return;
+    const allowed = categories.some(
+      (c) => c.name === categoryFilter && (activeTab === 'TODOS' || c.type === activeTab)
+    );
+    if (!allowed) setCategoryFilter('Todas');
+  }, [activeTab, categoryFilter, categories]);
 
   // Recálculo dinámico de días restantes y estado de vencimiento
   const getExpenseRemainingInfo = (exp: DbExpense) => {
@@ -209,7 +226,17 @@ export function ExpensesPage() {
     };
   }, [expenses, activeRate]);
 
-  const filterCategoryOptions = activeTab === 'TODOS' ? categories : categoriesForExpenseType(activeTab);
+  const filterCategoryOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of categories) {
+      if (activeTab === 'TODOS' || c.type === activeTab) names.add(c.name);
+    }
+    // Rubros históricos que existan en gastos aunque ya no estén en el catálogo.
+    for (const e of expenses) {
+      if (e.category) names.add(e.category);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [categories, expenses, activeTab]);
 
   // Filtrado de la tabla
   const filteredExpenses = useMemo(() => {
@@ -280,6 +307,9 @@ export function ExpensesPage() {
     setFormFrequency('MENSUAL');
     setFormNotes('');
     setFormError(null);
+    setIsNewCategoryOpen(false);
+    setNewCategoryName('');
+    setNewCategoryType(type);
     setIsFormModalOpen(true);
   };
 
@@ -299,6 +329,9 @@ export function ExpensesPage() {
     setFormFrequency(exp.frequency || 'MENSUAL');
     setFormNotes(exp.notes || '');
     setFormError(null);
+    setIsNewCategoryOpen(false);
+    setNewCategoryName('');
+    setNewCategoryType(exp.type);
     setIsFormModalOpen(true);
   };
 
@@ -491,6 +524,39 @@ export function ExpensesPage() {
       showToast(err?.message || 'Error procesando pago.', 'error');
     } finally {
       setPayIsSubmitting(false);
+    }
+  };
+
+  // Guardar una categoría propia en Supabase con su clasificación contable
+  const handleCreateCategory = async () => {
+    const name = newCategoryName.trim();
+    if (!name) {
+      showToast('Escribe el nombre de la categoría.', 'info');
+      return;
+    }
+    const existing = categories.find((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      showToast(`La categoría "${existing.name}" ya existe.`, 'info');
+      if (existing.type === formType) setFormCategory(existing.name);
+      return;
+    }
+
+    const res = await createExpenseCategoryInSupabase(name, newCategoryType);
+    if (!res.success) {
+      showToast(res.error || 'No se pudo guardar la categoría.', 'error');
+      return;
+    }
+    setCategories((prev) => [...prev, { name, type: newCategoryType }]);
+    if (newCategoryType === formType) setFormCategory(name);
+    setNewCategoryName('');
+    setIsNewCategoryOpen(false);
+    if (res.typeSaved === false) {
+      showToast(
+        `Categoría "${name}" guardada, pero falta aplicar la migración 0044 para guardar su clasificación.`,
+        'info'
+      );
+    } else {
+      showToast(`Categoría "${name}" guardada como ${newCategoryType === 'FIJO' ? 'gasto fijo' : 'gasto variable'}.`);
     }
   };
 
@@ -1326,11 +1392,6 @@ grant all on table public.expense_payments to anon, authenticated;
                     <TrendingDown size={16} /> Gasto Variable (Inmediato)
                   </button>
                 </div>
-                <p style={{ margin: '8px 0 0', fontSize: 11.5, lineHeight: 1.45, color: 'var(--text-secondary)' }}>
-                  {formType === 'FIJO'
-                    ? 'Recurrentes: alquiler, nómina base, servicios básicos (luz, agua, internet, suscripciones/software), seguros, patente y permisos.'
-                    : 'Puntuales: comisiones por venta, fletes/envíos, mantenimiento o reparaciones, consumibles no ligados a receta y combustibles.'}
-                </p>
               </div>
 
               {/* 3.B Categoría */}
@@ -1355,27 +1416,69 @@ grant all on table public.expense_payments to anon, authenticated;
                   ))}
                 </select>
 
-                {/* Botones de categorías frecuentes */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {formCategoryOptions.map(catName => (
-                    <button
-                      key={catName}
-                      type="button"
-                      onClick={() => setFormCategory(catName)}
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: 6,
-                        border: formCategory === catName ? '1px solid #FDF06F' : '1px solid var(--border)',
-                        background: formCategory === catName ? 'var(--brand-accent)' : 'var(--bg-card)',
-                        color: formCategory === catName ? 'var(--brand-700)' : 'var(--text-secondary)',
-                        fontSize: 11,
-                        cursor: 'pointer'
-                      }}
+                {/* Crear una categoría propia, clasificada como fija o variable */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewCategoryOpen(true);
+                    setNewCategoryType(formType);
+                  }}
+                  style={{
+                    background: 'var(--brand-dark)',
+                    border: 'none',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    color: '#FFFFFF',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4
+                  }}
+                >
+                  <Plus size={13} /> Agregar categoría
+                </button>
+
+                {isNewCategoryOpen && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: 10,
+                      borderRadius: 8,
+                      background: 'var(--brand-accent)',
+                      border: '1px solid #FDF06F',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Nombre de la categoría…"
+                      value={newCategoryName}
+                      onChange={e => setNewCategoryName(e.target.value)}
+                      style={{ height: 34, fontSize: 13, flex: '1 1 160px', minWidth: 0 }}
+                    />
+                    <select
+                      className="input"
+                      value={newCategoryType}
+                      onChange={e => setNewCategoryType(e.target.value as ExpenseCategoryType)}
+                      style={{ height: 34, fontSize: 12, flex: '1 1 140px', minWidth: 0 }}
+                      aria-label="Clasificación de la categoría"
                     >
-                      {catName}
-                    </button>
-                  ))}
-                </div>
+                      <option value="FIJO">Gasto fijo</option>
+                      <option value="VARIABLE">Gasto variable</option>
+                    </select>
+                    <Button type="button" variant="primary" onClick={() => handleCreateCategory()} style={{ height: 34, fontSize: 12 }}>
+                      Guardar
+                    </Button>
+                    <Button type="button" variant="secondary" onClick={() => setIsNewCategoryOpen(false)} style={{ height: 34, fontSize: 12 }}>
+                      Cancelar
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* 3.D Nombre / Identificador */}

@@ -6215,34 +6215,45 @@ app.get('/api/expense-categories', async (_req, res: AuthenticatedResponse) => {
 app.post('/api/expense-categories', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
-    const { name, is_default } = req.body || {};
+    const { name, is_default, type } = req.body || {};
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ success: false, error: 'El nombre de la categoría es obligatorio.' });
     }
-    const result = await authenticatedSupabaseRestRequest(res, 'expense_categories', {
+    const categoryType = type === 'VARIABLE' ? 'VARIABLE' : type === 'FIJO' ? 'FIJO' : null;
+    const baseBody: Record<string, any> = {
+      organization_id: orgId,
+      name: name.trim(),
+      is_default: !!is_default,
+      created_at: new Date().toISOString()
+    };
+
+    let result = await authenticatedSupabaseRestRequest(res, 'expense_categories', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
-      body: {
-        organization_id: orgId,
-        name: name.trim(),
-        is_default: !!is_default,
-        created_at: new Date().toISOString()
-      }
+      body: categoryType ? { ...baseBody, type: categoryType } : baseBody
     });
+    let typeSaved = Boolean(categoryType);
+    // Si la migración 0044 aún no está aplicada, la categoría se guarda igual sin su tipo.
+    if (result.error && categoryType && /type/i.test(String(result.error))) {
+      result = await authenticatedSupabaseRestRequest(res, 'expense_categories', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: baseBody
+      });
+      typeSaved = false;
+    }
     if (result.error) {
       const saved = localExpenseCategories.upsert(
         {
-          organization_id: orgId,
-          name: name.trim(),
-          is_default: !!is_default,
-          created_at: new Date().toISOString()
+          ...baseBody,
+          type: categoryType
         },
         ['name']
       );
-      return res.json({ success: true, data: saved, source: 'local' });
+      return res.json({ success: true, data: saved, source: 'local', typeSaved: false });
     }
     const created = Array.isArray(result.data) ? result.data[0] : result.data;
-    return res.json({ success: true, data: created });
+    return res.json({ success: true, data: created, typeSaved });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message });
   }

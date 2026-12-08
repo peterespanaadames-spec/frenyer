@@ -1,7 +1,13 @@
 import { supabase, hasBrowserSupabaseClient as isSupabaseConfigured } from './client';
 import { authenticatedFetch, withSessionInit } from './api';
 import { getActiveExchangeRate } from '../currency';
-import { ALL_EXPENSE_CATEGORIES } from '../expenses/categories';
+import {
+  ALL_EXPENSE_CATEGORIES,
+  inferExpenseCategoryType,
+  mergeExpenseCategoryOptions,
+  type ExpenseCategoryOption,
+  type ExpenseCategoryType
+} from '../expenses/categories';
 
 export interface DbCustomer {
   id: string;
@@ -2779,21 +2785,35 @@ function deleteExpenseFromLocalStorage(id: string) {
   localStorage.setItem('frenyer_local_expenses', JSON.stringify(updated));
 }
 
-export async function fetchExpenseCategoriesFromSupabase(): Promise<string[]> {
-  const localCats: string[] = typeof window !== 'undefined'
+export async function fetchExpenseCategoriesFromSupabase(): Promise<ExpenseCategoryOption[]> {
+  const canonical: ExpenseCategoryOption[] = ALL_EXPENSE_CATEGORIES.map((name) => ({
+    name,
+    type: inferExpenseCategoryType(name)
+  }));
+  const localNames: string[] = typeof window !== 'undefined'
     ? JSON.parse(localStorage.getItem('frenyer_expense_categories') || 'null') || DEFAULT_INITIAL_EXPENSE_CATEGORIES
     : DEFAULT_INITIAL_EXPENSE_CATEGORIES;
+  const localOptions = mergeExpenseCategoryOptions(
+    canonical,
+    localNames.map((name) => ({ name, type: inferExpenseCategoryType(name) }))
+  );
+
+  const rowsToOptions = (rows: any[]): ExpenseCategoryOption[] =>
+    rows.map((row) => ({
+      name: row.name,
+      type: row.type === 'VARIABLE' ? 'VARIABLE' : row.type === 'FIJO' ? 'FIJO' : inferExpenseCategoryType(row.name)
+    }));
 
   try {
     const res = await authenticatedFetch('/api/expense-categories');
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-        const names = Array.from(new Set([...DEFAULT_INITIAL_EXPENSE_CATEGORIES, ...json.data.map((c: any) => c.name)]));
+        const options = mergeExpenseCategoryOptions(canonical, rowsToOptions(json.data));
         if (typeof window !== 'undefined') {
-          localStorage.setItem('frenyer_expense_categories', JSON.stringify(names));
+          localStorage.setItem('frenyer_expense_categories', JSON.stringify(options.map((o) => o.name)));
         }
-        return names;
+        return options;
       }
     }
   } catch {
@@ -2806,14 +2826,14 @@ export async function fetchExpenseCategoriesFromSupabase(): Promise<string[]> {
       if (orgId) {
         const { data, error } = await supabase
           .from('expense_categories')
-          .select('name')
+          .select('*')
           .eq('organization_id', orgId);
         if (!error && data && data.length > 0) {
-          const names = Array.from(new Set([...DEFAULT_INITIAL_EXPENSE_CATEGORIES, ...data.map((c: any) => c.name)]));
+          const options = mergeExpenseCategoryOptions(canonical, rowsToOptions(data));
           if (typeof window !== 'undefined') {
-            localStorage.setItem('frenyer_expense_categories', JSON.stringify(names));
+            localStorage.setItem('frenyer_expense_categories', JSON.stringify(options.map((o) => o.name)));
           }
-          return names;
+          return options;
         }
       }
     } catch {
@@ -2821,30 +2841,36 @@ export async function fetchExpenseCategoriesFromSupabase(): Promise<string[]> {
     }
   }
 
-  return localCats;
+  return localOptions;
 }
 
-export async function createExpenseCategoryInSupabase(name: string): Promise<{ success: boolean; name?: string; error?: string }> {
+export async function createExpenseCategoryInSupabase(
+  name: string,
+  type: ExpenseCategoryType = 'FIJO'
+): Promise<{ success: boolean; name?: string; type?: ExpenseCategoryType; typeSaved?: boolean; error?: string }> {
   const cleanName = name.trim();
   if (!cleanName) return { success: false, error: 'Nombre de categoría inválido' };
+
+  const saveLocalName = () => {
+    if (typeof window === 'undefined') return;
+    const current: string[] = JSON.parse(localStorage.getItem('frenyer_expense_categories') || 'null') || DEFAULT_INITIAL_EXPENSE_CATEGORIES;
+    if (!current.includes(cleanName)) {
+      current.push(cleanName);
+      localStorage.setItem('frenyer_expense_categories', JSON.stringify(current));
+    }
+  };
 
   try {
     const res = await authenticatedFetch('/api/expense-categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: cleanName })
+      body: JSON.stringify({ name: cleanName, type })
     });
     if (res.ok) {
       const json = await res.json();
       if (json.success) {
-        const current: string[] = typeof window !== 'undefined'
-          ? JSON.parse(localStorage.getItem('frenyer_expense_categories') || 'null') || DEFAULT_INITIAL_EXPENSE_CATEGORIES
-          : DEFAULT_INITIAL_EXPENSE_CATEGORIES;
-        if (!current.includes(cleanName)) {
-          current.push(cleanName);
-          localStorage.setItem('frenyer_expense_categories', JSON.stringify(current));
-        }
-        return { success: true, name: cleanName };
+        saveLocalName();
+        return { success: true, name: cleanName, type, typeSaved: json.typeSaved !== false };
       }
     }
   } catch {
@@ -2855,11 +2881,21 @@ export async function createExpenseCategoryInSupabase(name: string): Promise<{ s
     try {
       const orgId = await getActiveOrgId();
       if (orgId) {
-        const { error } = await supabase
+        let typeSaved = true;
+        let { error } = await supabase
           .from('expense_categories')
-          .insert([{ organization_id: orgId, name: cleanName }]);
+          .insert([{ organization_id: orgId, name: cleanName, type }]);
+        if (error && /type/i.test(error.message || '')) {
+          // Migración 0044 sin aplicar: se guarda la categoría sin clasificación.
+          const retry = await supabase
+            .from('expense_categories')
+            .insert([{ organization_id: orgId, name: cleanName }]);
+          error = retry.error;
+          typeSaved = false;
+        }
         if (!error) {
-          return { success: true, name: cleanName };
+          saveLocalName();
+          return { success: true, name: cleanName, type, typeSaved };
         }
       }
     } catch {
@@ -2867,16 +2903,8 @@ export async function createExpenseCategoryInSupabase(name: string): Promise<{ s
     }
   }
 
-  // Local storage fallback
-  if (typeof window !== 'undefined') {
-    const current: string[] = JSON.parse(localStorage.getItem('frenyer_expense_categories') || 'null') || [...DEFAULT_INITIAL_EXPENSE_CATEGORIES];
-    if (!current.includes(cleanName)) {
-      current.push(cleanName);
-      localStorage.setItem('frenyer_expense_categories', JSON.stringify(current));
-    }
-  }
-
-  return { success: true, name: cleanName };
+  saveLocalName();
+  return { success: true, name: cleanName, type, typeSaved: false };
 }
 
 export async function fetchExpensesFromSupabase(): Promise<DbExpense[]> {
