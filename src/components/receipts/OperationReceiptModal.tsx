@@ -56,7 +56,7 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
     setFeedback(null);
     setCopied(false);
     setPrinting(null);
-  }, [receipt?.id]);
+  }, [receipt?.id, receipt?.issued_at]);
 
   if (!receipt) return null;
 
@@ -217,16 +217,20 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
           <button type="button" className="op-receipt-btn op-receipt-btn--accent" onClick={handleWhatsApp}>
             <MessageCircle size={15} /> WhatsApp
           </button>
-          <button type="button" className="op-receipt-btn op-receipt-btn--ghost" onClick={handleCopyLink}>
-            <Link2 size={15} /> {copied ? 'Copiado' : 'Copiar enlace'}
-          </button>
-          <button
-            type="button"
-            className="op-receipt-btn op-receipt-btn--ghost op-receipt-btn--wide"
-            onClick={() => window.open(publicUrl, '_blank', 'noopener,noreferrer')}
-          >
-            <ExternalLink size={15} /> Abrir versión digital
-          </button>
+          {publicUrl ? (
+            <button type="button" className="op-receipt-btn op-receipt-btn--ghost" onClick={handleCopyLink}>
+              <Link2 size={15} /> {copied ? 'Copiado' : 'Copiar enlace'}
+            </button>
+          ) : null}
+          {publicUrl ? (
+            <button
+              type="button"
+              className="op-receipt-btn op-receipt-btn--ghost op-receipt-btn--wide"
+              onClick={() => window.open(publicUrl, '_blank', 'noopener,noreferrer')}
+            >
+              <ExternalLink size={15} /> Abrir versión digital
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

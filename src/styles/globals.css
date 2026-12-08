@@ -6049,6 +6049,24 @@ button:active:not(:disabled) {
   .rep-acc-root .acc-cxc-table td:nth-child(7) .btn svg,
   .rep-acc-root .acc-cxp-table td:nth-child(7) .btn svg { width: 11px; height: 11px; }
 
+  /* --- Anticipos de clientes: ficha compacta --- */
+  .rep-acc-root .acc-advances-table { display: block; font-size: 11px; }
+  .rep-acc-root .acc-advances-table thead { display: none !important; }
+  .rep-acc-root .acc-advances-table tbody { display: block; }
+  .rep-acc-root .acc-advances-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  .rep-acc-root .acc-advances-table tr:last-child { border-bottom: none; }
+  .rep-acc-root .acc-advances-table td { display: block; padding: 1px 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rep-acc-root .acc-advances-table td:nth-child(1) { order: 1; font-weight: 700; font-size: 11px; }
+  .rep-acc-root .acc-advances-table td:nth-child(9) { order: 2; margin-left: auto; }
+  .rep-acc-root .acc-advances-table td:nth-child(7) { order: 3; margin-left: auto; font-weight: 800; font-size: 11px; }
+  .rep-acc-root .acc-advances-table td:nth-child(2) { order: 4; flex: 1 1 100%; min-width: 0; font-size: 9.5px; color: var(--muted); }
+  .rep-acc-root .acc-advances-table td:nth-child(3) { order: 5; font-size: 9.5px; }
+  .rep-acc-root .acc-advances-table td:nth-child(4) { order: 6; font-size: 10px; font-weight: 600; }
+  .rep-acc-root .acc-advances-table td:nth-child(5),
+  .rep-acc-root .acc-advances-table td:nth-child(6) { order: 7; font-size: 9.5px; color: var(--muted); }
+  .rep-acc-root .acc-advances-table td:nth-child(8) { order: 8; margin-left: auto; font-size: 9.5px; color: var(--muted); }
+  .rep-acc-root .acc-advances-table td .badge { font-size: 8.5px !important; padding: 1px 5px !important; }
+
   /* Estado de cuenta desplegado a una columna */
   .rep-acc-root .acc-detail-row > td { display: block; flex: 1 1 100%; padding: 2px 4px 10px !important; }
   .rep-acc-root .acc-detail-box h4 { font-size: 11px; margin: 6px 0; }
@@ -6159,6 +6177,22 @@ button:active:not(:disabled) {
 .adv-history-meta { display: block; font-size: 10.5px; color: #64748b; }
 .adv-history-note { display: block; font-size: 10.5px; color: #94a3b8; }
 .adv-history-amount { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; color: #0f172a; }
+.adv-history-print {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+}
+.adv-history-print:hover { background: #f1f5f9; color: #0f172a; }
 .adv-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; background: #94a3b8; }
 .adv-dot--anticipo { background: #0ea5e9; }
 .adv-dot--aplicacion { background: #2d2e32; }

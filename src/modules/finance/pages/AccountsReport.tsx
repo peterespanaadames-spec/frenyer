@@ -11,7 +11,8 @@ import {
   ShoppingCart,
   Calendar,
   Filter,
-  ChevronUp
+  ChevronUp,
+  Banknote
 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -26,7 +27,7 @@ import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
 // detalle consolidado; «Ver estado» despliega la cuenta individual debajo.
 // ---------------------------------------------------------------------------
 
-type ReportTab = 'bancos' | 'cxc' | 'cxp';
+type ReportTab = 'bancos' | 'cxc' | 'cxp' | 'anticipos';
 
 interface BankAccountLite {
   id: string;
@@ -76,6 +77,28 @@ interface PayableRow {
   status: string;
   due_date?: string;
   created_at: string;
+}
+
+interface CustomerAdvanceRow {
+  id: string;
+  advance_number: string;
+  customer_id: string;
+  customer_name: string;
+  received_at: string;
+  currency: string;
+  amount_original: number;
+  exchange_rate: number;
+  amount_usd: number;
+  applied_usd: number;
+  refunded_usd: number;
+  balance_usd: number;
+  status: string;
+  bank_account_id?: string | null;
+  payment_method?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+  created_at: string;
+  customers?: { id: string; name: string; doc_number?: string };
 }
 
 // Ficha de cronología bancaria con saldo corrido (débito/crédito).
@@ -130,9 +153,10 @@ export function AccountsReportPage() {
   const [toDate, setToDate] = useState('');
   const [typeFilter, setTypeFilter] = useState<'todos' | 'ENTRADA' | 'SALIDA'>('todos');
 
-  // Pestañas 2 y 3
+  // Pestañas 2, 3 y 4
   const [receivables, setReceivables] = useState<ReceivableRow[]>([]);
   const [payables, setPayables] = useState<PayableRow[]>([]);
+  const [advances, setAdvances] = useState<CustomerAdvanceRow[]>([]);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const [exchangeRate, setExchangeRate] = useState(getActiveExchangeRate());
@@ -140,11 +164,12 @@ export function AccountsReportPage() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [accRes, movRes, cxcRes, cxpRes, rateRes] = await Promise.all([
+      const [accRes, movRes, cxcRes, cxpRes, advRes, rateRes] = await Promise.all([
         authenticatedFetch('/api/bank-accounts'),
         authenticatedFetch('/api/bank-movements'),
         authenticatedFetch('/api/accounts-receivable'),
         authenticatedFetch('/api/accounts-payable'),
+        authenticatedFetch('/api/customer-advances'),
         fetch('/api/bcv/rates').then(r => r.json()).catch(() => null)
       ]);
 
@@ -163,6 +188,9 @@ export function AccountsReportPage() {
 
       const cxpJson = await cxpRes.json().catch(() => null);
       setPayables(Array.isArray(cxpJson?.data) ? cxpJson.data : []);
+
+      const advJson = await advRes.json().catch(() => null);
+      setAdvances(Array.isArray(advJson?.data) ? advJson.data : []);
 
       const rateVal = Number(rateRes?.appliedRate) || Number(rateRes?.usdRate) || Number(rateRes?.currentRate);
       if (rateVal && rateVal > 0) setExchangeRate(rateVal);
@@ -412,6 +440,25 @@ export function AccountsReportPage() {
       g.invoices.some(i => (i.doc_number || '').toLowerCase().includes(q));
   });
 
+  // ===================== Pestaña 4: Anticipos =====================
+  const activeAdvances = advances.filter(a => a.status !== 'ANULADO');
+  const advanceTotals = (() => {
+    const aFavor = round2(activeAdvances.reduce((s, a) => s + (Number(a.balance_usd) || 0), 0));
+    const recibido = round2(advances.reduce((s, a) => s + (Number(a.amount_usd) || 0), 0));
+    const aplicado = round2(advances.reduce((s, a) => s + (Number(a.applied_usd) || 0), 0));
+    const devuelto = round2(advances.reduce((s, a) => s + (Number(a.refunded_usd) || 0), 0));
+    return { aFavor, recibido, aplicado, devuelto };
+  })();
+
+  const filteredAdvances = advances.filter(a => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (a.customers?.name || a.customer_name || '').toLowerCase().includes(q) ||
+      (a.advance_number || '').toLowerCase().includes(q) ||
+      (a.customers?.doc_number || '').toLowerCase().includes(q) ||
+      (a.reference || '').toLowerCase().includes(q);
+  });
+
   // ===================== Exportación =====================
   const handleExportExcel = () => {
     let exportData: any[] = [];
@@ -455,7 +502,7 @@ export function AccountsReportPage() {
         'Saldo pendiente (VES)': round2((Number(i.balance_usd) || 0) * exchangeRate),
         'Estado': i.status
       })));
-    } else {
+    } else if (activeTab === 'cxp') {
       sheetName = 'Cuentas por Pagar';
       fileName = 'Cuentas_por_Pagar';
       exportData = filteredSupplierGroups.flatMap(g => g.invoices.map(i => ({
@@ -469,6 +516,24 @@ export function AccountsReportPage() {
         'Saldo por pagar (VES)': round2((Number(i.balance_usd) || 0) * exchangeRate),
         'Estado': i.status
       })));
+    } else {
+      sheetName = 'Anticipos de Clientes';
+      fileName = 'Anticipos_de_Clientes';
+      exportData = filteredAdvances.map(a => ({
+        'Folio': a.advance_number,
+        'Cliente': a.customers?.name || a.customer_name,
+        'RIF/CI': a.customers?.doc_number || '',
+        'Fecha': a.received_at ? new Date(a.received_at).toLocaleDateString() : '',
+        'Moneda': a.currency,
+        'Monto original': round2(Number(a.amount_original) || 0),
+        'Tasa': Number(a.exchange_rate) || 1,
+        'Total (USD)': round2(Number(a.amount_usd) || 0),
+        'Aplicado (USD)': round2(Number(a.applied_usd) || 0),
+        'Devuelto (USD)': round2(Number(a.refunded_usd) || 0),
+        'Disponible (USD)': round2(Number(a.balance_usd) || 0),
+        'Disponible (VES)': round2((Number(a.balance_usd) || 0) * exchangeRate),
+        'Estado': a.status
+      }));
     }
 
     if (exportData.length === 0) return;
@@ -478,10 +543,11 @@ export function AccountsReportPage() {
     XLSX.writeFile(wb, `${fileName}_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
-  const tabs: { id: ReportTab; label: string; icon: typeof Landmark }[] = [
-    { id: 'bancos', label: 'Cuentas Bancarias', icon: Landmark },
-    { id: 'cxc', label: 'Cuentas por Cobrar', icon: CreditCard },
-    { id: 'cxp', label: 'Cuentas por Pagar', icon: ShoppingCart }
+  const tabs: { id: ReportTab; label: string; short: string; icon: typeof Landmark }[] = [
+    { id: 'bancos', label: 'Cuentas Bancarias', short: 'Bancos', icon: Landmark },
+    { id: 'cxc', label: 'Cuentas por Cobrar', short: 'CxC', icon: CreditCard },
+    { id: 'cxp', label: 'Cuentas por Pagar', short: 'CxP', icon: ShoppingCart },
+    { id: 'anticipos', label: 'Anticipos', short: 'Anticipos', icon: Banknote }
   ];
 
   const renderDetailToggle = (key: string, active: boolean) => (
@@ -503,7 +569,7 @@ export function AccountsReportPage() {
         <div>
           <h1>Reporte de Cuentas</h1>
           <p className="muted">
-            Bancos, cobranzas y pagos del negocio: saldos, cronología y consolidados.
+            Bancos, cobranzas, pagos y anticipos del negocio: saldos, cronología y consolidados.
           </p>
         </div>
         <div className="actions rep-head-actions">
@@ -539,7 +605,8 @@ export function AccountsReportPage() {
               onClick={() => switchTab(t.id)}
             >
               <Icon size={14} />
-              {t.label}
+              <span className="rep-long">{t.label}</span>
+              <span className="rep-short">{t.short}</span>
             </button>
           );
         })}
@@ -643,7 +710,8 @@ export function AccountsReportPage() {
               className="input acc-search-input"
               placeholder={
                 activeTab === 'cxc' ? 'Buscar por cliente, RIF, teléfono o factura...'
-                : 'Buscar por proveedor, RIF o factura...'
+                : activeTab === 'cxp' ? 'Buscar por proveedor, RIF o factura...'
+                : 'Buscar por cliente, folio o referencia...'
               }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -997,6 +1065,92 @@ export function AccountsReportPage() {
                         )}
                       </Fragment>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+      {/* ==================== PESTAÑA: ANTICIPOS ==================== */}
+      {activeTab === 'anticipos' && (
+        <>
+          <div className="grid grid-4 kpi-duo gap-4 mb-6">
+            <Card>
+              <div className="kpi-label">ANTICIPOS A FAVOR</div>
+              <div className="kpi-value text-text mt-1">{formatUSD(advanceTotals.aFavor)}</div>
+              <span className="muted small">{formatVES(round2(advanceTotals.aFavor * exchangeRate))} disponibles</span>
+            </Card>
+            <Card>
+              <div className="kpi-label">TOTAL RECIBIDO</div>
+              <div className="kpi-value text-text mt-1">{formatUSD(advanceTotals.recibido)}</div>
+              <span className="muted small">{activeAdvances.length} anticipos activos</span>
+            </Card>
+            <Card>
+              <div className="kpi-label">APLICADO A CxC</div>
+              <div className="kpi-value positive mt-1">{formatUSD(advanceTotals.aplicado)}</div>
+              <span className="muted small">Cruzado sin nuevo ingreso bancario</span>
+            </Card>
+            <Card>
+              <div className="kpi-label">DEVUELTO</div>
+              <div className="kpi-value negative mt-1">{formatUSD(advanceTotals.devuelto)}</div>
+              <span className="muted small">Salidas registradas en banco</span>
+            </Card>
+          </div>
+
+          <Card>
+            <div className="section-head mb-4">
+              <h3>Anticipos de Clientes</h3>
+              <span className="badge brand">{filteredAdvances.length} anticipos</span>
+            </div>
+
+            {isLoading ? (
+              <div className="p-8 text-center muted small">Cargando anticipos...</div>
+            ) : filteredAdvances.length === 0 ? (
+              <div className="p-8 text-center muted small">
+                No hay anticipos registrados que coincidan con la búsqueda.
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="table acc-advances-table">
+                  <thead>
+                    <tr>
+                      <th>Folio</th>
+                      <th>Cliente</th>
+                      <th>Fecha</th>
+                      <th className="num">Total ($)</th>
+                      <th className="num">Aplicado ($)</th>
+                      <th className="num">Devuelto ($)</th>
+                      <th className="num">Disponible ($)</th>
+                      <th className="num">Disponible (Bs)</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAdvances.map(a => {
+                      const customerName = a.customers?.name || a.customer_name || 'Cliente';
+                      const statusTone = a.status === 'ANULADO' ? 'danger' : (Number(a.balance_usd) || 0) > 0.005 ? 'success' : 'brand';
+                      return (
+                        <tr key={a.id}>
+                          <td className="text-xs font-semibold">{a.advance_number}</td>
+                          <td className="text-xs">
+                            <div className="font-semibold">{customerName}</div>
+                            <div className="muted">{a.customers?.doc_number || 'Sin RIF'}</div>
+                          </td>
+                          <td className="muted text-xs">
+                            {a.received_at ? new Date(a.received_at).toLocaleDateString() : '—'}
+                          </td>
+                          <td className="num font-semibold">{formatUSD(round2(Number(a.amount_usd) || 0))}</td>
+                          <td className="num">{formatUSD(round2(Number(a.applied_usd) || 0))}</td>
+                          <td className="num">{formatUSD(round2(Number(a.refunded_usd) || 0))}</td>
+                          <td className="num font-bold">{formatUSD(round2(Number(a.balance_usd) || 0))}</td>
+                          <td className="num muted">{formatVES(round2((Number(a.balance_usd) || 0) * exchangeRate))}</td>
+                          <td>
+                            <Badge tone={statusTone}>{a.status || 'DISPONIBLE'}</Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

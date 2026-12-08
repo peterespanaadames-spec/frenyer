@@ -7,6 +7,7 @@ import {
   CreditCard,
   History,
   Plus,
+  Printer,
   RotateCcw,
   Undo2,
   X
@@ -18,6 +19,7 @@ import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { MobileEmptyState } from '../../../components/mobile/MobileEmptyState';
 import { MobileFilterSheet, MobileFilterTrigger } from '../../../components/mobile/MobileFilterSheet';
 import { authenticatedFetch } from '../../../lib/supabase/api';
+import { getBusinessProfile } from '../../../lib/businessProfile';
 import { formatUSD, formatVES } from '../../../lib/currency';
 import {
   advanceBankAmount,
@@ -118,6 +120,14 @@ const MOVEMENT_LABEL: Record<AdvanceMovementRow['type'], string> = {
   ANULACION: 'Anulación con devolución'
 };
 
+/** Tipo de comprobante digital que corresponde a cada movimiento del anticipo. */
+const RECEIPT_TYPE_BY_MOVEMENT: Record<AdvanceMovementRow['type'], string> = {
+  ANTICIPO: 'ANTICIPO_CLIENTE',
+  APLICACION: 'APLICACION_ANTICIPO',
+  DEVOLUCION: 'DEVOLUCION_ANTICIPO',
+  ANULACION: 'ANULACION_ANTICIPO'
+};
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -141,6 +151,7 @@ export function CustomerAdvancesPanel({
   const [selectedAdvance, setSelectedAdvance] = useState<AdvanceRow | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [movements, setMovements] = useState<Record<string, AdvanceMovementRow[]>>({});
+  const [advanceReceipts, setAdvanceReceipts] = useState<Record<string, OperationReceiptRow[]>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
   const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
@@ -481,16 +492,120 @@ export function CustomerAdvancesPanel({
       return;
     }
     setExpandedId(advance.id);
-    if (movements[advance.id]) return;
-    try {
-      const res = await authenticatedFetch(`/api/customer-advances/${advance.id}/movements`);
-      const json = await res.json().catch(() => ({}));
-      if (json?.success) {
-        setMovements((prev) => ({ ...prev, [advance.id]: json.data || [] }));
+
+    const loadMovements = !movements[advance.id]
+      ? authenticatedFetch(`/api/customer-advances/${advance.id}/movements`)
+          .then((res) => res.json())
+          .then((json) => {
+            if (json?.success) {
+              setMovements((prev) => ({ ...prev, [advance.id]: json.data || [] }));
+            }
+          })
+          .catch(() => {
+            // El historial es informativo: si falla, la ficha sigue operativa.
+          })
+      : Promise.resolve();
+
+    // Comprobantes digitales del anticipo: permiten reimprimir cada movimiento.
+    const loadReceipts = !advanceReceipts[advance.id]
+      ? authenticatedFetch(`/api/receipts?operation_id=${encodeURIComponent(advance.id)}&limit=200`)
+          .then((res) => res.json())
+          .then((json) => {
+            if (json?.success && Array.isArray(json.data)) {
+              setAdvanceReceipts((prev) => ({ ...prev, [advance.id]: json.data }));
+            }
+          })
+          .catch(() => {
+            // Sin comprobantes guardados se imprime el recibo generado del historial.
+          })
+      : Promise.resolve();
+
+    await Promise.all([loadMovements, loadReceipts]);
+  };
+
+  /**
+   * Busca el comprobante digital de un movimiento: mismo tipo, mismo monto y
+   * emitido dentro de los 15 minutos siguientes al movimiento. Si no existe
+   * (movimientos anteriores a la migración 0043) se genera un recibo imprimible
+   * con los datos del historial.
+   */
+  const findMovementReceipt = (advanceId: string, mov: AdvanceMovementRow): OperationReceiptRow | null => {
+    const list = advanceReceipts[advanceId] || [];
+    const targetType = RECEIPT_TYPE_BY_MOVEMENT[mov.type];
+    const movTime = new Date(mov.created_at).getTime();
+    const movAmount = round2(Number(mov.amount_usd) || 0);
+    const candidates = list
+      .filter((r) => String(r.receipt_type || '').toUpperCase() === targetType)
+      .map((r) => ({
+        r,
+        timeDiff: Math.abs(new Date(r.issued_at).getTime() - movTime),
+        amountDiff: Math.abs(round2(Number(r.amount_usd) || 0) - movAmount)
+      }))
+      .filter((c) => c.timeDiff <= 15 * 60 * 1000 && c.amountDiff <= 0.02)
+      .sort((a, b) => a.timeDiff - b.timeDiff);
+    return candidates[0]?.r || null;
+  };
+
+  const movementVoucher = (advance: AdvanceRow, mov: AdvanceMovementRow): OperationReceiptRow => {
+    const rate = Number(mov.exchange_rate) || Number(advance.exchange_rate) || activeRate || 1;
+    const profile = getBusinessProfile();
+    const amountUsd = round2(Number(mov.amount_usd) || 0);
+    const targetDoc = mov.accounts_receivable?.doc_number || null;
+    const concept = targetDoc
+      ? `${MOVEMENT_LABEL[mov.type]} · CxC ${targetDoc}`
+      : MOVEMENT_LABEL[mov.type];
+    return {
+      id: '',
+      receipt_number: advance.advance_number,
+      receipt_type: RECEIPT_TYPE_BY_MOVEMENT[mov.type],
+      issued_at: mov.created_at,
+      issued_by: 'Sistema',
+      party_type: 'CLIENTE',
+      party_name: advance.customer_name,
+      party_doc: advance.customers?.doc_number || null,
+      doc_number: targetDoc || advance.advance_number,
+      concept,
+      amount_usd: amountUsd,
+      amount_ves: round2(amountUsd * rate),
+      exchange_rate: rate,
+      currency: 'USD',
+      payment_method:
+        mov.type === 'ANTICIPO'
+          ? advance.payment_method
+          : mov.type === 'APLICACION'
+            ? 'Aplicación de anticipo'
+            : 'Devolución a cuenta bancaria',
+      reference: mov.reference || advance.reference || null,
+      balance_before_usd: null,
+      balance_after_usd: null,
+      status: 'REGISTRADO',
+      snapshot: {
+        business: {
+          name: profile.businessName,
+          rif: profile.rif,
+          address: profile.address,
+          phone: profile.phone,
+          email: profile.email
+        },
+        party: {
+          type: 'CLIENTE',
+          name: advance.customer_name,
+          doc: advance.customers?.doc_number || ''
+        },
+        movement: { ...mov },
+        note: 'Recibo del movimiento registrado en el historial del anticipo.'
       }
-    } catch {
-      // El historial es informativo: si falla, la ficha sigue operativa.
-    }
+    };
+  };
+
+  const openMovementReceipt = (advance: AdvanceRow, mov: AdvanceMovementRow) => {
+    const stored = findMovementReceipt(advance.id, mov);
+    setReceiptVoucher(stored || movementVoucher(advance, mov));
+    setReceiptWarning(
+      stored
+        ? null
+        : 'Este movimiento no tiene comprobante digital guardado: el recibo se generó desde el historial. El número oficial de 8 dígitos se emite en las operaciones nuevas.'
+    );
   };
 
   const bankLabel = (id?: string | null) => {
@@ -659,6 +774,7 @@ export function CustomerAdvancesPanel({
                       onApply={() => openApply(advance)}
                       onRefund={() => openRefund(advance)}
                       onVoid={() => openVoid(advance)}
+                      onOpenReceipt={(mov) => openMovementReceipt(advance, mov)}
                     />
                   );
                 })}
@@ -1152,7 +1268,8 @@ function AdvanceRowGroup({
   onToggleHistory,
   onApply,
   onRefund,
-  onVoid
+  onVoid,
+  onOpenReceipt
 }: {
   advance: AdvanceRow;
   isExpanded: boolean;
@@ -1164,6 +1281,7 @@ function AdvanceRowGroup({
   onApply: () => void;
   onRefund: () => void;
   onVoid: () => void;
+  onOpenReceipt: (mov: AdvanceMovementRow) => void;
 }) {
   return (
     <>
@@ -1273,6 +1391,15 @@ function AdvanceRowGroup({
                           <CheckCircle2 size={13} />
                         ) : null}
                       </div>
+                      <button
+                        type="button"
+                        className="adv-history-print"
+                        onClick={() => onOpenReceipt(mov)}
+                        title="Ver e imprimir comprobante"
+                        aria-label={`Ver e imprimir comprobante de ${MOVEMENT_LABEL[mov.type]}`}
+                      >
+                        <Printer size={13} />
+                      </button>
                     </li>
                   ))}
                 </ul>
