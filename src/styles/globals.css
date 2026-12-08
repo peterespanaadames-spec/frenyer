@@ -4153,70 +4153,77 @@ button:active:not(:disabled) {
    ===================================================================== */
 @media (min-width: 768px) {
   .pos-root .pos-main-grid {
-    grid-template-columns: 1fr 340px !important;
+    grid-template-columns: minmax(0, 1fr) 360px !important;
     gap: 12px !important;
   }
   .pos-root .pos-products-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    gap: 5px !important;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)) !important;
+    gap: 8px !important;
+    align-items: stretch;
   }
   .pos-root .pos-product-card {
-    min-height: 64px !important;
-    padding: 5px 6px !important;
-    border-radius: 8px !important;
+    width: 100% !important;
+    min-height: 108px !important;
+    height: 100%;
+    padding: 10px 11px !important;
+    border-radius: 10px !important;
     min-width: 0;
   }
   .pos-root .pos-product-top {
-    margin-bottom: 2px !important;
-    gap: 3px !important;
+    margin-bottom: 5px !important;
+    gap: 6px !important;
   }
   .pos-root .pos-product-sku {
-    font-size: 9px !important;
+    font-size: 10px !important;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .pos-root .pos-product-stock,
   .pos-root .pos-product-rot {
-    font-size: 8.5px !important;
-    padding: 1px 4px !important;
-    line-height: 1.1;
+    font-size: 9.5px !important;
+    padding: 2px 6px !important;
+    line-height: 1.15;
     flex-shrink: 0;
   }
   .pos-root .pos-product-title {
-    font-size: 10.5px !important;
-    line-height: 1.18 !important;
-    margin-bottom: 2px !important;
+    font-size: 12.5px !important;
+    line-height: 1.32 !important;
+    min-height: 33px;
+    margin-bottom: 6px !important;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .pos-root .pos-product-price-row { padding-top: 3px !important; }
+  .pos-root .pos-product-price-row { padding-top: 7px !important; }
   .pos-root .pos-product-price-bs {
-    font-size: 11.5px !important;
+    font-size: 13px !important;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pos-root .pos-product-price-usd { font-size: 9.5px !important; flex-shrink: 0; }
+  .pos-root .pos-product-price-usd { font-size: 11.5px !important; flex-shrink: 0; }
   .pos-root .pos-free-card {
-    min-height: 64px !important;
-    padding: 5px !important;
-    gap: 3px !important;
+    width: 100% !important;
+    min-height: 108px !important;
+    height: 100%;
+    padding: 10px 11px !important;
+    gap: 5px !important;
   }
-  .pos-root .pos-free-card svg { width: 16px !important; height: 16px !important; }
-  .pos-root .pos-free-title { font-size: 10.5px !important; }
-  .pos-root .pos-free-sub { font-size: 9.5px !important; }
+  .pos-root .pos-free-card svg { width: 18px !important; height: 18px !important; }
+  .pos-root .pos-free-title { font-size: 12.5px !important; }
+  .pos-root .pos-free-sub { font-size: 10.5px !important; }
   .pos-root #pos-cart-panel {
     position: sticky !important;
     top: 12px !important;
-    padding: 12px !important;
-    max-height: calc(100vh - 100px) !important;
+    padding: 14px !important;
+    max-height: calc(100vh - 96px) !important;
     overflow-y: auto !important;
   }
   .pos-root .pos-cart-items {
-    max-height: 280px !important;
+    min-height: 140px;
+    max-height: calc(100vh - 340px) !important;
     overflow-y: auto !important;
   }
 }
@@ -4325,6 +4332,7 @@ button:active:not(:disabled) {
     width: 100%;
   }
   .pos-root .pos-free-card {
+    width: auto !important;
     min-height: 0 !important;
     padding: 8px 6px !important;
     border-radius: 10px !important;
@@ -4345,6 +4353,7 @@ button:active:not(:disabled) {
   .pos-root .pos-free-sub { font-size: 9.5px !important; }
 
   .pos-root .pos-product-card {
+    width: auto !important;
     min-height: 0 !important;
     padding: 8px !important;
     border-radius: 10px !important;
@@ -6571,21 +6580,57 @@ button:active:not(:disabled) {
   .verify-item-qty { flex: 1 1 auto; }
 }
 
-/* Focus-mode style adjustments requested by user */
-div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) {
-  width: 1050px !important;
-  max-width: 100% !important;
-  margin: 0 auto !important;
+/* POS desktop refinements, stepper precision & responsive balance */
+.pos-root .pos-stepper-input::-webkit-outer-spin-button,
+.pos-root .pos-stepper-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
-div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div#pos-cart-panel:nth-of-type(2) {
-  width: 500px !important;
-  height: 700px !important;
+.pos-root .pos-stepper-input {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
-div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) {
-  width: 600px !important;
+.pos-root .pos-stepper-btn:hover {
+  background: #e2e8f0 !important;
 }
-div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div#pos-cart-panel:nth-of-type(2) > div:nth-of-type(2) {
-  height: 500px !important;
-  max-height: 500px !important;
+.pos-root .pos-cart-clear-btn:hover {
+  background: #fef2f2 !important;
 }
+
+@media (min-width: 1024px) {
+  .content.pos-root {
+    padding: 16px 20px 32px;
+    max-width: 1440px;
+  }
+  .pos-root .pos-main-grid {
+    width: 100% !important;
+    grid-template-columns: minmax(0, 1fr) 440px !important;
+    gap: 14px !important;
+  }
+  .pos-root .pos-products-grid {
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)) !important;
+    gap: 8px !important;
+  }
+}
+
+@media (min-width: 1360px) {
+  .pos-root .pos-main-grid {
+    grid-template-columns: minmax(0, 1fr) 470px !important;
+    gap: 16px !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .pos-root .pos-cart-bimonetary-box {
+    padding: 8px 10px !important;
+  }
+  .pos-root .pos-cart-subtotal-row {
+    gap: 6px !important;
+  }
+  .pos-root .pos-cart-subtotal-usd,
+  .pos-root .pos-cart-subtotal-bs {
+    font-size: 14px !important;
+  }
+}
+
 

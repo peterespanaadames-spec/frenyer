@@ -1491,25 +1491,27 @@ export function Sales() {
       {checkoutStep === null && (
         <>
           {/* Top Bar Header */}
-          <div className="page-head" style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div className="page-head pos-page-head" style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div
+                className="pos-head-icon"
                 style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 14,
-                  background: 'var(--brand-accent)',
+                  width: 38,
+                  height: 38,
+                  borderRadius: 10,
+                  background: '#f8fafc',
                   color: '#111827',
-                  border: '1px solid #FDF06F',
+                  border: '1px solid var(--border)',
                   display: 'grid',
-                  placeItems: 'center'
+                  placeItems: 'center',
+                  flexShrink: 0
                 }}
               >
-                <ShoppingCart size={22} />
+                <ShoppingCart size={18} />
               </div>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <h1 style={{ fontSize: 20, fontWeight: 800, margin: 0, color: 'var(--text)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h1 style={{ fontSize: 17, fontWeight: 800, margin: 0, color: 'var(--text)', letterSpacing: '-0.01em' }}>
                     VENTA FLASH
                   </h1>
                   <span
@@ -1517,17 +1519,17 @@ export function Sales() {
                       background: '#ecfdf5',
                       color: '#15803D',
                       border: '1px solid #a7f3d0',
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: 700,
                       padding: '2px 8px',
-                      borderRadius: 12
+                      borderRadius: 999
                     }}
                   >
-                    CAJA ABIERTA (#77138)
+                    CAJA ABIERTA
                   </span>
                 </div>
-                <span className="muted small" style={{ fontSize: 12 }}>
-                  Tasa del momento: <b>Bs. {activeRate.toFixed(2).replace('.', ',')} / 1 USD</b>
+                <span className="muted small" style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>
+                  Tasa BCV: <b>Bs. {activeRate.toFixed(2).replace('.', ',')}</b> = <b>$1,00 USD</b>
                 </span>
               </div>
             </div>
@@ -1535,10 +1537,10 @@ export function Sales() {
             <div className="actions pos-toolbar-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {/* Facturas en espera button */}
               <Button
+                variant="secondary"
                 style={{
-                  background: '#fff',
-                  color: 'var(--text)',
-                  borderColor: 'var(--border)',
+                  height: 34,
+                  padding: '0 12px',
                   fontSize: 12,
                   display: 'flex',
                   alignItems: 'center',
@@ -1547,16 +1549,17 @@ export function Sales() {
                 }}
                 onClick={() => setIsParkedModalOpen(true)}
               >
-                <Clock size={14} style={{ color: 'var(--brand-500)' }} />
-                FACT. PEND.
+                <Clock size={14} style={{ color: '#64748b' }} />
+                En espera
                 <span
                   style={{
-                    background: 'var(--brand-500)',
-                    color: 'white',
+                    background: parkedInvoices.length > 0 ? '#111827' : '#e2e8f0',
+                    color: parkedInvoices.length > 0 ? '#ffffff' : '#475569',
                     borderRadius: 999,
                     fontSize: 10,
                     fontWeight: 700,
-                    padding: '2px 6px'
+                    padding: '1px 6px',
+                    lineHeight: 1.4
                   }}
                 >
                   {parkedInvoices.length}
@@ -1564,23 +1567,32 @@ export function Sales() {
               </Button>
 
               <Button
-                variant="primary"
+                variant="secondary"
                 onClick={() => setIsFreeItemOpen(true)}
-                style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+                style={{
+                  height: 34,
+                  padding: '0 12px',
+                  fontSize: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  whiteSpace: 'nowrap'
+                }}
               >
-                <Tag size={14} /> + Venta Libre
+                <Tag size={14} style={{ color: '#64748b' }} />
+                + Venta Libre
               </Button>
             </div>
           </div>
 
           {/* Main Layout Grid: Products on Left, Cart on Right */}
-          <div className="pos-main-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 16, alignItems: 'start' }}>
+          <div className="pos-main-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 440px', gap: 14, alignItems: 'start' }}>
             
             {/* LEFT COLUMN: Search, Categories & Product Cards */}
-            <div className="pos-catalog-col" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="pos-catalog-col" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               
               {/* Search Bar */}
-              <div className="card pos-search-card" style={{ padding: 12 }}>
+              <div className="card pos-search-card" style={{ padding: 8 }}>
                 <MobileSearchBar
                   value={searchTerm}
                   onChange={setSearchTerm}
@@ -1589,19 +1601,19 @@ export function Sales() {
               </div>
 
               {/* Category Pills */}
-              <div className="pos-cats-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 }}>
+              <div className="pos-cats-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
                 {categories.map(cat => (
                   <button
                     key={cat}
                     className="pos-cat-pill"
                     onClick={() => setSelectedCategory(cat)}
                     style={{
-                      padding: '6px 14px',
-                      borderRadius: 20,
-                      border: selectedCategory === cat ? '1px solid var(--brand-500)' : '1px solid var(--border)',
-                      background: selectedCategory === cat ? 'var(--brand-500)' : '#fff',
+                      padding: '5px 12px',
+                      borderRadius: 999,
+                      border: selectedCategory === cat ? '1px solid #111827' : '1px solid var(--border)',
+                      background: selectedCategory === cat ? '#111827' : '#fff',
                       color: selectedCategory === cat ? '#fff' : 'var(--text)',
-                      fontSize: 12,
+                      fontSize: 11.5,
                       fontWeight: 600,
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
@@ -1617,7 +1629,7 @@ export function Sales() {
               <p className="muted small pos-catalog-hint" style={{ margin: 0, fontSize: 11 }}>
                 {isCompactViewport
                   ? 'Los 7 más vendidos según tus facturas. Usa el buscador o el escáner para el resto del catálogo.'
-                  : 'Mostrando los 20 productos más vendidos. Usa el buscador o el escáner para el resto del catálogo.'}
+                  : 'Mostrando los productos más vendidos. Usa el buscador o el escáner para el resto del catálogo.'}
               </p>
 
               {/* Product Grid */}
@@ -1625,8 +1637,8 @@ export function Sales() {
                 className="pos-products-grid"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: 6
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                  gap: 8
                 }}
               >
                 {/* Venta Libre Quick Card */}
@@ -1634,31 +1646,34 @@ export function Sales() {
                   className="pos-free-card"
                   onClick={() => setIsFreeItemOpen(true)}
                   style={{
-                    border: '1px dashed var(--brand-500)',
-                    borderRadius: 12,
-                    background: '#f8faff',
-                    padding: 8,
+                    border: '1.5px dashed #94a3b8',
+                    borderRadius: 10,
+                    background: '#f8fafc',
+                    padding: '10px 11px',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    minHeight: 90,
+                    minHeight: 108,
+                    height: '100%',
                     cursor: 'pointer',
                     textAlign: 'center',
-                    gap: 8,
+                    gap: 5,
                     transition: 'all 0.15s ease'
                   }}
                 >
-                  <span className="pos-free-badge" style={{ background: 'var(--brand-50)', color: 'var(--brand-700)', fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>
-                    LIBRE
+                  <span className="pos-free-badge" style={{ background: '#e2e8f0', color: '#1e293b', fontSize: 9.5, fontWeight: 700, padding: '2px 7px', borderRadius: 5, letterSpacing: '0.04em' }}>
+                    ÍTEM LIBRE
                   </span>
-                  <Tag size={24} style={{ color: 'var(--brand-500)' }} />
-                  <b className="pos-free-title" style={{ fontSize: 12, color: 'var(--text)' }}>Venta Libre / Ítem Abierto</b>
-                  <span className="muted small pos-free-sub" style={{ fontSize: 11 }}>Precio al momento</span>
+                  <Tag size={18} style={{ color: '#475569' }} />
+                  <b className="pos-free-title" style={{ fontSize: 12.5, color: '#0f172a', lineHeight: 1.25 }}>Venta Libre</b>
+                  <span className="muted small pos-free-sub" style={{ fontSize: 10.5, color: '#64748b' }}>Precio al momento</span>
                 </div>
 
                 {visibleCatalog.map(product => {
                   const priceVES = convertUSDtoVES(product.priceUSD, activeRate);
+                  const isOutOfStock = product.stock <= 0;
+                  const isLowStock = product.stock > 0 && product.stock <= 5;
                   return (
                     <div
                       key={product.sku}
@@ -1666,43 +1681,60 @@ export function Sales() {
                       onClick={() => addToCart(product)}
                       style={{
                         border: '1px solid var(--border)',
-                        borderRadius: 12,
-                        background: '#fff',
-                        padding: 6,
+                        borderRadius: 10,
+                        background: isOutOfStock ? '#fafafa' : '#fff',
+                        opacity: isOutOfStock ? 0.68 : 1,
+                        padding: '10px 11px',
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
-                        minHeight: 90,
-                        cursor: 'pointer',
+                        minHeight: 108,
+                        height: '100%',
+                        cursor: isOutOfStock ? 'not-allowed' : 'pointer',
                         position: 'relative',
-                        transition: 'transform 0.1s ease, box-shadow 0.1s ease',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
+                        transition: 'transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease',
+                        boxShadow: '0 1px 2px rgba(15,23,42,0.03)'
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.transform = 'translateY(-2px)';
-                        e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.06)';
+                        if (!isOutOfStock) {
+                          e.currentTarget.style.transform = 'translateY(-1px)';
+                          e.currentTarget.style.boxShadow = '0 4px 12px rgba(15,23,42,0.07)';
+                          e.currentTarget.style.borderColor = '#94a3b8';
+                        }
                       }}
                       onMouseLeave={(e) => {
                         e.currentTarget.style.transform = 'none';
-                        e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.02)';
+                        e.currentTarget.style.boxShadow = '0 1px 2px rgba(15,23,42,0.03)';
+                        e.currentTarget.style.borderColor = 'var(--border)';
                       }}
                     >
                       <div>
-                        <div className="pos-product-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 4, marginBottom: 6 }}>
-                          <span className="muted small pos-product-sku" style={{ fontSize: 10, fontWeight: 700 }}>
+                        <div className="pos-product-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+                          <span
+                            className="muted small pos-product-sku"
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: '#64748b',
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
                             {product.sku}
                           </span>
                           {isCompactViewport && (productRotation[product.sku] || 0) > 0 && (
                             <span
                               className="pos-product-rot"
                               style={{
-                                fontSize: 9,
+                                fontSize: 9.5,
                                 fontWeight: 800,
                                 color: '#6d28d9',
                                 background: '#f5f3ff',
                                 border: '1px solid #e9e4ff',
                                 padding: '1px 5px',
-                                borderRadius: 6,
+                                borderRadius: 5,
                                 flexShrink: 0
                               }}
                               title="Unidades vendidas según el historial de facturas"
@@ -1713,28 +1745,41 @@ export function Sales() {
                           <span
                             className="pos-product-stock"
                             style={{
-                              fontSize: 10,
+                              fontSize: 9.5,
                               fontWeight: 700,
-                              color: product.stock <= 0 ? '#dc2626' : product.stock <= 5 ? '#d97706' : '#15803D',
-                              background: product.stock <= 0 ? '#fee2e2' : product.stock <= 5 ? '#fef3c7' : '#ecfdf5',
+                              color: isOutOfStock ? '#dc2626' : isLowStock ? '#b45309' : '#15803D',
+                              background: isOutOfStock ? '#fee2e2' : isLowStock ? '#fef3c7' : '#ecfdf5',
                               padding: '2px 6px',
-                              borderRadius: 6
+                              borderRadius: 5,
+                              flexShrink: 0,
+                              fontVariantNumeric: 'tabular-nums'
                             }}
                           >
-                            {product.stock <= 0 ? 'SIN STOCK' : `${product.stock} disp.`}
+                            {isOutOfStock ? 'AGOTADO' : `${product.stock} disp.`}
                           </span>
                         </div>
 
-                        <div className="pos-product-title" style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', lineHeight: 1.3, marginBottom: 8 }}>
+                        <div className="pos-product-title" style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', lineHeight: 1.32, marginBottom: 6 }}>
                           {product.name}
                         </div>
                       </div>
 
-                      <div className="pos-product-price-row" style={{ borderTop: '1px solid #f1f5f9', paddingTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                        <b className="pos-product-price-bs" style={{ fontSize: 14, color: '#0f172a' }}>
+                      <div className="pos-product-price-row" style={{ borderTop: '1px solid #f1f5f9', paddingTop: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontVariantNumeric: 'tabular-nums' }}>
+                        <b className="pos-product-price-bs" style={{ fontSize: 13, color: '#0f172a', fontWeight: 800 }}>
                           Bs. {priceVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
                         </b>
-                        <span className="muted small pos-product-price-usd" style={{ fontSize: 11 }}>
+                        <span
+                          className="muted small pos-product-price-usd"
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            color: '#1e293b',
+                            background: '#f1f5f9',
+                            padding: '2px 6px',
+                            borderRadius: 5,
+                            flexShrink: 0
+                          }}
+                        >
                           ${product.priceUSD.toFixed(2)}
                         </span>
                       </div>
@@ -1749,74 +1794,96 @@ export function Sales() {
               id="pos-cart-panel"
               className="card pos-cart-panel"
               style={{
-                padding: 16,
+                padding: 14,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 14,
+                gap: 10,
                 position: 'sticky',
-                top: 16
+                top: 12
               }}
             >
-              <div className="pos-cart-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
-                <b style={{ fontSize: 13, textTransform: 'uppercase', color: '#1e293b', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <ShoppingCart size={15} /> Productos en la venta ({cart.length})
-                </b>
+              <div className="pos-cart-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 8, gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <b style={{ fontSize: 12.5, textTransform: 'uppercase', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6, letterSpacing: '0.02em' }}>
+                    <ShoppingCart size={15} /> Venta actual
+                  </b>
+                  {cart.length > 0 && (
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        color: '#334155',
+                        background: '#f1f5f9',
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        whiteSpace: 'nowrap',
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    >
+                      {cart.length} {cart.length === 1 ? 'ítem' : 'ítems'} · {Number.isInteger(cartUnitsCount) ? cartUnitsCount : cartUnitsCount.toFixed(2)} uds.
+                    </span>
+                  )}
+                </div>
                 {cart.length > 0 && (
                   <button
+                    type="button"
                     className="pos-cart-clear-btn"
                     onClick={clearCart}
-                    style={{ background: 'transparent', border: 'none', color: '#DC2626', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                    style={{ background: 'transparent', border: 'none', color: '#DC2626', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: '2px 6px', borderRadius: 6 }}
                   >
-                    Limpiar
+                    Vaciar
                   </button>
                 )}
               </div>
 
-
-
               {/* Items List */}
-              <div className="pos-cart-items" style={{ minHeight: 220, maxHeight: 'clamp(360px, calc(100vh - 430px), 520px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="pos-cart-items" style={{ minHeight: 150, maxHeight: 'calc(100vh - 340px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {cart.length === 0 ? (
-                  <div className="pos-cart-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 200, color: '#94a3b8', textAlign: 'center', gap: 8 }}>
-                    <ShoppingCart size={32} strokeWidth={1.5} />
-                    <span style={{ fontSize: 12 }}>La venta está vacía.<br />Haz clic en los productos para agregarlos.</span>
+                  <div className="pos-cart-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 150, color: '#94a3b8', textAlign: 'center', gap: 6 }}>
+                    <ShoppingCart size={28} strokeWidth={1.5} />
+                    <span style={{ fontSize: 12, lineHeight: 1.4 }}>La venta está vacía.<br />Selecciona productos de la parrilla para agregarlos.</span>
                   </div>
                 ) : (
                   cart.map(item => {
                     const itemQty = Number(item.quantity) || 0;
-                    const itemTotalVES = convertUSDtoVES(item.priceUSD * itemQty, activeRate);
+                    const itemTotalUSD = Math.round(item.priceUSD * itemQty * 100) / 100;
+                    const itemTotalVES = convertUSDtoVES(itemTotalUSD, activeRate);
+                    const atMaxStock = isFreeItem(item)
+                      ? itemQty >= FREE_ITEM_MAX_QTY
+                      : itemQty >= item.stock - 0.0001;
                     return (
                       <div
                         key={item.sku}
                         className="pos-cart-item"
                         style={{
-                          border: '1px solid #f1f5f9',
-                          borderRadius: 8,
-                          padding: '10px 12px',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 9,
+                          padding: '9px 10px',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          background: '#fafbfc'
+                          background: '#ffffff',
+                          gap: 8
                         }}
                       >
-                        <div className="pos-cart-item-info" style={{ flex: 1, paddingRight: 8 }}>
-                          <div className="pos-cart-item-name" style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>
+                        <div className="pos-cart-item-info" style={{ flex: 1, minWidth: 0 }}>
+                          <div className="pos-cart-item-name" style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', lineHeight: 1.3, marginBottom: 2 }}>
                             {item.name}
                           </div>
-                          <span className="muted small pos-cart-item-unit" style={{ fontSize: 10 }}>
-                            ${item.priceUSD.toFixed(2)} c/u
+                          <span className="muted small pos-cart-item-unit" style={{ fontSize: 11, fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                            ${item.priceUSD.toFixed(2)} c/u · Disp: {isFreeItem(item) ? 'Libre' : item.stock}
                           </span>
                         </div>
 
                         {/* Stepper & Price */}
-                        <div className="pos-cart-item-controls" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <div className="pos-stepper-ctrl" style={{ display: 'flex', alignItems: 'center', border: '1px solid var(--border)', borderRadius: 6, background: '#fff', overflow: 'hidden' }}>
+                        <div className="pos-cart-item-controls" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                          <div className="pos-stepper-ctrl" style={{ display: 'flex', alignItems: 'center', border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff', overflow: 'hidden' }}>
                             <button
                               type="button"
                               className="pos-stepper-btn"
-                              title="Disminuir cantidad (-1)"
+                              title={itemQty <= 1 ? 'Quitar producto' : 'Disminuir cantidad (-1)'}
                               onClick={() => updateQuantity(item.sku, -1)}
-                              style={{ width: 24, height: 26, background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                              style={{ width: 32, height: 30, background: '#f8fafc', border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 15, color: itemQty <= 1 ? '#dc2626' : '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                             >
                               -
                             </button>
@@ -1836,18 +1903,19 @@ export function Sales() {
                                 }
                               }}
                               style={{
-                                width: 48,
-                                height: 26,
+                                width: 46,
+                                height: 30,
                                 textAlign: 'center',
                                 border: 'none',
-                                borderLeft: '1px solid var(--border)',
-                                borderRight: '1px solid var(--border)',
-                                fontSize: 12,
-                                fontWeight: 700,
+                                borderLeft: '1px solid #cbd5e1',
+                                borderRight: '1px solid #cbd5e1',
+                                fontSize: 13,
+                                fontWeight: 800,
                                 color: '#0f172a',
                                 background: '#fff',
                                 outline: 'none',
-                                padding: 0
+                                padding: 0,
+                                fontVariantNumeric: 'tabular-nums'
                               }}
                               title={
                                 isFreeItem(item)
@@ -1858,20 +1926,20 @@ export function Sales() {
                             <button
                               type="button"
                               className="pos-stepper-btn"
-                              title="Aumentar cantidad (+1)"
+                              title={atMaxStock ? 'Límite alcanzado' : 'Aumentar cantidad (+1)'}
                               onClick={() => updateQuantity(item.sku, 1)}
-                              style={{ width: 24, height: 26, background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                              style={{ width: 32, height: 30, background: '#f8fafc', border: 'none', cursor: atMaxStock ? 'not-allowed' : 'pointer', fontWeight: 800, fontSize: 15, color: atMaxStock ? '#cbd5e1' : '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                             >
                               +
                             </button>
                           </div>
 
-                          <div className="pos-cart-item-total" style={{ textAlign: 'right', minWidth: 65 }}>
-                            <b className="pos-cart-item-bs" style={{ fontSize: 12, color: '#0f172a', display: 'block' }}>
+                          <div className="pos-cart-item-total" style={{ textAlign: 'right', minWidth: 82, fontVariantNumeric: 'tabular-nums' }}>
+                            <b className="pos-cart-item-bs" style={{ fontSize: 12.5, color: '#0f172a', fontWeight: 800, display: 'block' }}>
                               Bs. {itemTotalVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
                             </b>
-                            <span className="muted small pos-cart-item-usd" style={{ fontSize: 10 }}>
-                              ${(item.priceUSD * itemQty).toFixed(2)}
+                            <span className="muted small pos-cart-item-usd" style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
+                              ${itemTotalUSD.toFixed(2)}
                             </span>
                           </div>
 
@@ -1880,9 +1948,9 @@ export function Sales() {
                             className="pos-cart-remove"
                             title="Eliminar producto"
                             onClick={() => removeFromCart(item.sku)}
-                            style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 2 }}
+                            style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4, display: 'grid', placeItems: 'center' }}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={15} />
                           </button>
                         </div>
                       </div>
@@ -1893,16 +1961,46 @@ export function Sales() {
 
               {/* Cart Footer Summary */}
               {cart.length > 0 && (
-                <div className="pos-cart-footer" style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="pos-cart-subtotal-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span className="pos-cart-subtotal-label" style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>MONTO PARCIAL:</span>
-                    <div className="pos-cart-subtotal-values" style={{ textAlign: 'right' }}>
-                      <b className="pos-cart-subtotal-bs" style={{ fontSize: 18, color: 'var(--brand-700)', display: 'block' }}>
-                        Bs. {grandTotalVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                      </b>
-                      <span className="muted small pos-cart-subtotal-usd" style={{ fontSize: 12, fontWeight: 700 }}>
-                        {formatUSD(grandTotalUSD)}
-                      </span>
+                <div className="pos-cart-footer" style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    className="pos-cart-bimonetary-box"
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      <span>Total bimonetario</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>Tasa: Bs. {activeRate.toFixed(2).replace('.', ',')} / $1</span>
+                    </div>
+
+                    <div className="pos-cart-subtotal-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, alignItems: 'center' }}>
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px' }}>
+                        <span className="pos-cart-subtotal-label" style={{ fontSize: 10, color: '#64748b', fontWeight: 700, display: 'block', textTransform: 'uppercase' }}>
+                          Total USD
+                        </span>
+                        <b className="pos-cart-subtotal-usd" style={{ fontSize: 17, color: '#0f172a', fontWeight: 800, fontVariantNumeric: 'tabular-nums', display: 'block' }}>
+                          {formatUSD(grandTotalUSD)}
+                        </b>
+                      </div>
+
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px', textAlign: 'right' }}>
+                        <span className="pos-cart-subtotal-label" style={{ fontSize: 10, color: '#64748b', fontWeight: 700, display: 'block', textTransform: 'uppercase' }}>
+                          Total Bs. (VES)
+                        </span>
+                        <b className="pos-cart-subtotal-bs" style={{ fontSize: 17, color: '#0f172a', fontWeight: 800, fontVariantNumeric: 'tabular-nums', display: 'block' }}>
+                          Bs. {grandTotalVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
+                        </b>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: 10.5, color: '#64748b', lineHeight: 1.3 }}>
+                      Descuentos, IVA/IGTF y métodos de pago se confirman antes de emitir.
                     </div>
                   </div>
 
@@ -1910,9 +2008,34 @@ export function Sales() {
                     variant="primary"
                     className="pos-cobrar-btn"
                     onClick={startCheckout}
-                    style={{ width: '100%', height: 42, fontSize: 14, fontWeight: 700, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}
+                    style={{
+                      width: '100%',
+                      height: 44,
+                      fontSize: 14,
+                      fontWeight: 800,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '0 16px',
+                      borderRadius: 10,
+                      fontVariantNumeric: 'tabular-nums'
+                    }}
                   >
-                    <CreditCard size={16} /> COBRAR &gt;
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <CreditCard size={17} /> COBRAR VENTA
+                    </span>
+                    <span
+                      style={{
+                        background: 'var(--brand-accent)',
+                        color: '#111827',
+                        padding: '3px 10px',
+                        borderRadius: 7,
+                        fontSize: 12.5,
+                        fontWeight: 800
+                      }}
+                    >
+                      {formatUSD(grandTotalUSD)} &gt;
+                    </span>
                   </Button>
                 </div>
               )}
