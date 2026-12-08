@@ -103,4 +103,9 @@
 - **Error propio corregido (2026-12-07)**: editar `.tsx`/`.css` con `Set-Content` de PowerShell 5.1 reescribe el archivo como UTF-8 tras leerlo en ANSI → acentos rotos (245 líneas en `globals.css`, 19 en `SaleDetailModal.tsx`) y añade BOM. Se revirtió con la inversa CP1252 y se comprobó contra `HEAD` (diff solo con los cambios propios). **Regla permanente: usar la herramienta `edit`/`write`, nunca PowerShell, para modificar código.**
 - **Acentos rotos preexistentes reparados (2026-12-07)**: `api/server.ts` (87 líneas de mensajes en español + 2 flechas `â†’` → `→`) y `src/modules/alma/pages/Config.tsx` (6 líneas del aviso de cierre de sesión). Se aplicó la inversa CP1252 **solo** a las líneas con mojibake, aceptando el cambio únicamente si el resultado es UTF-8 válido y sin rastro de mojibake; el resto de bytes quedó intacto (diff: 89/89 y 6/6 líneas, sin BOM). Verificado: 0 mojibake en `api/` y `src/`.
 
+## Estado (2026-12-07, verificación pública con detalle)
+- **API pública `/api/verify/sale/:id`**: devuelve cliente (`customers`), productos (`sale_items`: nombre, SKU, cantidad, precio unitario y totales) y desglose fiscal (subtotal, descuento con %, IVA, IGTF, cargo adicional con motivo y totales). **Ya no expone `previousHash` ni `previousDocNumber`**: el eslabón anterior no se publica.
+- **Página `/verificar/:id`**: muestra «Productos adquiridos» (cantidad × precio unitario, total por línea), subtotal, descuento, IVA, IGTF, cargo y totales USD/Bs con la tasa aplicada. La etiqueta «Sello SHA-256» pasa a **«Sello Digital»** (también en el comprobante impreso).
+- **Verificación**: probado con las ventas `0004` (descuento 10 %, IVA y cargo) y `0005` (SIN_SELLO); build OK, lint limpio, 13/13 tests; sin desbordes a 320/375/430/768 px.
+
 

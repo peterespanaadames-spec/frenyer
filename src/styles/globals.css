@@ -6369,6 +6369,88 @@ button:active:not(:disabled) {
 
 .verify-row > span:first-child { color: var(--muted); }
 .verify-strong { font-weight: 800; color: #0f172a; }
+.verify-row-value { text-align: right; overflow-wrap: anywhere; }
+
+.verify-items {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.verify-items-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 800;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.verify-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 12px;
+  color: #334155;
+  border-bottom: 1px solid #eef1f5;
+}
+
+.verify-item:last-child { border-bottom: 0; }
+
+.verify-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.verify-item-name {
+  font-weight: 600;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.verify-item-sku {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.verify-item-qty {
+  flex: 0 0 auto;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-item-total {
+  flex: 0 0 auto;
+  min-width: 62px;
+  text-align: right;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-totals {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.verify-row-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.verify-row-total > span:first-child { color: #0f172a; }
+
 
 .verify-hash {
   margin-top: 8px;
@@ -6444,4 +6526,13 @@ button:active:not(:disabled) {
   .verify-card { padding: 20px 16px; }
   .verify-title { font-size: 17px; }
   .verify-row { font-size: 11.5px; }
+  .verify-item { font-size: 11.5px; gap: 8px; }
+  .verify-item-total { min-width: 56px; }
+  .verify-row-total { font-size: 13px; }
+}
+
+@media (max-width: 360px) {
+  .verify-item { flex-wrap: wrap; gap: 2px 8px; }
+  .verify-item-main { flex-basis: 100%; }
+  .verify-item-qty { flex: 1 1 auto; }
 }

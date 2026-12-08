@@ -7134,8 +7134,48 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
 
 // ---------------------------------------------------------------------------
 // VERIFICACIÓN PÚBLICA DE COMPROBANTES (sin sesión).
-// Recalcula el sello SHA-256 y comprueba el eslabón con la venta anterior.
+// Recalcula el sello digital y comprueba el eslabón con la venta anterior.
+// La respuesta incluye el detalle completo (cliente, productos, impuestos y
+// descuentos) para que el comprobante se vea igual que al emitirse, pero
+// omite el eslabón anterior: no se publica la cadena interna.
 // ---------------------------------------------------------------------------
+const VERIFY_SALE_FIELDS =
+  'id,doc_type,doc_number,created_at,status,exchange_rate,subtotal_usd,discount_percent,discount_usd,tax_usd,igtf_usd,surcharge_usd,surcharge_reason,total_usd,total_ves,customers(name,doc_type,doc_number),sale_items(name,sku,quantity,unit_price_usd,total_usd,total_ves)';
+
+function buildVerifiedSaleDocument(row: Record<string, any>) {
+  const items = Array.isArray(row?.sale_items) ? row.sale_items : [];
+  const customer = Array.isArray(row?.customers) ? row.customers[0] : row?.customers;
+  return {
+    id: row.id,
+    docType: row.doc_type,
+    docNumber: row.doc_number,
+    date: row.created_at,
+    status: row.status,
+    clientName: customer?.name || '',
+    clientDoc: customer?.doc_number || '',
+    items: items.map((item: any) => ({
+      sku: item.sku || '',
+      name: item.name || '',
+      quantity: Number(item.quantity) || 0,
+      unitPriceUsd: Number(item.unit_price_usd) || 0,
+      totalUsd: Number(item.total_usd) || 0,
+      totalVes: Number(item.total_ves) || 0
+    })),
+    subtotalUsd: Number(row.subtotal_usd) || 0,
+    discountPercent: Number(row.discount_percent) || 0,
+    discountUsd: Number(row.discount_usd) || 0,
+    taxUsd: Number(row.tax_usd) || 0,
+    igtfUsd: Number(row.igtf_usd) || 0,
+    surchargeUsd: Number(row.surcharge_usd) || 0,
+    surchargeReason: row.surcharge_reason || '',
+    totalUsd: Number(row.total_usd) || 0,
+    totalVes: Number(row.total_ves) || 0,
+    rate: Number(row.exchange_rate) || 0,
+    hash: row.integrity_hash || '',
+    seq: row.hash_seq == null ? null : Number(row.hash_seq)
+  };
+}
+
 app.get('/api/verify/sale/:id', async (req, res) => {
   try {
     const saleId = String(req.params?.id || '');
@@ -7144,7 +7184,7 @@ app.get('/api/verify/sale/:id', async (req, res) => {
     }
 
     const result = await supabaseServiceRestRequest(
-      `sales?select=id,organization_id,doc_type,doc_number,created_at,status,payment_type,exchange_rate,subtotal_usd,discount_percent,discount_usd,tax_usd,igtf_usd,surcharge_usd,surcharge_reason,total_usd,total_ves,hash_seq,previous_hash,integrity_hash&id=eq.${encodeURIComponent(saleId)}&limit=1`
+      `sales?select=${VERIFY_SALE_FIELDS},organization_id,payment_type,hash_seq,previous_hash,integrity_hash&id=eq.${encodeURIComponent(saleId)}&limit=1`
     );
     const sale = Array.isArray(result.data) ? result.data[0] : null;
 
@@ -7153,29 +7193,13 @@ app.get('/api/verify/sale/:id', async (req, res) => {
       // comprobante sí se puede consultar.
       if (/column|does not exist|schema cache/i.test(String(result.error))) {
         const basic = await supabaseServiceRestRequest(
-          `sales?select=id,doc_type,doc_number,created_at,status,exchange_rate,total_usd,total_ves&id=eq.${encodeURIComponent(saleId)}&limit=1`
+          `sales?select=${VERIFY_SALE_FIELDS}&id=eq.${encodeURIComponent(saleId)}&limit=1`
         );
         const row = !basic.error && Array.isArray(basic.data) ? basic.data[0] : null;
         if (!row) {
           return res.status(basic.error ? 503 : 404).json({ valid: false, reason: basic.error ? 'BASE_NO_DISPONIBLE' : 'NO_ENCONTRADO' });
         }
-        return res.json({
-          valid: false,
-          reason: 'SIN_SELLO',
-          document: {
-            id: row.id,
-            docType: row.doc_type,
-            docNumber: row.doc_number,
-            date: row.created_at,
-            status: row.status,
-            totalUsd: Number(row.total_usd) || 0,
-            totalVes: Number(row.total_ves) || 0,
-            rate: Number(row.exchange_rate) || 0,
-            hash: '',
-            previousHash: '',
-            seq: null
-          }
-        });
+        return res.json({ valid: false, reason: 'SIN_SELLO', document: buildVerifiedSaleDocument(row) });
       }
       return res.status(503).json({ valid: false, reason: 'BASE_NO_DISPONIBLE' });
     }
@@ -7183,19 +7207,7 @@ app.get('/api/verify/sale/:id', async (req, res) => {
       return res.status(404).json({ valid: false, reason: 'NO_ENCONTRADO' });
     }
 
-    const document = {
-      id: sale.id,
-      docType: sale.doc_type,
-      docNumber: sale.doc_number,
-      date: sale.created_at,
-      status: sale.status,
-      totalUsd: Number(sale.total_usd) || 0,
-      totalVes: Number(sale.total_ves) || 0,
-      rate: Number(sale.exchange_rate) || 0,
-      hash: sale.integrity_hash || '',
-      previousHash: sale.previous_hash || '',
-      seq: sale.hash_seq == null ? null : Number(sale.hash_seq)
-    };
+    const document = buildVerifiedSaleDocument(sale);
 
     if (!sale.integrity_hash) {
       return res.json({ valid: false, reason: 'SIN_SELLO', document });
@@ -7205,14 +7217,12 @@ app.get('/api/verify/sale/:id', async (req, res) => {
     const selfValid = recomputed === sale.integrity_hash;
 
     let chainValid = true;
-    let previousDocNumber: string | null = null;
     if (Number(sale.hash_seq) > 1) {
       const prevRes = await supabaseServiceRestRequest(
-        `sales?select=doc_number,integrity_hash,hash_seq&organization_id=eq.${encodeURIComponent(sale.organization_id)}&hash_seq=eq.${Number(sale.hash_seq) - 1}&limit=1`
+        `sales?select=integrity_hash,hash_seq&organization_id=eq.${encodeURIComponent(sale.organization_id)}&hash_seq=eq.${Number(sale.hash_seq) - 1}&limit=1`
       );
       const prev = !prevRes.error && Array.isArray(prevRes.data) ? prevRes.data[0] : null;
       chainValid = !!prev && prev.integrity_hash === sale.previous_hash;
-      previousDocNumber = prev?.doc_number || null;
     }
 
     return res.json({
@@ -7220,8 +7230,7 @@ app.get('/api/verify/sale/:id', async (req, res) => {
       selfValid,
       chainValid,
       reason: selfValid ? (chainValid ? 'OK' : 'CADENA_ROTA') : 'SELLO_NO_COINCIDE',
-      document,
-      previousDocNumber
+      document
     });
   } catch (err: any) {
     return res.status(500).json({ valid: false, reason: 'ERROR_INTERNO' });

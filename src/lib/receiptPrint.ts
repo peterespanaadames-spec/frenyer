@@ -45,7 +45,7 @@ export interface ReceiptData {
   totalVES: number;
   rate: number;
   payments?: ReceiptPayment[];
-  /** Sello SHA-256 del comprobante y eslabón anterior de la cadena. */
+  /** Sello digital del comprobante y eslabón anterior de la cadena. */
   integrityHash?: string;
   previousHash?: string;
   chainSeq?: number | null;
@@ -208,7 +208,7 @@ function buildIntegrityHtml(data: ReceiptData, qrDataUrl: string | null, qrSize:
 
   const meta = [
     data.chainSeq ? `<div class="tiny">Registro encadenado N.º ${data.chainSeq}${data.previousHash ? ` · eslabón ${data.previousHash.slice(0, 12)}…` : ' · primer registro de la cadena'}</div>` : '',
-    hash ? `<div class="tiny hash">Sello SHA-256: ${escapeHtml(shortHash)}</div>` : '',
+    hash ? `<div class="tiny hash">Sello Digital: ${escapeHtml(shortHash)}</div>` : '',
     url ? `<div class="tiny">Verifique en: ${escapeHtml(url)}</div>` : ''
   ].filter(Boolean).join('');
 
