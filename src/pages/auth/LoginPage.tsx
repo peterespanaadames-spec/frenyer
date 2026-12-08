@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isInternalRole } from '../../lib/auth/roles';
+import { getActiveExchangeRate } from '../../lib/currency';
 import {
   Sparkles,
   Mail,
@@ -67,7 +68,10 @@ export function LoginPage() {
   const [previewAuto, setPreviewAuto] = useState(true);
   const [heroPhrase, setHeroPhrase] = useState(0);
   // Tasa BCV: se muestra la última vista en este navegador y se cambia a la actual.
-  const [bcvRate, setBcvRate] = useState<number | null>(null);
+  const [bcvRate, setBcvRate] = useState<number | null>(() => {
+    const stored = getActiveExchangeRate();
+    return stored > 0 ? stored : null;
+  });
   const [previousBcvRate, setPreviousBcvRate] = useState<number | null>(null);
   const [showPreviousRate, setShowPreviousRate] = useState(false);
 
@@ -297,73 +301,6 @@ export function LoginPage() {
                   Gestión Administrativa + Punto de Venta + Tienda Online
                 </span>
               </div>
-
-              {/* Tasa BCV: última vista en este navegador → tasa actual */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (previousBcvRate) setShowPreviousRate((prev) => !prev);
-                }}
-                title={previousBcvRate ? 'Ver tasa BCV anterior / actual' : 'Tasa BCV actual'}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 9999,
-                  background: showPreviousRate ? 'rgba(255,255,255,0.92)' : 'rgba(254,240,138,0.92)',
-                  border: '1px solid rgba(253,224,71,0.9)',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: C.zinc900,
-                  cursor: previousBcvRate ? 'pointer' : 'default',
-                  transition: 'background 0.25s ease'
-                }}
-              >
-                <span
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: '50%',
-                    background: showPreviousRate ? '#94a3b8' : '#059669',
-                    transition: 'background 0.25s ease'
-                  }}
-                />
-                <span>BCV</span>
-                {bcvRate ? (
-                  <span
-                    key={showPreviousRate ? 'prev' : 'current'}
-                    style={{
-                      fontVariantNumeric: 'tabular-nums',
-                      animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards'
-                    }}
-                  >
-                    Bs.{' '}
-                    {(showPreviousRate && previousBcvRate ? previousBcvRate : bcvRate).toLocaleString('es-VE', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    })}
-                  </span>
-                ) : (
-                  <span>Bs. / USD</span>
-                )}
-                {showPreviousRate ? (
-                  <span style={{ fontSize: 10, fontWeight: 600, color: '#64748B' }}>anterior</span>
-                ) : previousBcvRate && bcvRate ? (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 2,
-                      fontSize: 10.5,
-                      color: bcvRate >= previousBcvRate ? '#047857' : '#B91C1C'
-                    }}
-                  >
-                    {bcvRate >= previousBcvRate ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
-                    {Math.abs(bcvRate - previousBcvRate).toFixed(2)}
-                  </span>
-                ) : null}
-              </button>
             </div>
 
             <h1
@@ -498,8 +435,57 @@ export function LoginPage() {
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'rgba(52,211,153,0.85)' }} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 9999, fontSize: 11, fontWeight: 700, background: C.goldSoft, color: C.zinc900, border: '1px solid rgba(253,224,71,0.8)' }}>Bs. 926.36</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 9999, fontSize: 11, fontWeight: 500, background: '#FFFFFF', color: '#334155', border: '1px solid #E2E8F0' }}>Tienda Online</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (previousBcvRate) setShowPreviousRate((prev) => !prev);
+                    }}
+                    title={previousBcvRate ? 'Ver tasa BCV anterior / actual' : 'Tasa BCV actual'}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '3px 10px',
+                      borderRadius: 9999,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      background: showPreviousRate ? '#FFFFFF' : C.goldSoft,
+                      color: C.zinc900,
+                      border: '1px solid rgba(253,224,71,0.8)',
+                      cursor: previousBcvRate ? 'pointer' : 'default',
+                      transition: 'background 0.25s ease'
+                    }}
+                  >
+                    <span
+                      key={showPreviousRate ? 'prev' : 'current'}
+                      style={{
+                        fontVariantNumeric: 'tabular-nums',
+                        animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards'
+                      }}
+                    >
+                      Bs.{' '}
+                      {(showPreviousRate && previousBcvRate ? previousBcvRate : bcvRate ?? 0).toLocaleString('es-VE', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      })}
+                    </span>
+                    {showPreviousRate ? (
+                      <span style={{ fontSize: 9, fontWeight: 600, color: '#64748B' }}>ant.</span>
+                    ) : previousBcvRate && bcvRate ? (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 1,
+                          fontSize: 9,
+                          color: bcvRate >= previousBcvRate ? '#047857' : '#B91C1C'
+                        }}
+                      >
+                        {bcvRate >= previousBcvRate ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
+                        {Math.abs(bcvRate - previousBcvRate).toFixed(2)}
+                      </span>
+                    ) : null}
+                  </button>
                 </div>
               </div>
 
