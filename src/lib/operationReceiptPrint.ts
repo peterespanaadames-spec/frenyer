@@ -33,8 +33,18 @@ export const OPERATION_RECEIPT_TITLES: Record<string, string> = {
   ANTICIPO_CLIENTE: 'COMPROBANTE DE ANTICIPO',
   APLICACION_ANTICIPO: 'COMPROBANTE DE APLICACIÓN',
   DEVOLUCION_ANTICIPO: 'COMPROBANTE DE DEVOLUCIÓN',
-  ANULACION_ANTICIPO: 'COMPROBANTE DE ANULACIÓN'
+  ANULACION_ANTICIPO: 'COMPROBANTE DE ANULACIÓN',
+  GASTO: 'COMPROBANTE DE GASTO',
+  PAGO_GASTO: 'COMPROBANTE DE PAGO DE GASTO'
 };
+
+/** Etiqueta del tercero según el tipo guardado en el comprobante. */
+export function operationReceiptPartyLabel(partyType?: string | null): string {
+  const normalized = String(partyType || '').toUpperCase();
+  if (normalized === 'PROVEEDOR') return 'Proveedor';
+  if (normalized === 'GASTO') return 'Gasto';
+  return 'Cliente';
+}
 
 /** Etiqueta corta para listados y botones. */
 export const operationReceiptLabel = (receipt: OperationReceiptRow): string =>
@@ -96,7 +106,7 @@ export function buildOperationReceiptShareText(receipt: OperationReceiptRow): st
   const lines = [
     `${businessName}`,
     `${title} N.º ${receipt.receipt_number}`,
-    receipt.party_name ? `${receipt.party_type === 'PROVEEDOR' ? 'Proveedor' : 'Cliente'}: ${receipt.party_name}` : '',
+    receipt.party_name ? `${operationReceiptPartyLabel(receipt.party_type)}: ${receipt.party_name}` : '',
     receipt.doc_number ? `Documento: ${receipt.doc_number}` : '',
     `Monto: ${usd(receipt.amount_usd)} · ${ves(receipt.amount_ves)}`,
     `Tasa: 1 USD = ${(Number(receipt.exchange_rate) || 0).toFixed(2)} Bs.`,
@@ -145,7 +155,7 @@ export function buildOperationReceiptHtml(
   const business = receipt.snapshot?.business || {};
   const title = OPERATION_RECEIPT_TITLES[receipt.receipt_type] || 'COMPROBANTE DE OPERACIÓN';
   const url = getOperationReceiptPublicUrl(receipt.id);
-  const partyLabel = receipt.party_type === 'PROVEEDOR' ? 'Proveedor' : 'Cliente';
+  const partyLabel = operationReceiptPartyLabel(receipt.party_type);
 
   const businessLines = [
     business.rif ? `RIF: ${escapeHtml(business.rif)}` : '',

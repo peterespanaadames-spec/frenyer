@@ -195,26 +195,62 @@ export function Dashboard() {
 
           <div className="grid grid-2" style={{ marginTop: 16 }}>
             <Card>
-              <h3>Cuentas por Cobrar a Vencer</h3>
+              <h3>Cuentas por Cobrar Pendientes</h3>
               <div className="kpi-value positive">{isLoading ? '—' : formatUSD(summary.receivableDueUsd)}</div>
               <div className="muted small" style={{ fontSize: 13, marginTop: 4 }}>
                 {isLoading
                   ? 'Cargando pendientes...'
                   : summary.receivableDueCount === 0
-                  ? 'Sin cobros en los próximos 21 días o del mes'
-                  : `${summary.receivableDueCount} ${summary.receivableDueCount === 1 ? 'cuenta por cobrar' : 'cuentas por cobrar'} a recibir`}
+                  ? 'Sin cuentas por cobrar pendientes'
+                  : `${summary.receivableDueCount} ${summary.receivableDueCount === 1 ? 'cuenta por cobrar pendiente' : 'cuentas por cobrar pendientes'}`}
               </div>
+              {!isLoading && summary.receivables.length > 0 && (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {summary.receivables.map((r, i) => (
+                    <div
+                      key={r.id || i}
+                      style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid #E5E7EB', fontSize: 12 }}
+                    >
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#1F2937' }}>
+                        {r.customer_name || r.customers?.name || r.name || 'Cliente'}
+                        {r.doc_number ? ` · ${r.doc_number}` : ''}
+                      </span>
+                      <span style={{ fontWeight: 700, whiteSpace: 'nowrap', color: '#15803D' }}>
+                        {formatUSD(Math.max(0, Number(r.balance_usd ?? r.remaining_amount ?? 0)))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
             <Card>
-              <h3>Cuentas por Pagar a Vencer</h3>
+              <h3>Cuentas por Pagar Pendientes</h3>
               <div className="kpi-value negative">{isLoading ? '—' : formatUSD(summary.payableDueUsd)}</div>
               <div className="muted small" style={{ fontSize: 13, marginTop: 4 }}>
                 {isLoading
                   ? 'Cargando obligaciones...'
                   : summary.payableDueCount === 0
-                  ? 'Sin pagos en los próximos 21 días o del mes'
+                  ? 'Sin cuentas por pagar pendientes'
                   : `${summary.payableDueCount} ${summary.payableDueCount === 1 ? 'compromiso pendiente' : 'compromisos pendientes'}`}
               </div>
+              {!isLoading && summary.payables.length > 0 && (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {summary.payables.map((p, i) => (
+                    <div
+                      key={p.id || i}
+                      style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid #E5E7EB', fontSize: 12 }}
+                    >
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#1F2937' }}>
+                        {p.supplier_name || p.suppliers?.name || p.name || 'Proveedor'}
+                        {p.doc_number ? ` · ${p.doc_number}` : ''}
+                      </span>
+                      <span style={{ fontWeight: 700, whiteSpace: 'nowrap', color: '#DC2626' }}>
+                        {formatUSD(Math.max(0, Number(p.balance_usd ?? p.remaining_amount ?? 0)))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
           </div>
         </>

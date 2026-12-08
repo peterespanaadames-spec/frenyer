@@ -6,6 +6,7 @@ import {
   getOperationReceiptPublicUrl,
   getOperationReceiptSharePhone,
   operationReceiptLabel,
+  operationReceiptPartyLabel,
   printOperationReceipt
 } from '../../lib/operationReceiptPrint';
 import type { OperationReceiptRow } from '../../lib/operationReceiptPrint';
@@ -62,7 +63,7 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
 
   const businessName = receipt.snapshot?.business?.name || 'Frenyer';
   const publicUrl = getOperationReceiptPublicUrl(receipt.id);
-  const partyLabel = receipt.party_type === 'PROVEEDOR' ? 'Proveedor' : 'Cliente';
+  const partyLabel = operationReceiptPartyLabel(receipt.party_type);
 
   const handlePrint = async (format: ReceiptFormat) => {
     setFeedback(null);

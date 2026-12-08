@@ -6313,7 +6313,22 @@ app.post('/api/expenses', async (req, res: AuthenticatedResponse) => {
 
       if (!result.error && result.data) {
         const created = Array.isArray(result.data) ? result.data[0] : result.data;
-        return res.json({ success: true, data: { ...rawExpense, ...created } });
+        const savedExpense = { ...rawExpense, ...created };
+        const receiptOrgId = res.locals.supabaseContext?.organizationId;
+        const receiptResult = receiptOrgId
+          ? await issueExpenseReceipt({
+              organizationId: receiptOrgId,
+              type: 'GASTO',
+              expense: savedExpense,
+              issuedBy: res.locals.supabaseContext?.userEmail || null
+            })
+          : { receipt: null, warning: undefined };
+        return res.json({
+          success: true,
+          data: savedExpense,
+          receipt: receiptResult.receipt,
+          receiptWarning: receiptResult.warning || null
+        });
       }
 
       lastError = result.error || 'Error insertando gasto';
@@ -6468,9 +6483,11 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
     const paymentRate = resolveTransactionRate(exchangeRate).rate;
 
     // 1. Registrar pago en expense_payments
+    let paymentRow: any = null;
     try {
-      await authenticatedSupabaseRestRequest(res, 'expense_payments', {
+      const payIns = await authenticatedSupabaseRestRequest(res, 'expense_payments', {
         method: 'POST',
+        headers: { Prefer: 'return=representation' },
         body: {
           expense_id: id,
           organization_id: orgId,
@@ -6484,6 +6501,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
           notes: notes || null
         }
       });
+      if (!payIns.error && Array.isArray(payIns.data)) paymentRow = payIns.data[0];
     } catch (e) {
       console.warn('Aviso registrando en expense_payments:', e);
     }
@@ -6565,10 +6583,43 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
       }
     );
 
+    // 4. Comprobante del pago del gasto (no bloquea el pago).
+    let expenseRow: any = null;
+    try {
+      const expenseRes = await authenticatedSupabaseRestRequest(
+        res,
+        `expenses?id=eq.${encodeURIComponent(id)}&select=*&limit=1`
+      );
+      expenseRow = !expenseRes.error && Array.isArray(expenseRes.data) ? expenseRes.data[0] : null;
+    } catch {
+      expenseRow = null;
+    }
+    const paidExpense = expenseRow || { id, name: notes || 'Gasto', exchange_rate: paymentRate };
+    const receiptResult = orgId
+      ? await issueExpenseReceipt({
+          organizationId: orgId,
+          type: 'PAGO_GASTO',
+          expense: paidExpense,
+          payment: {
+            ...(paymentRow || {}),
+            amount: numAmount,
+            currency: currency || 'USD',
+            exchange_rate: paymentRate,
+            payment_method: paymentMethod || 'Transferencia bancaria',
+            reference: reference || null,
+            notes: notes || null,
+            paid_at: new Date().toISOString()
+          },
+          issuedBy: res.locals.supabaseContext?.userEmail || null
+        })
+      : { receipt: null, warning: undefined };
+
     return res.json({
       success: true,
       message: 'Pago de gasto registrado exitosamente.',
-      data: updateRes.data || updates
+      data: updateRes.data || updates,
+      receipt: receiptResult.receipt,
+      receiptWarning: receiptResult.warning || null
     });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
@@ -7557,7 +7608,7 @@ app.post('/api/accounts-receivable', async (req, res: AuthenticatedResponse) => 
 // respuesta devuelve `receiptWarning` en lugar de fallar.
 // ============================================================================
 const OPERATION_RECEIPTS_MIGRATION_HINT =
-  'Falta aplicar la migración 0043_operation_receipts.sql en Supabase y recargar el esquema de la API.';
+  'Falta aplicar la migración de comprobantes (0043_operation_receipts.sql / 0045_receipt_types_expenses.sql) en Supabase y recargar el esquema de la API.';
 
 type OperationReceiptType =
   | 'COBRO_CXC'
@@ -7565,7 +7616,9 @@ type OperationReceiptType =
   | 'ANTICIPO_CLIENTE'
   | 'APLICACION_ANTICIPO'
   | 'DEVOLUCION_ANTICIPO'
-  | 'ANULACION_ANTICIPO';
+  | 'ANULACION_ANTICIPO'
+  | 'GASTO'
+  | 'PAGO_GASTO';
 
 const OPERATION_RECEIPT_LABELS: Record<OperationReceiptType, string> = {
   COBRO_CXC: 'Comprobante de cobro (cuenta por cobrar)',
@@ -7573,13 +7626,18 @@ const OPERATION_RECEIPT_LABELS: Record<OperationReceiptType, string> = {
   ANTICIPO_CLIENTE: 'Comprobante de anticipo de cliente',
   APLICACION_ANTICIPO: 'Comprobante de aplicación de anticipo',
   DEVOLUCION_ANTICIPO: 'Comprobante de devolución de anticipo',
-  ANULACION_ANTICIPO: 'Comprobante de anulación de anticipo'
+  ANULACION_ANTICIPO: 'Comprobante de anulación de anticipo',
+  GASTO: 'Comprobante de gasto',
+  PAGO_GASTO: 'Comprobante de pago de gasto'
 };
 
 function isMissingOperationReceiptsSchema(error?: string): boolean {
   if (!error) return false;
   const msg = String(error).toLowerCase();
   if (!msg.includes('operation_receipt')) return false;
+  // Restricción de tipos sin actualizar (migración 0045 pendiente).
+  if (msg.includes('operation_receipts_type_chk')) return true;
+  if (msg.includes('check constraint') && msg.includes('operation_receipts')) return true;
   return (
     msg.includes('does not exist') ||
     msg.includes('schema cache') ||
@@ -7780,6 +7838,59 @@ async function issueOperationReceipt(
   } catch (err: any) {
     return { receipt: null, warning: err?.message || 'Error emitiendo el comprobante.' };
   }
+}
+
+/**
+ * Emite el comprobante de un gasto (registro o pago) con toda su información.
+ * Nunca bloquea la operación: si falla, devuelve un aviso.
+ */
+async function issueExpenseReceipt(params: {
+  organizationId: string;
+  type: 'GASTO' | 'PAGO_GASTO';
+  expense: Record<string, any>;
+  payment?: Record<string, any> | null;
+  issuedBy?: string | null;
+}): Promise<{ receipt: any | null; warning?: string }> {
+  const expense = params.expense || {};
+  const payment = params.payment || null;
+  const rate = Number(payment?.exchange_rate) || Number(expense.exchange_rate) || 1;
+  const amount = Number(payment?.amount ?? expense.amount) || 0;
+  const currency = String(payment?.currency || expense.currency || 'USD').toUpperCase();
+  const isVes = currency === 'VES';
+  const amountUsd = isVes ? roundMoney(amount / rate) : roundMoney(amount);
+  const amountVes = isVes ? roundMoney(amount) : roundMoney(amount * rate);
+  const name = String(expense.name || 'Gasto').trim();
+  const description = String(expense.description || '').trim();
+
+  return issueOperationReceipt({
+    organizationId: params.organizationId,
+    type: params.type,
+    sourceTable: params.type === 'PAGO_GASTO' ? 'expense_payments' : 'expenses',
+    operationId: expense.id || null,
+    party: { type: 'GASTO', id: null, name, doc: null },
+    docNumber: null,
+    concept:
+      params.type === 'PAGO_GASTO'
+        ? `Pago de gasto · ${name}${description ? ` · ${description}` : ''}`
+        : `${name}${description ? ` · ${description}` : ''}`,
+    amountUsd,
+    amountVes,
+    exchangeRate: rate,
+    currency,
+    paymentMethod:
+      params.type === 'PAGO_GASTO'
+        ? payment?.payment_method || 'Pago de gasto'
+        : 'Registro de gasto',
+    reference: payment?.reference || null,
+    balanceBeforeUsd: null,
+    balanceAfterUsd: null,
+    issuedBy: params.issuedBy || 'Sistema',
+    snapshot: {
+      kind: params.type,
+      expense: { ...expense },
+      payment: payment ? { ...payment } : null
+    }
+  });
 }
 
 app.get('/api/receipts', async (req, res: AuthenticatedResponse) => {
@@ -9058,7 +9169,7 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
     //    no tiene columna organization_id, sin este filtro el top vendidos era global).
     const salesRes = await authenticatedSupabaseRestRequest(
       res,
-      `sales?organization_id=eq.${encodeURIComponent(orgId)}&select=id,total_usd,status&order=created_at.desc&limit=200`
+      `sales?organization_id=eq.${encodeURIComponent(orgId)}&select=id,total_usd,status,created_at&order=created_at.desc&limit=200`
     ).catch(() => ({ error: 'err', data: null }));
     const orgSaleIds: string[] = (!salesRes.error && Array.isArray(salesRes.data))
       ? salesRes.data
@@ -9079,7 +9190,7 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
         : Promise.resolve({ error: null, data: [] as any[] }),
       authenticatedSupabaseRestRequest(
         res,
-        `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate`
+        `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate,created_at,due_date`
       ).catch(() => ({ error: 'err', data: null })),
       fetchReconciledAccountsReceivable(orgId).catch(() => []),
       fetchReconciledAccountsPayable(orgId).catch(() => [])
@@ -9128,15 +9239,30 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       }
     }
 
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const limit21Days = new Date(today.getTime() + 21 * 86400000);
+    limit21Days.setHours(23, 59, 59, 999);
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+    const sevenDaysAgo = new Date(today.getTime() - 6 * 86400000);
+
+    // Ventas de los últimos 7 días para la KPI principal.
     let totalSalesUsd = 0;
+    // Ventas, costo y gastos del mes en curso para la utilidad mensual.
+    let monthlySalesUsd = 0;
     let totalCostUsd = 0;
     for (const s of sales) {
       const amount = Number(s.total_usd) || 0;
-      // Solo se usa el costo real de sale_items; si no hay detalle de costo
-      // se asume 0 en lugar de inventar un margen fijo.
-      const saleCost = costBySale.get(s.id) || 0;
-      totalSalesUsd += amount;
-      totalCostUsd += saleCost;
+      const created = s.created_at ? new Date(s.created_at) : null;
+      const isValidDate = created && !isNaN(created.getTime());
+      if (!isValidDate || created >= sevenDaysAgo) totalSalesUsd += amount;
+      if (isValidDate && created.getFullYear() === currentYear && created.getMonth() === currentMonth) {
+        monthlySalesUsd += amount;
+        // Solo se usa el costo real de sale_items; si no hay detalle de costo
+        // se asume 0 en lugar de inventar un margen fijo.
+        totalCostUsd += costBySale.get(s.id) || 0;
+      }
     }
 
     let totalExpensesUsd = 0;
@@ -9144,10 +9270,14 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       const amt = Number(e.amount) || 0;
       const rate = Number(e.exchange_rate) || activeRate || 0;
       const expenseUsd = e.currency === 'VES' && rate > 0 ? amt / rate : amt;
-      totalExpensesUsd += expenseUsd;
+      const rawDate = e.created_at || e.due_date;
+      const expenseDate = rawDate ? new Date(rawDate) : null;
+      const inMonth = !expenseDate || isNaN(expenseDate.getTime())
+        || (expenseDate.getFullYear() === currentYear && expenseDate.getMonth() === currentMonth);
+      if (inMonth) totalExpensesUsd += expenseUsd;
     }
 
-    const utilidadNeta = Math.round(((totalSalesUsd - totalCostUsd) - totalExpensesUsd) * 100) / 100;
+    const utilidadNeta = Math.round(((monthlySalesUsd - totalCostUsd) - totalExpensesUsd) * 100) / 100;
 
     const topProducts = Array.from(productSales.entries())
       .map(([name, totalQuantity]) => ({ name, totalQuantity }))
@@ -9159,13 +9289,11 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       .sort((a, b) => Number(a.stock) - Number(b.stock))
       .slice(0, 5);
 
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const limit21Days = new Date(today.getTime() + 21 * 86400000);
-    limit21Days.setHours(23, 59, 59, 999);
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
-
+    /**
+     * CxC/CxP que entran en el resumen: vencidas (siguen pendientes),
+     * próximas 21 días o del mes en curso. Antes las vencidas quedaban
+     * fuera y el dashboard no reportaba deudas reales.
+     */
     const isDueSoonOrThisMonth = (item: any): boolean => {
       const st = String(item.status || '').toUpperCase();
       if (st === 'PAGADO' || st === 'PAGADA') return false;
@@ -9179,7 +9307,8 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
       }
       const dueDate = new Date(rawDate);
       if (isNaN(dueDate.getTime())) return true;
-      const isUpcoming21Days = dueDate >= today && dueDate <= limit21Days;
+      if (dueDate < today) return true; // vencida: sigue siendo obligación
+      const isUpcoming21Days = dueDate <= limit21Days;
       const isThisMonth = dueDate.getFullYear() === currentYear && dueDate.getMonth() === currentMonth;
       return isUpcoming21Days || isThisMonth;
     };

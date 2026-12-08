@@ -15,7 +15,9 @@ import {
   Loader2,
   Zap,
   Coins,
-  BarChart3
+  BarChart3,
+  TrendingUp,
+  TrendingDown
 } from 'lucide-react';
 
 // Paleta fiel a la referencia de Frenyer (HTML)
@@ -64,6 +66,10 @@ export function LoginPage() {
   // Rotación automática de las pestañas del mockup: se detiene cuando el visitante elige una.
   const [previewAuto, setPreviewAuto] = useState(true);
   const [heroPhrase, setHeroPhrase] = useState(0);
+  // Tasa BCV: se muestra la última vista en este navegador y se cambia a la actual.
+  const [bcvRate, setBcvRate] = useState<number | null>(null);
+  const [previousBcvRate, setPreviousBcvRate] = useState<number | null>(null);
+  const [showPreviousRate, setShowPreviousRate] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -71,6 +77,41 @@ export function LoginPage() {
       setHeroPhrase((prev) => (prev + 1) % HERO_PHRASES.length);
     }, 2600);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let swapTimer: number | undefined;
+    fetch('/api/bcv/rates')
+      .then((res) => res.json())
+      .then((json) => {
+        const current = Number(json?.appliedRate) || Number(json?.usdRate) || Number(json?.currentRate) || 0;
+        if (!active || !current) return;
+        let stored = 0;
+        try {
+          stored = parseFloat(localStorage.getItem('frenyer_login_bcv_rate') || '') || 0;
+        } catch {
+          stored = 0;
+        }
+        setBcvRate(current);
+        if (stored > 0 && Math.abs(stored - current) > 0.0001) {
+          setPreviousBcvRate(stored);
+          setShowPreviousRate(true);
+          swapTimer = window.setTimeout(() => setShowPreviousRate(false), 1800);
+        }
+        try {
+          localStorage.setItem('frenyer_login_bcv_rate', String(current));
+        } catch {
+          // Sin almacenamiento: solo se muestra la tasa actual.
+        }
+      })
+      .catch(() => {
+        // La tasa es informativa: si falla, queda el texto «Bs. / USD».
+      });
+    return () => {
+      active = false;
+      if (swapTimer) window.clearTimeout(swapTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -236,25 +277,93 @@ export function LoginPage() {
             zIndex: 10
           }}
         >
-          {/* Bloque superior: Pill + Título + Descripción */}
+          {/* Bloque superior: Pill + Tasa BCV + Título + Descripción */}
           <div>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '6px 15px',
-                borderRadius: 9999,
-                background: 'rgba(255,255,255,0.92)',
-                border: '1px solid rgba(226,232,240,0.9)',
-                boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-                marginBottom: 12
-              }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', animation: 'pulse 2s infinite' }} />
-              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', letterSpacing: '0.02em' }}>
-                Gestión Administrativa + Punto de Venta + Tienda Online
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '6px 15px',
+                  borderRadius: 9999,
+                  background: 'rgba(255,255,255,0.92)',
+                  border: '1px solid rgba(226,232,240,0.9)',
+                  boxShadow: '0 1px 2px rgba(15,23,42,0.04)'
+                }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', animation: 'pulse 2s infinite' }} />
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', letterSpacing: '0.02em' }}>
+                  Gestión Administrativa + Punto de Venta + Tienda Online
+                </span>
+              </div>
+
+              {/* Tasa BCV: última vista en este navegador → tasa actual */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (previousBcvRate) setShowPreviousRate((prev) => !prev);
+                }}
+                title={previousBcvRate ? 'Ver tasa BCV anterior / actual' : 'Tasa BCV actual'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 9999,
+                  background: showPreviousRate ? 'rgba(255,255,255,0.92)' : 'rgba(254,240,138,0.92)',
+                  border: '1px solid rgba(253,224,71,0.9)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: C.zinc900,
+                  cursor: previousBcvRate ? 'pointer' : 'default',
+                  transition: 'background 0.25s ease'
+                }}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: showPreviousRate ? '#94a3b8' : '#059669',
+                    transition: 'background 0.25s ease'
+                  }}
+                />
+                <span>BCV</span>
+                {bcvRate ? (
+                  <span
+                    key={showPreviousRate ? 'prev' : 'current'}
+                    style={{
+                      fontVariantNumeric: 'tabular-nums',
+                      animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards'
+                    }}
+                  >
+                    Bs.{' '}
+                    {(showPreviousRate && previousBcvRate ? previousBcvRate : bcvRate).toLocaleString('es-VE', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2
+                    })}
+                  </span>
+                ) : (
+                  <span>Bs. / USD</span>
+                )}
+                {showPreviousRate ? (
+                  <span style={{ fontSize: 10, fontWeight: 600, color: '#64748B' }}>anterior</span>
+                ) : previousBcvRate && bcvRate ? (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2,
+                      fontSize: 10.5,
+                      color: bcvRate >= previousBcvRate ? '#047857' : '#B91C1C'
+                    }}
+                  >
+                    {bcvRate >= previousBcvRate ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
+                    {Math.abs(bcvRate - previousBcvRate).toFixed(2)}
+                  </span>
+                ) : null}
+              </button>
             </div>
 
             <h1

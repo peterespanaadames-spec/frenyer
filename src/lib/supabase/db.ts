@@ -8,6 +8,7 @@ import {
   type ExpenseCategoryOption,
   type ExpenseCategoryType
 } from '../expenses/categories';
+import type { OperationReceiptRow } from '../operationReceiptPrint';
 
 export interface DbCustomer {
   id: string;
@@ -2924,7 +2925,7 @@ export async function fetchExpensesFromSupabase(): Promise<DbExpense[]> {
   return [];
 }
 
-export async function createExpenseInSupabase(expense: Partial<DbExpense>): Promise<{ success: boolean; data?: DbExpense; error?: string }> {
+export async function createExpenseInSupabase(expense: Partial<DbExpense>): Promise<{ success: boolean; data?: DbExpense; receipt?: OperationReceiptRow | null; receiptWarning?: string | null; error?: string }> {
   const orgId = await getActiveOrgId();
   const payload: any = {
     ...expense,
@@ -2942,7 +2943,12 @@ export async function createExpenseInSupabase(expense: Partial<DbExpense>): Prom
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.data) {
-        return { success: true, data: json.data };
+        return {
+          success: true,
+          data: json.data,
+          receipt: json.receipt || null,
+          receiptWarning: json.receiptWarning || null
+        };
       }
       if (json.error) {
         return { success: false, error: json.error };
@@ -3077,7 +3083,7 @@ export async function recordExpensePaymentInSupabase(
     notes?: string;
     nextDueDate?: string;
   }
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; receipt?: OperationReceiptRow | null; receiptWarning?: string | null; error?: string }> {
   try {
     const res = await authenticatedFetch(`/api/expenses/${encodeURIComponent(id)}/pay`, {
       method: 'POST',
@@ -3087,7 +3093,11 @@ export async function recordExpensePaymentInSupabase(
     if (res.ok) {
       const json = await res.json();
       if (json.success) {
-        return { success: true };
+        return {
+          success: true,
+          receipt: json.receipt || null,
+          receiptWarning: json.receiptWarning || null
+        };
       }
       if (json.error) {
         return { success: false, error: json.error };

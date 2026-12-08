@@ -20,7 +20,10 @@ import {
   FileText,
   Copy,
   Check,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  FileDown,
+  Printer
 } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
@@ -28,6 +31,10 @@ import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { MobileFilterSheet, MobileFilterTrigger } from '../../../components/mobile/MobileFilterSheet';
 import { MobileEmptyState } from '../../../components/mobile/MobileEmptyState';
 import { Badge } from '../../../components/ui/Badge';
+import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
+import * as XLSX from 'xlsx';
+import { createWorksheetWithBusinessHeader, getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
 import {
   DbExpense,
   ExpenseType,
@@ -53,6 +60,31 @@ import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD } from '../../.
 
 type TabFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
+/** Escapa texto antes de inyectarlo en el documento de impresión. */
+const escapePrintHtml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const exportMenuItemStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  width: '100%',
+  padding: '9px 10px',
+  border: 'none',
+  borderRadius: 7,
+  background: 'transparent',
+  color: 'var(--text-main)',
+  fontSize: 12.5,
+  fontWeight: 600,
+  cursor: 'pointer',
+  textAlign: 'left'
+};
+
 export function ExpensesPage() {
   const [expenses, setExpenses] = useState<DbExpense[]>([]);
   const [categories, setCategories] = useState<ExpenseCategoryOption[]>(
@@ -77,6 +109,7 @@ export function ExpensesPage() {
   const [deleteConfirmExpense, setDeleteConfirmExpense] = useState<DbExpense | null>(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
   const [isCopiedSql, setIsCopiedSql] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [isNewCategoryOpen, setIsNewCategoryOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryType, setNewCategoryType] = useState<ExpenseCategoryType>('FIJO');
@@ -117,6 +150,9 @@ export function ExpensesPage() {
 
   // Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
+  // Comprobante digital de la operación (registro o pago del gasto)
+  const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
@@ -383,6 +419,12 @@ export function ExpensesPage() {
         const res = await createExpenseInSupabase(payload);
         if (res.success) {
           showToast(`Gasto "${payload.name}" registrado exitosamente.`);
+          if (res.receipt) {
+            setReceiptVoucher(res.receipt);
+            setReceiptWarning(null);
+          } else if (res.receiptWarning) {
+            setReceiptWarning(res.receiptWarning);
+          }
           setIsFormModalOpen(false);
           await loadData();
         } else {
@@ -514,6 +556,12 @@ export function ExpensesPage() {
             ? `¡Pago registrado! Próximo vencimiento programado para el ${nextDueDate}.`
             : `¡Pago de "${payingExpense.name}" registrado con éxito!`
         );
+        if (res.receipt) {
+          setReceiptVoucher(res.receipt);
+          setReceiptWarning(null);
+        } else if (res.receiptWarning) {
+          setReceiptWarning(res.receiptWarning);
+        }
         setIsPayModalOpen(false);
         setPayingExpense(null);
         await loadData();
@@ -525,6 +573,109 @@ export function ExpensesPage() {
     } finally {
       setPayIsSubmitting(false);
     }
+  };
+
+  // ===================== Exportar gastos (Excel / PDF) =====================
+  const handleExportExpensesExcel = () => {
+    setIsExportMenuOpen(false);
+    if (filteredExpenses.length === 0) {
+      showToast('No hay gastos para exportar.', 'info');
+      return;
+    }
+    const rows = filteredExpenses.map((exp) => {
+      const rate = exp.exchange_rate || activeRate;
+      const amtUsd = exp.currency === 'USD' ? Number(exp.amount) : convertVEStoUSD(Number(exp.amount), rate);
+      const amtVes = exp.currency === 'VES' ? Number(exp.amount) : convertUSDtoVES(Number(exp.amount), rate);
+      return {
+        'Nombre': exp.name,
+        'Categoría': exp.category,
+        'Tipo': exp.type === 'FIJO' ? 'Fijo' : 'Variable',
+        'Descripción': exp.description,
+        'Moneda': exp.currency,
+        'Monto': Math.round((Number(exp.amount) || 0) * 100) / 100,
+        'Tasa': rate,
+        'Monto USD': Math.round(amtUsd * 100) / 100,
+        'Monto VES': Math.round(amtVes * 100) / 100,
+        'Vencimiento': exp.due_date,
+        'Periodicidad': exp.type === 'FIJO' ? exp.frequency || '' : '',
+        'Estado': exp.status,
+        'Último pago': exp.last_payment_date || '',
+        'Notas': exp.notes || ''
+      };
+    });
+    const ws = createWorksheetWithBusinessHeader('Gastos', rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Gastos');
+    XLSX.writeFile(wb, `Gastos_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    showToast('Archivo Excel de gastos generado.');
+  };
+
+  const handlePrintExpensesPdf = () => {
+    setIsExportMenuOpen(false);
+    if (filteredExpenses.length === 0) {
+      showToast('No hay gastos para imprimir.', 'info');
+      return;
+    }
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('Permite las ventanas emergentes para imprimir.', 'info');
+      return;
+    }
+
+    const rows = filteredExpenses.map((exp) => {
+      const rate = exp.exchange_rate || activeRate;
+      const amtUsd = exp.currency === 'USD' ? Number(exp.amount) : convertVEStoUSD(Number(exp.amount), rate);
+      return `
+        <tr>
+          <td><strong>${escapePrintHtml(exp.name)}</strong><div class="muted">${escapePrintHtml(exp.description)}</div></td>
+          <td>${escapePrintHtml(exp.category)}</td>
+          <td>${exp.type === 'FIJO' ? 'Fijo' : 'Variable'}${exp.type === 'FIJO' && exp.frequency ? `<div class="muted">${escapePrintHtml(exp.frequency)}</div>` : ''}</td>
+          <td class="num">${exp.currency === 'USD' ? '$' : 'Bs.'} ${(Number(exp.amount) || 0).toFixed(2)}<div class="muted">$ ${amtUsd.toFixed(2)}</div></td>
+          <td>${escapePrintHtml(exp.due_date)}</td>
+          <td><span class="badge">${escapePrintHtml(exp.status)}</span></td>
+        </tr>`;
+    }).join('');
+
+    const htmlContent = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Reporte de Gastos</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 25px; margin: 0; background: #fff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; vertical-align: top; }
+    th { background: #4b5563; color: #fff; font-weight: 700; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .num { text-align: right; white-space: nowrap; }
+    .muted { color: #64748b; font-size: 10.5px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #3730a3; font-size: 10.5px; font-weight: 700; }
+    .summary { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 12px; font-size: 12px; }
+    .summary b { color: #0f172a; }
+    @media print { body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  </style>
+</head>
+<body>
+  ${getReportHeaderHtml('Reporte de Gastos', `Generado el ${new Date().toLocaleString('es-VE')} · ${filteredExpenses.length} registros`)}
+  <div class="summary">
+    <span>Total USD: <b>$ ${metrics.totalUsd.toFixed(2)}</b></span>
+    <span>Fijos (${metrics.fixedCount}): <b>$ ${metrics.fixedUsd.toFixed(2)}</b></span>
+    <span>Variables (${metrics.variableCount}): <b>$ ${metrics.variableUsd.toFixed(2)}</b></span>
+  </div>
+  <table>
+    <thead>
+      <tr><th>Gasto</th><th>Categoría</th><th>Tipo</th><th class="num">Monto</th><th>Vencimiento</th><th>Estado</th></tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>
+  ${getReportFooterHtml()}
+  <script>window.onload = function () { window.print(); };</script>
+</body>
+</html>`;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    showToast('Reporte PDF listo para imprimir / descargar.');
   };
 
   // Guardar una categoría propia en Supabase con su clasificación contable
@@ -713,6 +864,47 @@ grant all on table public.expense_payments to anon, authenticated;
         </div>
 
         <div className="actions" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ position: 'relative' }}>
+            <Button
+              variant="secondary"
+              onClick={() => setIsExportMenuOpen((prev) => !prev)}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}
+              aria-haspopup="menu"
+              aria-expanded={isExportMenuOpen}
+            >
+              <FileDown size={16} /> Exportar <ChevronDown size={14} />
+            </Button>
+            {isExportMenuOpen && (
+              <>
+                <div
+                  style={{ position: 'fixed', inset: 0, zIndex: 70 }}
+                  onClick={() => setIsExportMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    zIndex: 80,
+                    minWidth: 200,
+                    padding: 6,
+                    background: '#fff',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    boxShadow: 'var(--shadow-modal)'
+                  }}
+                >
+                  <button type="button" role="menuitem" onClick={handleExportExpensesExcel} style={exportMenuItemStyle}>
+                    <FileText size={14} /> Archivo Excel
+                  </button>
+                  <button type="button" role="menuitem" onClick={handlePrintExpensesPdf} style={exportMenuItemStyle}>
+                    <Printer size={14} /> Imprimir PDF
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <Button
             variant="primary"
             onClick={() => handleOpenCreateModal()}
@@ -2174,6 +2366,15 @@ grant all on table public.expense_payments to anon, authenticated;
           </div>
         </div>
       )}
+
+      <OperationReceiptModal
+        receipt={receiptVoucher}
+        warning={receiptWarning}
+        onClose={() => {
+          setReceiptVoucher(null);
+          setReceiptWarning(null);
+        }}
+      />
     </div>
   );
 }

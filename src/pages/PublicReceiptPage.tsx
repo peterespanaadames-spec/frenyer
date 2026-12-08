@@ -6,6 +6,7 @@ import type { ReceiptFormat } from '../lib/receiptPrint';
 import {
   getOperationReceiptQrDataUrl,
   operationReceiptLabel,
+  operationReceiptPartyLabel,
   printOperationReceipt
 } from '../lib/operationReceiptPrint';
 import type { OperationReceiptRow } from '../lib/operationReceiptPrint';
@@ -131,7 +132,7 @@ export function PublicReceiptPage() {
   };
 
   const business = receipt?.snapshot?.business || {};
-  const partyLabel = receipt?.party_type === 'PROVEEDOR' ? 'Proveedor' : 'Cliente';
+  const partyLabel = operationReceiptPartyLabel(receipt?.party_type);
 
   return (
     <main

@@ -5,7 +5,8 @@ import { OperationReceiptModal } from '../../../components/receipts/OperationRec
 import {
   OPERATION_RECEIPT_TITLES,
   buildOperationReceiptShareText,
-  getOperationReceiptSharePhone
+  getOperationReceiptSharePhone,
+  operationReceiptPartyLabel
 } from '../../../lib/operationReceiptPrint';
 import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import './OperationReceiptsPage.css';
@@ -17,7 +18,9 @@ const TYPE_OPTIONS = [
   { value: 'ANTICIPO_CLIENTE', label: 'Anticipos de clientes' },
   { value: 'APLICACION_ANTICIPO', label: 'Aplicaciones de anticipo' },
   { value: 'DEVOLUCION_ANTICIPO', label: 'Devoluciones de anticipo' },
-  { value: 'ANULACION_ANTICIPO', label: 'Anulaciones de anticipo' }
+  { value: 'ANULACION_ANTICIPO', label: 'Anulaciones de anticipo' },
+  { value: 'GASTO', label: 'Gastos registrados' },
+  { value: 'PAGO_GASTO', label: 'Pagos de gastos' }
 ];
 
 const usd = (value: number) => `$${(Number(value) || 0).toFixed(2)}`;
@@ -156,7 +159,7 @@ export function OperationReceiptsPage() {
               </div>
 
               <p className="opr-card-party">
-                {receipt.party_name || 'Sin nombre'} · {receipt.party_type === 'PROVEEDOR' ? 'Proveedor' : 'Cliente'}
+                {receipt.party_name || 'Sin nombre'} · {operationReceiptPartyLabel(receipt.party_type)}
               </p>
 
               <div className="opr-card-meta">
