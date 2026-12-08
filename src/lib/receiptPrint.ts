@@ -28,6 +28,16 @@ export interface ReceiptData {
   docType: string;
   docNumber: string;
   date: string;
+  /** Fecha/hora ISO de emisión (si falta se usa `date`). */
+  issuedAt?: string;
+  /** Fecha/hora ISO de asignación del número (si falta se usa la de emisión). */
+  assignedAt?: string;
+  /** Condición de pago: CONTADO / CREDITO. */
+  paymentCondition?: string;
+  /** Moneda del documento (por defecto bimonetaria). */
+  currencyLabel?: string;
+  /** Número de control fiscal de la factura ("00-0000000"). */
+  controlNumber?: string;
   status?: string;
   clientName: string;
   clientDoc?: string;
@@ -69,6 +79,35 @@ const escapeHtml = (value: unknown): string =>
 
 const usd = (value: number): string => `$${(Number(value) || 0).toFixed(2)}`;
 const ves = (value: number): string => `Bs. ${(Number(value) || 0).toFixed(2)}`;
+
+/** Etiqueta del documento según su tipo (factura, nota de entrega…). */
+const receiptDocLabel = (docType: string): string =>
+  docType === 'NOTA'
+    ? 'Nota de Entrega'
+    : docType === 'COTIZACION'
+      ? 'Cotización'
+      : docType === 'ESPERA'
+        ? 'Comprobante'
+        : 'Factura';
+
+const receiptDateLabel = (value?: string | null): string => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const receiptTimeLabel = (value?: string | null): string => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('es-VE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true
+  });
+};
 
 export const getSaleVerificationUrl = (saleId?: string): string => {
   if (!saleId) return '';
@@ -206,10 +245,22 @@ function buildIntegrityHtml(data: ReceiptData, qrDataUrl: string | null, qrSize:
   const hash = data.integrityHash || '';
   const shortHash = hash ? `${hash.slice(0, 24)}…` : '';
 
+  const docLabel = receiptDocLabel(data.docType);
+  const issuedDate = data.issuedAt ? receiptDateLabel(data.issuedAt) : (data.date || '');
+  const issuedTime = data.issuedAt ? receiptTimeLabel(data.issuedAt) : '';
+  const assignedDate = receiptDateLabel(data.assignedAt || data.issuedAt) || issuedDate;
+  const condition = String(data.paymentCondition || 'CONTADO').toUpperCase();
+  const currency = data.currencyLabel || 'Bs. / USD';
+
   const meta = [
-    data.chainSeq ? `<div class="tiny">Registro encadenado N.º ${data.chainSeq}${data.previousHash ? ` · eslabón ${data.previousHash.slice(0, 12)}…` : ' · primer registro de la cadena'}</div>` : '',
-    hash ? `<div class="tiny hash">Sello Digital: ${escapeHtml(shortHash)}</div>` : '',
-    url ? `<div class="tiny">Verifique en: ${escapeHtml(url)}</div>` : ''
+    `<div class="tiny"><b>${escapeHtml(docLabel)}</b> Nº de Documento: ${escapeHtml(data.docNumber)}</div>`,
+    data.controlNumber ? `<div class="tiny">Nro. de Control: ${escapeHtml(data.controlNumber)}</div>` : '',
+    `<div class="tiny">Fecha de Emisión: ${escapeHtml(issuedDate)}</div>`,
+    issuedTime ? `<div class="tiny">Hora de Emisión: ${escapeHtml(issuedTime)}</div>` : '',
+    `<div class="tiny">Fecha de Asignación: ${escapeHtml(assignedDate)}</div>`,
+    `<div class="tiny">Condiciones de pago: ${escapeHtml(condition)} · Moneda: ${escapeHtml(currency)}</div>`,
+    hash ? `<div class="tiny hash">Sello: ${escapeHtml(shortHash)}</div>` : '',
+    url ? `<div class="tiny">${escapeHtml(url)}</div>` : ''
   ].filter(Boolean).join('');
 
   if (!qrDataUrl && !hash) {
@@ -220,8 +271,6 @@ function buildIntegrityHtml(data: ReceiptData, qrDataUrl: string | null, qrSize:
     <div class="integrity">
       ${qrDataUrl ? `<img class="qr" src="${qrDataUrl}" alt="QR de verificación" width="${qrSize}" height="${qrSize}" />` : ''}
       <div class="integrity-text">
-        <div class="integrity-title">Comprobante verificable</div>
-        <div class="tiny">Escanee el código QR para validar el sello digital y el encadenamiento.</div>
         ${meta}
       </div>
     </div>`;

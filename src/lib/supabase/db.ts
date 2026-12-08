@@ -917,7 +917,7 @@ export async function recordSaleInSupabase(
   sale: DbSale,
   items: DbSaleItem[],
   payments: Array<{ method: string; amount_usd: number; amount_ves: number; exchange_rate: number; bank_account_id?: string | null; reference?: string | null }>
-): Promise<{ success: boolean; saleId?: string; integrityHash?: string | null; previousHash?: string | null; chainSeq?: number | null; error?: string }> {
+): Promise<{ success: boolean; saleId?: string; controlNumber?: string | null; integrityHash?: string | null; previousHash?: string | null; chainSeq?: number | null; error?: string }> {
   try {
     const organizationId = sale.organization_id || await getActiveOrgId();
     if (!organizationId) {
@@ -951,6 +951,7 @@ export async function recordSaleInSupabase(
     return {
       success: true,
       saleId: json.saleId,
+      controlNumber: json.controlNumber ?? null,
       integrityHash: json.integrityHash ?? null,
       previousHash: json.previousHash ?? null,
       chainSeq: json.chainSeq ?? null

@@ -6842,6 +6842,27 @@ async function getSaleChainHead(
   return { ok: true, seq: Number(row?.hash_seq) || 0, hash: row?.integrity_hash || null };
 }
 
+/**
+ * Siguiente número de control fiscal de factura: "00-0000000".
+ * Se calcula sobre el máximo ya guardado de la organización; la restricción
+ * única (organization_id, control_number) cubre emisiones simultáneas y el
+ * flujo de venta reintenta pidiendo el siguiente.
+ */
+async function getNextSaleControlNumber(
+  res: AuthenticatedResponse,
+  organizationId: string
+): Promise<{ ok: boolean; value: string | null; error?: string }> {
+  const result = await authenticatedSupabaseRestRequest(
+    res,
+    `sales?select=control_number&organization_id=eq.${encodeURIComponent(organizationId)}&control_number=not.is.null&order=control_number.desc&limit=1`
+  );
+  if (result.error) return { ok: false, value: null, error: result.error };
+  const row = Array.isArray(result.data) ? result.data[0] : null;
+  const match = String(row?.control_number || '').match(/^(\d{2})-(\d{7})$/);
+  const last = match ? parseInt(match[2], 10) : 0;
+  return { ok: true, value: `00-${String(last + 1).padStart(7, '0')}` };
+}
+
 app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
   try {
     if (!res.locals?.supabaseContext) {
@@ -6937,6 +6958,18 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     let saleIntegrityHash: string | null = null;
     let salePreviousHash: string | null = null;
     let saleChainSeq: number | null = null;
+    let saleControlNumber: string | null = null;
+
+    // Número de control fiscal "00-0000000" (solo facturas). Sin la migración
+    // 0047 la venta se registra igual, sin control.
+    if ((cleanSale.doc_type || 'FACTURA') === 'FACTURA' && saleOrgId) {
+      const controlHead = await getNextSaleControlNumber(res, saleOrgId);
+      if (controlHead.ok) {
+        saleControlNumber = controlHead.value;
+      } else if (/column|does not exist|schema cache/i.test(String(controlHead.error))) {
+        warnings.push('Migración 0047 pendiente: la factura se registró sin número de control.');
+      }
+    }
 
     const chainHead = saleOrgId
       ? await getSaleChainHead(res, saleOrgId)
@@ -6953,6 +6986,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
         );
         saleIns = await insertSaleRow({
           ...cleanSale,
+          ...(saleControlNumber ? { control_number: saleControlNumber } : {}),
           hash_seq: seq,
           previous_hash: previousHash,
           integrity_hash: integrityHash
@@ -6966,6 +7000,11 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
         // Emisión simultánea: la secuencia quedó tomada. Se reintenta con la
         // cabecera de cadena más reciente.
         if (!/duplicate|unique|23505/i.test(String(saleIns.error))) break;
+        // Si chocó el número de control, se pide el siguiente.
+        if (/control_number/i.test(String(saleIns.error)) && saleOrgId) {
+          const nextControl = await getNextSaleControlNumber(res, saleOrgId);
+          if (nextControl.ok) saleControlNumber = nextControl.value;
+        }
         head = await getSaleChainHead(res, saleOrgId);
         if (!head.ok) break;
       }
@@ -6973,7 +7012,10 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       if (/column|does not exist|schema cache/i.test(String(chainHead.error))) {
         warnings.push('Migración 0042 pendiente: la venta se registró sin sello de integridad ni QR verificable.');
       }
-      saleIns = await insertSaleRow(cleanSale);
+      saleIns = await insertSaleRow({
+        ...cleanSale,
+        ...(saleControlNumber ? { control_number: saleControlNumber } : {})
+      });
     }
 
     // Compatibilidad mientras no se apliquen las migraciones 0041/0042: si la
@@ -6986,11 +7028,13 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       delete legacySale.hash_seq;
       delete legacySale.previous_hash;
       delete legacySale.integrity_hash;
+      delete legacySale.control_number;
       warnings.push('La base de datos no tiene las columnas de descuento/cargo o de sello de integridad (migraciones 0041/0042 pendientes). La venta se registró sin ese detalle.');
       saleIns = await insertSaleRow(legacySale);
       saleIntegrityHash = null;
       salePreviousHash = null;
       saleChainSeq = null;
+      saleControlNumber = null;
     }
     if (!saleIns || saleIns.error || !saleIns.data) {
       return res.status(200).json({ success: false, error: saleIns?.error || 'Supabase no devolvió la venta registrada.' });
@@ -7187,6 +7231,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     return res.json({
       success: true,
       saleId,
+      controlNumber: saleControlNumber,
       integrityHash: saleIntegrityHash,
       previousHash: salePreviousHash,
       chainSeq: saleChainSeq,

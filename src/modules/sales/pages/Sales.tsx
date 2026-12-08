@@ -455,6 +455,11 @@ export function Sales() {
     taxUSD?: number;
     igtfUSD?: number;
     saleId?: string;
+    controlNumber?: string;
+    paymentCondition?: string;
+    currencyLabel?: string;
+    issuedAt?: string;
+    assignedAt?: string;
     integrityHash?: string;
     previousHash?: string;
     chainSeq?: number | null;
@@ -1389,6 +1394,11 @@ export function Sales() {
         taxUSD: taxAmountUSD,
         igtfUSD: igtfAmountUSD,
         saleId: saleResult.saleId,
+        controlNumber: saleResult.controlNumber ?? undefined,
+        paymentCondition: paymentType,
+        currencyLabel: 'Bs. / USD',
+        issuedAt: new Date().toISOString(),
+        assignedAt: new Date().toISOString(),
         integrityHash: saleResult.integrityHash ?? undefined,
         previousHash: saleResult.previousHash ?? undefined,
         chainSeq: saleResult.chainSeq ?? null,

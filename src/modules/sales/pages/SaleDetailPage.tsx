@@ -62,6 +62,8 @@ interface SaleFullDetail {
   integrity_hash?: string;
   previous_hash?: string;
   hash_seq?: number | null;
+  /** Número de control fiscal (migración 0047). */
+  control_number?: string;
 }
 
 interface SaleDetailPageProps {
@@ -179,6 +181,7 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
           integrity_hash: saleData.integrity_hash || '',
           previous_hash: saleData.previous_hash || '',
           hash_seq: saleData.hash_seq == null ? null : Number(saleData.hash_seq),
+          control_number: (saleData as any).control_number || '',
           total_usd: Number(saleData.total_usd) || 0,
           total_ves: Number(saleData.total_ves) || (Number(saleData.total_usd || 0) * Number(saleData.exchange_rate || 1)),
           notes: saleData.notes || '',
@@ -282,6 +285,11 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
           docType: data.doc_type,
           docNumber: displayDocNum,
           date: new Date(data.created_at).toLocaleString('es-VE'),
+          issuedAt: data.created_at,
+          assignedAt: data.created_at,
+          paymentCondition: data.payment_type,
+          currencyLabel: 'Bs. / USD',
+          controlNumber: data.control_number || undefined,
           status: data.status,
           clientName: data.customer_name || 'Consumidor Final',
           clientDoc: data.customer_doc,

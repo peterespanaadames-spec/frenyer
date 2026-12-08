@@ -63,6 +63,8 @@ interface SaleDetail {
   integrity_hash?: string;
   previous_hash?: string;
   hash_seq?: number | null;
+  payment_type?: string;
+  control_number?: string;
   items: SaleItemDetail[];
   payments: PaymentRecordDetail[];
 }
@@ -109,6 +111,20 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
 
          const saleData = saleRes.data;
          const bankAccounts = bankRes.data;
+
+         // Número de control fiscal: consulta aparte para no romper el modal si
+         // la migración 0047 todavía no está aplicada.
+         let controlNumber = '';
+         try {
+           const controlRes = await supabase
+             .from('sales')
+             .select('control_number')
+             .eq('id', saleId)
+             .maybeSingle();
+           if (!controlRes.error) controlNumber = (controlRes.data as any)?.control_number || '';
+         } catch {
+           controlNumber = '';
+         }
 
          if (saleData && isMounted) {
            const cust = (saleData as any).customers;
@@ -185,6 +201,8 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
              integrity_hash: (saleData as any).integrity_hash || '',
              previous_hash: (saleData as any).previous_hash || '',
              hash_seq: (saleData as any).hash_seq == null ? null : Number((saleData as any).hash_seq),
+             payment_type: (saleData as any).payment_type || '',
+             control_number: controlNumber,
              items,
              payments
            });
@@ -299,6 +317,11 @@ export function SaleDetailModal({ isOpen, onClose, saleId }: { isOpen: boolean; 
           docType: data.doc_type,
           docNumber: displayDocNum,
           date: new Date(data.created_at).toLocaleString('es-VE'),
+          issuedAt: data.created_at,
+          assignedAt: data.created_at,
+          paymentCondition: data.payment_type,
+          currencyLabel: 'Bs. / USD',
+          controlNumber: data.control_number || undefined,
           status: data.status,
           clientName: data.customer_name || 'Consumidor Final',
           clientDoc: data.customer_doc,
