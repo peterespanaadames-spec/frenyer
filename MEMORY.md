@@ -130,9 +130,14 @@
 - **Pestaña Anticipos y reimpresión del historial (2026-12-07)**: `AccountsReport.tsx` tiene una cuarta pestaña «Anticipos» (KPIs a favor/recibido/aplicado/devuelto, tabla con pendiente USD/Bs, búsqueda y export Excel) que consume `/api/customer-advances`. En el historial de anticipos cada movimiento tiene un botón de impresión: abre el comprobante guardado (coincidencia por tipo, monto y fecha) o, si es anterior a 0043, un recibo generado desde el historial con el folio del anticipo; `OperationReceiptModal` oculta «Copiar enlace» y «Abrir versión digital» cuando no hay URL pública. Estilos móviles nuevos en `globals.css` (`.acc-advances-table`, `.adv-history-print`). Build OK, lint limpio, 13/13 tests; la revisión visual móvil queda pendiente por falta de sesión de prueba.
 - **Cobro de CxC con anticipo e impresión por orden (2026-12-08)**: en `Accounts.tsx`, el modal «Registrar Cobro» permite elegir «Cuenta bancaria» o «Anticipo del cliente»; esta segunda opción solo aparece si el cliente de la orden tiene anticipos con saldo (coincidencia por `customer_id` o nombre normalizado) y llama a `/api/customer-advances/:id/apply` (no crea movimiento bancario). El panel derecho imprime el estado de cuenta de UNA orden (datos, artículos, historial de pagos y totales) con `handlePrintOrderHistory` y HTML escapado. Build OK, lint limpio, 13/13 tests; probado solo a nivel de compilación, sin sesión para el flujo real.
 
-## Estado (2026-12-07, verificación pública con detalle)
-- **API pública `/api/verify/sale/:id`**: devuelve cliente (`customers`), productos (`sale_items`: nombre, SKU, cantidad, precio unitario y totales) y desglose fiscal (subtotal, descuento con %, IVA, IGTF, cargo adicional con motivo y totales). **Ya no expone `previousHash` ni `previousDocNumber`**: el eslabón anterior no se publica.
-- **Página `/verificar/:id`**: muestra «Productos adquiridos» (cantidad × precio unitario, total por línea), subtotal, descuento, IVA, IGTF, cargo y totales USD/Bs con la tasa aplicada. La etiqueta «Sello SHA-256» pasa a **«Sello Digital»** (también en el comprobante impreso).
-- **Verificación**: probado con las ventas `0004` (descuento 10 %, IVA y cargo) y `0005` (SIN_SELLO); build OK, lint limpio, 13/13 tests; sin desbordes a 320/375/430/768 px.
+## Estado (2026-12-08, migración e importación desde GitHub y ajuste de estilos POS)
+- **Importación GitHub (`peterespanaadames-spec/frenyer`)**: Verificada y ejecutada conforme a `github_import_migration`.
+- **Ajustes de estilo POS**: Contenedor principal ajustado a ancho 1050px, panel de carrito a 500px x 700px, y columna de catálogo a 600px según solicitud en focus-mode.
+- **Verificación**: `npm run build` y `npm run lint` completados con éxito.
+
+
+
+
+
 
 

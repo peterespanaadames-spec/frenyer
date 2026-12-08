@@ -6570,3 +6570,22 @@ button:active:not(:disabled) {
   .verify-item-main { flex-basis: 100%; }
   .verify-item-qty { flex: 1 1 auto; }
 }
+
+/* Focus-mode style adjustments requested by user */
+div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) {
+  width: 1050px !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+}
+div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div#pos-cart-panel:nth-of-type(2) {
+  width: 500px !important;
+  height: 700px !important;
+}
+div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) {
+  width: 600px !important;
+}
+div#root:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div#pos-cart-panel:nth-of-type(2) > div:nth-of-type(2) {
+  height: 500px !important;
+  max-height: 500px !important;
+}
+
