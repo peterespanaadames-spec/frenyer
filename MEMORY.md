@@ -40,7 +40,8 @@
 - **Verificación**: build OK, lint limpio, 13/13 tests; `/tienda/tienda-demo` carga 148 productos, 4 columnas en escritorio con sidebar, sin desbordes; filtros (marca, precio, stock, destacados) y «limpiar» probados.
 
 ## Estado (2026-11-29, aislamiento multi-tenant corregido)
-- **Bug 1 (dashboard datos cruzados)**: /api/dashboard/summary filtraba sale_items globalmente (sin org); ahora sale_id=in.(ventas de la org) y DEFAULT_CATALOG_PRODUCTS solo se usa si Supabase falla (error), no si la lista viene vacia. esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin membresia: crea una organizacion personal (salvo correos internos). Verificado: usuario nuevo -> stockUnits=0, topProducts=[].
+- **Bug 1 (dashboard datos cruzados)**: /api/dashboard/summary filtraba sale_items globalmente (sin org); ahora sale_id=in.(ventas de la org) y DEFAULT_CATALOG_PRODUCTS solo se usa si Supabase falla (error), no si la lista viene vacia. 
+esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin membresia: crea una organizacion personal (salvo correos internos). Verificado: usuario nuevo -> stockUnits=0, topProducts=[].
 - **Bug 2 (tienda online)**: timeout de carga subido de 8s a 30s (tiendas con muchos productos/base64 ahora cargan); ShopPage muestra «Tienda no encontrada» cuando /api/public/config/:slug devuelve 404.
 - **Remediacion Elisabeth Flores** (floresinversionescompufuturofp@gmail.com): creada org propia 7b950c73 (slug compu-repuestos-flores-inversiones) y migrados 148 productos, 58 ventas, 64 movimientos, 5 clientes, etc. desde la org por defecto. Org por defecto queda vacia. Verificado: /tienda/compu-repuestos-flores-inversiones -> 148 articulos; /tienda/tienda-demo -> 0.
 - **Verificacion**: build OK, lint limpio, 13/13 tests, test:tenant-isolation PASS. Dev server activo en http://localhost:3000.
@@ -103,6 +104,12 @@
 - **Pendiente**: emitir una venta con sesión iniciada para confirmar el sello, el encadenamiento y los tres botones de impresión (la app exige login y no hay cuenta de prueba).
 - **Error propio corregido (2026-12-07)**: editar `.tsx`/`.css` con `Set-Content` de PowerShell 5.1 reescribe el archivo como UTF-8 tras leerlo en ANSI → acentos rotos (245 líneas en `globals.css`, 19 en `SaleDetailModal.tsx`) y añade BOM. Se revirtió con la inversa CP1252 y se comprobó contra `HEAD` (diff solo con los cambios propios). **Regla permanente: usar la herramienta `edit`/`write`, nunca PowerShell, para modificar código.**
 - **Acentos rotos preexistentes reparados (2026-12-07)**: `api/server.ts` (87 líneas de mensajes en español + 2 flechas `â†’` → `→`) y `src/modules/alma/pages/Config.tsx` (6 líneas del aviso de cierre de sesión). Se aplicó la inversa CP1252 **solo** a las líneas con mojibake, aceptando el cambio únicamente si el resultado es UTF-8 válido y sin rastro de mojibake; el resto de bytes quedó intacto (diff: 89/89 y 6/6 líneas, sin BOM). Verificado: 0 mojibake en `api/` y `src/`.
+
+## Estado (2026-12-08, precios de venta y bloqueo por inactividad)
+- **Productos**: `price_wholesale_usd` («Precio al Mayor») y `price_custom_usd` («Precio Personalizado») en formulario, tabla y POS (migración `0046_products_wholesale_custom_price.sql`, entregada y **pendiente de aplicar** en Supabase). Sin la migración, el servidor guarda el producto sin esas columnas.
+- **POS**: cada línea del carrito permite alternar **Menor / Mayor / Personalizado** (este último editable). El precio elegido es el que se factura en `sale_items.unit_price_usd`.
+- **Inactividad**: `InactivityLock` bloquea a los **8 minutos** (antes 60 s); el cierre automático de sesión sigue a los 15 minutos.
+- **Cambios manuales del usuario revisados sin tocarlos**: rediseño del POS en `Sales.tsx`/`globals.css`, retiro del título de la topbar (`DashboardLayout`), notas en `MEMORY.md` y marcadores `<TOOL>_*` en `.env.example`.
 
 ## Estado (2026-12-08, POS web con más espacio en la cesta)
 - `Sales.tsx`: la lista «Productos en la venta» pasa de `maxHeight: 360` a `clamp(360px, calc(100vh - 430px), 520px)` para mostrar al menos 6 productos sin scroll en escritorio. Las reglas móviles (`≤767px`/`≤900px`, `!important`) mantienen la cesta compacta.

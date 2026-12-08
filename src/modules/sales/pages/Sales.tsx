@@ -87,11 +87,22 @@ const PAYMENT_PALETTE = {
   pill: 9999
 } as const;
 
+type PriceMode = 'menor' | 'mayor' | 'personalizado';
+
 interface CartItem {
   id: string;
   sku: string;
   name: string;
   priceUSD: number;
+  /** Precio base por menor del producto al agregarlo. */
+  priceMinor?: number;
+  /** Precio al mayor configurado (si es 0 se usa el de menor). */
+  priceWholesale?: number;
+  /** Último precio personalizado usado. */
+  priceCustom?: number;
+  /** Texto tal cual se escribe en el campo personalizado. */
+  priceCustomText?: string;
+  priceMode?: PriceMode;
   quantity: number;
   image?: string;
   stock: number;
@@ -104,6 +115,8 @@ interface PosProduct {
   name: string;
   category: string;
   priceUSD: number;
+  priceWholesaleUSD: number;
+  priceCustomUSD: number;
   stock: number;
   image?: string;
   unit?: string;
@@ -484,6 +497,8 @@ export function Sales() {
         name: p.name,
         category: p.category || 'General',
         priceUSD: Number(p.price_usd) || 0,
+        priceWholesaleUSD: Number(p.price_wholesale_usd) || 0,
+        priceCustomUSD: Number(p.price_custom_usd) || 0,
         stock: Number(p.stock) || 0,
         image: p.image_url,
         unit: p.unit || 'Unidad'
@@ -622,6 +637,10 @@ export function Sales() {
           sku: product.sku,
           name: product.name,
           priceUSD: product.priceUSD,
+          priceMinor: product.priceUSD,
+          priceWholesale: product.priceWholesaleUSD,
+          priceCustom: product.priceCustomUSD > 0 ? product.priceCustomUSD : product.priceUSD,
+          priceMode: 'menor',
           quantity: 1,
           stock: product.stock,
           unit: product.unit
@@ -740,6 +759,38 @@ export function Sales() {
     );
   };
 
+  /** Cambia la línea del carrito entre precio por menor, al mayor o personalizado. */
+  const setCartItemPriceMode = (sku: string, mode: PriceMode) => {
+    setCart(prev =>
+      prev.map(item => {
+        if (item.sku !== sku) return item;
+        const minor = Number(item.priceMinor ?? item.priceUSD) || 0;
+        const wholesale = Number(item.priceWholesale ?? minor) || 0;
+        const custom = Number(item.priceCustom ?? item.priceUSD) || 0;
+        const next = mode === 'menor' ? minor : mode === 'mayor' ? (wholesale > 0 ? wholesale : minor) : custom;
+        return {
+          ...item,
+          priceMode: mode,
+          priceUSD: Math.round(next * 100) / 100,
+          priceCustomText: mode === 'personalizado' ? String(custom) : item.priceCustomText
+        };
+      })
+    );
+  };
+
+  /** Edita el precio personalizado de una línea sin perder lo que se escribe. */
+  const setCartItemCustomPrice = (sku: string, text: string) => {
+    const parsed = parseFloat(text);
+    const value = isNaN(parsed) ? 0 : Math.max(0, Math.round(parsed * 100) / 100);
+    setCart(prev =>
+      prev.map(item =>
+        item.sku === sku
+          ? { ...item, priceMode: 'personalizado', priceCustom: value, priceCustomText: text, priceUSD: value }
+          : item
+      )
+    );
+  };
+
   const removeFromCart = (sku: string) => {
     setCart(prev => prev.filter(item => item.sku !== sku));
   };
@@ -772,6 +823,10 @@ export function Sales() {
         sku,
         name: cleanName,
         priceUSD: price,
+        priceMinor: price,
+        priceWholesale: price,
+        priceCustom: price,
+        priceMode: 'menor',
         quantity: qty,
         stock: 9999
       }
@@ -1873,6 +1928,65 @@ export function Sales() {
                           <span className="muted small pos-cart-item-unit" style={{ fontSize: 11, fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
                             ${item.priceUSD.toFixed(2)} c/u · Disp: {isFreeItem(item) ? 'Libre' : item.stock}
                           </span>
+
+                          {/* Tipo de precio: por menor, al mayor o personalizado editable */}
+                          <div className="pos-price-modes" style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
+                            {(['menor', 'mayor', 'personalizado'] as const).map(mode => {
+                              const isActive = (item.priceMode || 'menor') === mode;
+                              const isDisabled = mode === 'mayor' && !(Number(item.priceWholesale) > 0);
+                              return (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  disabled={isDisabled}
+                                  onClick={() => setCartItemPriceMode(item.sku, mode)}
+                                  title={
+                                    mode === 'mayor'
+                                      ? isDisabled
+                                        ? 'Sin precio al mayor configurado para este producto'
+                                        : 'Aplicar precio al mayor'
+                                      : mode === 'personalizado'
+                                        ? 'Escribir un precio personalizado'
+                                        : 'Aplicar precio por menor'
+                                  }
+                                  style={{
+                                    padding: '2px 7px',
+                                    borderRadius: 6,
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    cursor: isDisabled ? 'not-allowed' : 'pointer',
+                                    border: isActive ? '1px solid #2D2E32' : '1px solid #e2e8f0',
+                                    background: isActive ? '#2D2E32' : '#fff',
+                                    color: isDisabled ? '#cbd5e1' : isActive ? '#fff' : '#64748b'
+                                  }}
+                                >
+                                  {mode === 'menor' ? 'Menor' : mode === 'mayor' ? 'Mayor' : 'Personalizado'}
+                                </button>
+                              );
+                            })}
+                            {item.priceMode === 'personalizado' && (
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="pos-custom-price-input"
+                                value={item.priceCustomText ?? String(item.priceCustom ?? item.priceUSD)}
+                                onChange={(e) => setCartItemCustomPrice(item.sku, e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label="Precio personalizado"
+                                style={{
+                                  width: 78,
+                                  height: 24,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: '0 6px',
+                                  border: '1px solid #cbd5e1',
+                                  borderRadius: 6,
+                                  outline: 'none'
+                                }}
+                              />
+                            )}
+                          </div>
                         </div>
 
                         {/* Stepper & Price */}

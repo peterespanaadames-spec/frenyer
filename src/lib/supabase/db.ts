@@ -70,6 +70,8 @@ export interface DbProduct {
   brand?: string;
   cost_usd: number;
   price_usd: number;
+  price_wholesale_usd?: number;
+  price_custom_usd?: number;
   stock: number;
   min_stock: number;
   unit: string;
@@ -640,7 +642,7 @@ export async function fetchProductsFromSupabase(): Promise<DbProduct[]> {
     const orgId = await getActiveOrgId();
     let prodQuery = supabase
       .from('products')
-      .select('id, sku, name, description, price_usd, cost_usd, stock, min_stock, category, organization_id, created_at, unit, status')
+      .select('*')
       .order('name', { ascending: true });
     if (orgId) { prodQuery = prodQuery.eq('organization_id', orgId); }
     const { data, error } = await prodQuery;

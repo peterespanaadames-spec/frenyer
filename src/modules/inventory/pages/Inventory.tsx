@@ -62,6 +62,8 @@ interface Product {
   currency: string;
   cost: number;
   price: number;
+  priceWholesale: number;
+  priceCustom: number;
   iva: string;
   stock: number;
   minStock: number;
@@ -110,6 +112,8 @@ export function Inventory() {
         currency: 'Dólar (USD)',
         cost: Number(p.cost_usd) || 0,
         price: Number(p.price_usd) || 0,
+        priceWholesale: Number(p.price_wholesale_usd) || 0,
+        priceCustom: Number(p.price_custom_usd) || 0,
         iva: 'General (16%)',
         stock: Number(p.stock) || 0,
         minStock: Number(p.min_stock) || 0,
@@ -327,6 +331,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
   const [newCurrency, setNewCurrency] = useState('Bolívar (VES)');
   const [newCost, setNewCost] = useState('0');
   const [newPrice, setNewPrice] = useState('0');
+  const [newPriceWholesale, setNewPriceWholesale] = useState('0');
+  const [newPriceCustom, setNewPriceCustom] = useState('0');
   const [newIva, setNewIva] = useState('General (16%)');
   const [newStock, setNewStock] = useState('3');
   const [newMinStock, setNewMinStock] = useState('3');
@@ -465,6 +471,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewCurrency('Dólar (USD)');
     setNewCost('0');
     setNewPrice('0');
+    setNewPriceWholesale('0');
+    setNewPriceCustom('0');
     setNewIva('General (16%)');
     setNewStock('3');
     setNewMinStock('3');
@@ -488,6 +496,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewCurrency(p.currency);
     setNewCost(p.cost.toString());
     setNewPrice(p.price.toString());
+    setNewPriceWholesale((p.priceWholesale || 0).toString());
+    setNewPriceCustom((p.priceCustom || 0).toString());
     setNewIva(p.iva);
     setNewStock(p.stock.toString());
     setNewMinStock(p.minStock.toString());
@@ -535,6 +545,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       unit: newUnit || 'Unidad',
       cost_usd: parseFloat(newCost) || 0,
       price_usd: parseFloat(newPrice) || 0,
+      price_wholesale_usd: parseFloat(newPriceWholesale) || 0,
+      price_custom_usd: parseFloat(newPriceCustom) || 0,
       // Kilogramo/Metro admiten existencia con decimales (ej. 1.25 kg)
       stock: isDecimalUnit(newUnit) ? parseQuantityInput(newStock) : (parseInt(newStock) || 0),
       min_stock: isDecimalUnit(newUnit) ? parseQuantityInput(newMinStock) : (parseInt(newMinStock) || 0),
@@ -1074,6 +1086,12 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   <td className="num inv-col-more">
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
                       <b style={{ color: 'var(--text)' }}>USD {p.price.toFixed(2)}</b>
+                      {p.priceWholesale > 0 && (
+                        <span className="muted small" style={{ fontSize: 10 }}>Mayor: ${p.priceWholesale.toFixed(2)}</span>
+                      )}
+                      {p.priceCustom > 0 && (
+                        <span className="muted small" style={{ fontSize: 10 }}>Pers.: ${p.priceCustom.toFixed(2)}</span>
+                      )}
                       <span className="muted small" style={{ fontSize: 10, color: '#15803D', fontWeight: 600 }}>
                         ≈ {formatVES(convertUSDtoVES(p.price, activeExchangeRate))}
                       </span>
@@ -1636,6 +1654,47 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   />
                   <span className="muted small" style={{ color: '#15803D', fontSize: 10, marginTop: 3, display: 'block', fontWeight: 600 }}>
                     ≈ {formatVES(convertUSDtoVES(parseFloat(newPrice) || 0, activeExchangeRate))}
+                  </span>
+                </div>
+              </div>
+
+              {/* Row 4b: Precio al mayor y precio personalizado */}
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div className="field">
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'block' }}>
+                    Precio al Mayor ($ USD)
+                  </label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    style={{ height: 38, fontSize: 13 }}
+                    value={newPriceWholesale}
+                    onChange={(e) => setNewPriceWholesale(e.target.value)}
+                    placeholder="0.00"
+                  />
+                  <span className="muted small" style={{ color: '#15803D', fontSize: 10, marginTop: 3, display: 'block' }}>
+                    ≈ {formatVES(convertUSDtoVES(parseFloat(newPriceWholesale) || 0, activeExchangeRate))}
+                  </span>
+                </div>
+
+                <div className="field">
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'block' }}>
+                    Precio Personalizado ($ USD)
+                  </label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    style={{ height: 38, fontSize: 13 }}
+                    value={newPriceCustom}
+                    onChange={(e) => setNewPriceCustom(e.target.value)}
+                    placeholder="0.00"
+                  />
+                  <span className="muted small" style={{ color: '#15803D', fontSize: 10, marginTop: 3, display: 'block' }}>
+                    ≈ {formatVES(convertUSDtoVES(parseFloat(newPriceCustom) || 0, activeExchangeRate))}
                   </span>
                 </div>
               </div>

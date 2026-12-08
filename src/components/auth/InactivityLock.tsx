@@ -4,7 +4,7 @@ import { Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { setInactivityLocked } from '../../lib/supabase/api';
 
-const IDLE_LOCK_MS = 60_000;
+const IDLE_LOCK_MS = 8 * 60_000;
 const IDLE_LOGOUT_MS = 15 * 60_000;
 const ACTIVITY_THROTTLE_MS = 1_000;
 
