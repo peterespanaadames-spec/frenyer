@@ -9190,7 +9190,7 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
         : Promise.resolve({ error: null, data: [] as any[] }),
       authenticatedSupabaseRestRequest(
         res,
-        `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate,created_at,due_date`
+        `expenses?organization_id=eq.${encodeURIComponent(orgId)}&select=amount,currency,exchange_rate,created_at,due_date,status,name,category`
       ).catch(() => ({ error: 'err', data: null })),
       fetchReconciledAccountsReceivable(orgId).catch(() => []),
       fetchReconciledAccountsPayable(orgId).catch(() => [])
@@ -9320,10 +9320,45 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
     );
 
     const filteredPayables = (allPayables || []).filter(isDueSoonOrThisMonth);
-    const payableDue = filteredPayables.reduce(
-      (acc: number, p: any) => acc + Math.max(0, Number(p.balance_usd ?? p.remaining_amount ?? 0)),
-      0
-    );
+
+    // Los gastos pendientes también son compromisos de pago: se suman a la
+    // misma tarjeta cuando vencen en 21 días o menos (o ya vencieron).
+    const pendingExpenses = expenses
+      .filter((e: any) => isDueSoonOrThisMonth(e))
+      .map((e: any) => {
+        const rate = Number(e.exchange_rate) || activeRate || 1;
+        const amountUsd = String(e.currency || 'USD').toUpperCase() === 'VES'
+          ? roundMoney((Number(e.amount) || 0) / rate)
+          : roundMoney(Number(e.amount) || 0);
+        return {
+          id: e.id,
+          kind: 'GASTO',
+          supplier_name: e.name || 'Gasto',
+          doc_number: e.category || null,
+          balance_usd: amountUsd,
+          due_date: e.due_date || null,
+          status: e.status || 'PENDIENTE'
+        };
+      });
+
+    const payableEntries = [
+      ...filteredPayables.map((p: any) => ({
+        id: p.id,
+        kind: 'CXP',
+        supplier_name: p.supplier_name || p.suppliers?.name || p.name || 'Proveedor',
+        doc_number: p.doc_number || null,
+        balance_usd: Math.max(0, Number(p.balance_usd ?? p.remaining_amount ?? 0)),
+        due_date: p.due_date || null,
+        status: p.status || null
+      })),
+      ...pendingExpenses
+    ].sort((a: any, b: any) => {
+      const da = a.due_date ? new Date(a.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+      const db = b.due_date ? new Date(b.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+      return da - db;
+    });
+
+    const payableDue = payableEntries.reduce((acc: number, p: any) => acc + p.balance_usd, 0);
 
     return res.json({
       success: true,
@@ -9334,8 +9369,8 @@ app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
         receivableDueCount: filteredReceivables.length,
         receivables: filteredReceivables.slice(0, 10),
         payableDueUsd: Math.round(payableDue * 100) / 100,
-        payableDueCount: filteredPayables.length,
-        payables: filteredPayables.slice(0, 10),
+        payableDueCount: payableEntries.length,
+        payables: payableEntries.slice(0, 10),
         stockUnits: productList.reduce((acc, p) => acc + Number(p.stock || 0), 0),
         lowStockProductsCount: productList.filter((p) => Number(p.stock) <= Number(p.min_stock)).length,
         topProducts,

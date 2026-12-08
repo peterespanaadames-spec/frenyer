@@ -224,14 +224,14 @@ export function Dashboard() {
               )}
             </Card>
             <Card>
-              <h3>Cuentas por Pagar Pendientes</h3>
+              <h3>Por Pagar y Gastos Pendientes</h3>
               <div className="kpi-value negative">{isLoading ? '—' : formatUSD(summary.payableDueUsd)}</div>
               <div className="muted small" style={{ fontSize: 13, marginTop: 4 }}>
                 {isLoading
                   ? 'Cargando obligaciones...'
                   : summary.payableDueCount === 0
-                  ? 'Sin cuentas por pagar pendientes'
-                  : `${summary.payableDueCount} ${summary.payableDueCount === 1 ? 'compromiso pendiente' : 'compromisos pendientes'}`}
+                  ? 'Sin cuentas por pagar ni gastos pendientes'
+                  : `${summary.payableDueCount} ${summary.payableDueCount === 1 ? 'compromiso pendiente' : 'compromisos pendientes'} (≤ 21 días o vencidos)`}
               </div>
               {!isLoading && summary.payables.length > 0 && (
                 <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -241,6 +241,17 @@ export function Dashboard() {
                       style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid #E5E7EB', fontSize: 12 }}
                     >
                       <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#1F2937' }}>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 800,
+                            textTransform: 'uppercase',
+                            color: p.kind === 'GASTO' ? '#B45309' : '#2563EB',
+                            marginRight: 5
+                          }}
+                        >
+                          {p.kind === 'GASTO' ? 'Gasto' : 'CxP'}
+                        </span>
                         {p.supplier_name || p.suppliers?.name || p.name || 'Proveedor'}
                         {p.doc_number ? ` · ${p.doc_number}` : ''}
                       </span>

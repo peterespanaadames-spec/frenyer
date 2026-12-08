@@ -32,7 +32,9 @@ import { MobileFilterSheet, MobileFilterTrigger } from '../../../components/mobi
 import { MobileEmptyState } from '../../../components/mobile/MobileEmptyState';
 import { Badge } from '../../../components/ui/Badge';
 import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import { operationReceiptLabel } from '../../../lib/operationReceiptPrint';
 import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
+import { authenticatedFetch } from '../../../lib/supabase/api';
 import * as XLSX from 'xlsx';
 import { createWorksheetWithBusinessHeader, getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
 import {
@@ -56,7 +58,7 @@ import {
   type ExpenseCategoryOption,
   type ExpenseCategoryType
 } from '../../../lib/expenses/categories';
-import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD } from '../../../lib/currency';
+import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD, formatUSD } from '../../../lib/currency';
 
 type TabFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
@@ -153,6 +155,9 @@ export function ExpensesPage() {
   // Comprobante digital de la operación (registro o pago del gasto)
   const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
   const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
+  // Selector de comprobantes cuando un gasto tiene más de uno
+  const [expenseReceiptsModal, setExpenseReceiptsModal] = useState<{ expense: DbExpense; receipts: OperationReceiptRow[] } | null>(null);
+  const [isLoadingExpenseReceipts, setIsLoadingExpenseReceipts] = useState(false);
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
@@ -572,6 +577,38 @@ export function ExpensesPage() {
       showToast(err?.message || 'Error procesando pago.', 'error');
     } finally {
       setPayIsSubmitting(false);
+    }
+  };
+
+  // Ver / imprimir los comprobantes de un gasto (registro y pagos)
+  const handleOpenExpenseReceipts = async (exp: DbExpense) => {
+    setIsLoadingExpenseReceipts(true);
+    try {
+      const res = await authenticatedFetch(`/api/receipts?operation_id=${encodeURIComponent(exp.id)}&limit=50`);
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json?.code === 'MIGRATION_PENDING') {
+        showToast(json?.error || 'Falta aplicar la migración de comprobantes.', 'info');
+        return;
+      }
+      if (!json?.success) {
+        showToast(json?.error || 'No se pudieron consultar los comprobantes.', 'error');
+        return;
+      }
+      const receipts: OperationReceiptRow[] = Array.isArray(json.data) ? json.data : [];
+      if (receipts.length === 0) {
+        showToast('Este gasto aún no tiene comprobantes emitidos.', 'info');
+        return;
+      }
+      if (receipts.length === 1) {
+        setReceiptVoucher(receipts[0]);
+        setReceiptWarning(null);
+        return;
+      }
+      setExpenseReceiptsModal({ expense: exp, receipts });
+    } catch {
+      showToast('Error consultando los comprobantes del gasto.', 'error');
+    } finally {
+      setIsLoadingExpenseReceipts(false);
     }
   };
 
@@ -1378,6 +1415,26 @@ grant all on table public.expense_payments to anon, authenticated;
                       {/* 8. Acciones */}
                       <td style={{ padding: '14px 18px', textAlign: 'center' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenExpenseReceipts(exp)}
+                            disabled={isLoadingExpenseReceipts}
+                            style={{
+                              width: 30,
+                              height: 30,
+                              borderRadius: 8,
+                              background: 'transparent',
+                              border: '1px solid var(--border)',
+                              color: 'var(--text-secondary)',
+                              display: 'grid',
+                              placeItems: 'center',
+                              cursor: isLoadingExpenseReceipts ? 'progress' : 'pointer'
+                            }}
+                            title="Ver e imprimir comprobantes de este gasto"
+                            aria-label={`Ver comprobantes de ${exp.name}`}
+                          >
+                            <Printer size={13} />
+                          </button>
                           {!isPaid ? (
                             <>
                               <button
@@ -2362,6 +2419,84 @@ grant all on table public.expense_payments to anon, authenticated;
                   Cerrar
                 </Button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selector de comprobantes de un gasto con varios recibos */}
+      {expenseReceiptsModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 2700,
+            padding: 16
+          }}
+          onClick={() => setExpenseReceiptsModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: '100%', maxWidth: 460, padding: 20, maxHeight: '85vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Comprobantes del gasto</h3>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{expenseReceiptsModal.expense.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpenseReceiptsModal(null)}
+                aria-label="Cerrar"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {expenseReceiptsModal.receipts.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => {
+                    setReceiptVoucher(r);
+                    setReceiptWarning(null);
+                    setExpenseReceiptsModal(null);
+                  }}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '10px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    background: '#fff',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <span style={{ minWidth: 0 }}>
+                    <strong style={{ display: 'block', fontSize: 13, color: 'var(--text-main)' }}>
+                      N.º {r.receipt_number}
+                    </strong>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                      {r.receipt_type === 'PAGO_GASTO' ? 'Pago de gasto' : r.receipt_type === 'GASTO' ? 'Registro de gasto' : operationReceiptLabel(r)}
+                      {' · '}
+                      {new Date(r.issued_at).toLocaleString('es-VE')}
+                    </span>
+                  </span>
+                  <span style={{ fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap', color: 'var(--text-main)' }}>
+                    {formatUSD(Number(r.amount_usd) || 0)}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         </div>
