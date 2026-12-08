@@ -23,7 +23,8 @@ import {
   ArrowRight,
   Filter,
   RefreshCw,
-  Banknote
+  Banknote,
+  Printer
 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
@@ -99,8 +100,29 @@ interface AdvanceBalances {
   total: number;
 }
 
+/** Anticipo disponible de un cliente, para cobrar una CxC sin nuevo ingreso bancario. */
+interface CustomerAdvanceOption {
+  id: string;
+  advance_number: string;
+  customer_id: string;
+  customer_name: string;
+  balance_usd: number;
+  exchange_rate: number;
+  status: string;
+  currency: string;
+}
+
 const normalizeCustomerName = (value: string) =>
   (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Escapa texto del usuario antes de inyectarlo en documentos de impresión. */
+const escapePrintHtml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 export function Accounts() {
   const [accounts, setAccounts] = useState<ReceivableRecord[]>([]);
@@ -122,6 +144,7 @@ export function Accounts() {
     setActiveSection(location.pathname.includes('anticipos') ? 'anticipos' : 'cobrar');
   }, [location.pathname]);
   const [advanceBalances, setAdvanceBalances] = useState<AdvanceBalances>({ byId: {}, byName: {}, total: 0 });
+  const [customerAdvanceOptions, setCustomerAdvanceOptions] = useState<CustomerAdvanceOption[]>([]);
 
   // Grouped vs Flat view toggle
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
@@ -171,6 +194,8 @@ export function Accounts() {
   const [payAmount, setPayAmount] = useState('');
   const [payBankId, setPayBankId] = useState('');
   const [payReference, setPayReference] = useState('');
+  const [paySource, setPaySource] = useState<'bank' | 'advance'>('bank');
+  const [payAdvanceId, setPayAdvanceId] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
   // Helper to extract clean order identifier
@@ -306,9 +331,22 @@ export function Accounts() {
             const byId: Record<string, number> = {};
             const byName: Record<string, number> = {};
             let total = 0;
+            const options: CustomerAdvanceOption[] = [];
             for (const row of advJson.data) {
               const balance = Number(row.balance_usd) || 0;
               if (row.status === 'ANULADO' || balance <= 0.005) continue;
+              if (row.id) {
+                options.push({
+                  id: row.id,
+                  advance_number: row.advance_number || 'Anticipo',
+                  customer_id: row.customer_id || '',
+                  customer_name: row.customers?.name || row.customer_name || 'Cliente',
+                  balance_usd: Math.round(balance * 100) / 100,
+                  exchange_rate: Number(row.exchange_rate) || 0,
+                  status: row.status || 'DISPONIBLE',
+                  currency: row.currency || 'USD'
+                });
+              }
               if (row.customer_id) {
                 byId[row.customer_id] = Math.round(((byId[row.customer_id] || 0) + balance) * 100) / 100;
               }
@@ -319,6 +357,7 @@ export function Accounts() {
               total = Math.round((total + balance) * 100) / 100;
             }
             setAdvanceBalances({ byId, byName, total });
+            setCustomerAdvanceOptions(options);
           }
         }
       } catch {
@@ -565,6 +604,28 @@ export function Accounts() {
   };
 
   // Handle Register Payment (Linked to Bank Accounts)
+  /** Anticipos disponibles del mismo cliente que la orden (por id o por nombre). */
+  const advancesForAccount = (account: ReceivableRecord | null): CustomerAdvanceOption[] => {
+    if (!account) return [];
+    const nameKey = normalizeCustomerName(account.customer_name);
+    return customerAdvanceOptions.filter((adv) => {
+      if (account.customer_id && adv.customer_id) return adv.customer_id === account.customer_id;
+      return normalizeCustomerName(adv.customer_name) === nameKey;
+    });
+  };
+
+  const selectedAccountAdvances = advancesForAccount(selectedAccount);
+
+  const openPayModal = (account: ReceivableRecord, amount?: number) => {
+    setSelectedAccount(account);
+    setPayAmount(amount != null ? String(amount) : '');
+    setPayBankId('');
+    setPayReference('');
+    setPaySource('bank');
+    setPayAdvanceId('');
+    setIsPayModalOpen(true);
+  };
+
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAccount) return;
@@ -577,13 +638,80 @@ export function Accounts() {
       showToast('El monto no puede superar el saldo pendiente.', 'info');
       return;
     }
-    if (!payBankId) {
+
+    // Fuente del cobro: banco (ingreso nuevo) o anticipo del mismo cliente.
+    const usingAdvance = paySource === 'advance' && selectedAccountAdvances.length > 0;
+    const chosenAdvance = usingAdvance
+      ? selectedAccountAdvances.find((a) => a.id === payAdvanceId)
+      : undefined;
+    if (usingAdvance) {
+      if (!chosenAdvance) {
+        showToast('Seleccione el anticipo a aplicar.', 'info');
+        return;
+      }
+      if (amt > chosenAdvance.balance_usd + 0.01) {
+        showToast('El monto supera el saldo disponible del anticipo.', 'info');
+        return;
+      }
+    } else if (!payBankId) {
       showToast('Seleccione una cuenta bancaria receptora.', 'info');
       return;
     }
 
     setIsSubmittingPayment(true);
     try {
+      // Cobro con anticipo: cruza el saldo a favor contra la CxC, sin banco.
+      if (usingAdvance && chosenAdvance) {
+        const applyRes = await authenticatedFetch(`/api/customer-advances/${chosenAdvance.id}/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            receivable_id: selectedAccount.id,
+            amount_usd: amt,
+            reference: payReference.trim() || undefined,
+            notes: 'Cobro de CxC desde registro de cobro'
+          })
+        });
+        const applyJson = await applyRes.json().catch(() => null);
+        if (!applyRes.ok || !applyJson?.success) {
+          showToast(applyJson?.error || 'No se pudo aplicar el anticipo.', 'info');
+          return;
+        }
+        if (applyJson?.receipt) {
+          setReceiptVoucher(applyJson.receipt as OperationReceiptRow);
+          setReceiptWarning(null);
+        } else if (applyJson?.receiptWarning) {
+          setReceiptWarning(String(applyJson.receiptWarning));
+        }
+
+        const newPaid = Math.round((selectedAccount.paid_amount + amt) * 100) / 100;
+        const newRemaining = Math.max(0, Math.round((selectedAccount.total_amount - newPaid) * 100) / 100);
+        setSelectedAccount({
+          ...selectedAccount,
+          paid_amount: newPaid,
+          remaining_amount: newRemaining,
+          status: newRemaining <= 0.01 ? 'Pagada' : 'Parcial',
+          payments_history: [
+            {
+              date: new Date().toISOString().slice(0, 10),
+              amount: amt,
+              bank_name: `Anticipo ${chosenAdvance.advance_number}`,
+              ref: payReference.trim() || chosenAdvance.advance_number
+            },
+            ...(selectedAccount.payments_history || [])
+          ]
+        });
+
+        showToast(`Cobro de $${amt.toFixed(2)} aplicado al anticipo ${chosenAdvance.advance_number}.`);
+        setIsPayModalOpen(false);
+        setPayAmount('');
+        setPayReference('');
+        setPayAdvanceId('');
+        setPaySource('bank');
+        await loadData();
+        return;
+      }
+
       const targetBank = bankAccounts.find(b => b.id === payBankId);
       const bankName = targetBank ? `${targetBank.bank_name} (${targetBank.currency})` : 'Banco del Sistema';
 
@@ -833,6 +961,96 @@ export function Accounts() {
   };
 
   const uniqueClientNames = Array.from(new Set(accounts.map(a => a.customer_name)));
+
+  /** Imprime el estado de cuenta de UNA orden: datos, artículos e historial de pagos. */
+  const handlePrintOrderHistory = (account: ReceivableRecord) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('Permite las ventanas emergentes para imprimir el historial.', 'info');
+      return;
+    }
+
+    const history = account.payments_history || [];
+    const items = account.items || [];
+    const historyRows = history.length === 0
+      ? '<tr><td colspan="5" style="text-align:center; color:#64748b;">No se han registrado pagos para esta orden.</td></tr>'
+      : history.map((pay, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>${escapePrintHtml(pay.date)}</td>
+            <td>${escapePrintHtml(pay.bank_name || 'Caja / Banco receptor')}</td>
+            <td>${escapePrintHtml(pay.ref || 'S/R')}</td>
+            <td style="text-align:right;">$${(Number(pay.amount) || 0).toFixed(2)}</td>
+          </tr>`).join('');
+    const itemRows = items.map((it) => `
+      <tr>
+        <td>${escapePrintHtml(it.sku)}</td>
+        <td>${escapePrintHtml(it.name)}</td>
+        <td style="text-align:center;">${it.quantity}</td>
+        <td style="text-align:right;">$${(Number(it.unit_price_usd) || 0).toFixed(2)}</td>
+        <td style="text-align:right;">$${(Number(it.total_usd) || 0).toFixed(2)}</td>
+      </tr>`).join('');
+    const totalAbonado = history.reduce((sum, pay) => sum + (Number(pay.amount) || 0), 0);
+
+    const htmlContent = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Historial de la orden ${escapePrintHtml(account.doc_number)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 25px; margin: 0; background: #fff; }
+    h4 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #334155; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    th { background: #4b5563; color: #fff; font-weight: 700; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; font-size: 12px; margin-top: 10px; }
+    .summary div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed #e2e8f0; padding: 3px 0; }
+    .summary b { color: #0f172a; text-align: right; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #3730a3; font-size: 10.5px; font-weight: 700; }
+    @media print { body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  </style>
+</head>
+<body>
+  ${getReportHeaderHtml('Estado de cuenta de la orden', `${getOrderBadgeText(account.doc_number, account.concept)} · Doc ${account.doc_number}`)}
+  <div class="summary">
+    <div><span>Cliente</span><b>${escapePrintHtml(account.customer_name)}</b></div>
+    <div><span>RIF / C.I.</span><b>${escapePrintHtml(account.customer_doc || 'N/A')}</b></div>
+    <div><span>Concepto</span><b>${escapePrintHtml(account.concept)}</b></div>
+    <div><span>Estado</span><b><span class="badge">${escapePrintHtml(account.status)}</span></b></div>
+    <div><span>Emisión</span><b>${escapePrintHtml(account.issue_date || 'N/A')}</b></div>
+    <div><span>Vencimiento</span><b>${escapePrintHtml(account.due_date || 'N/A')}</b></div>
+    <div><span>Total de la orden</span><b>$${account.total_amount.toFixed(2)}</b></div>
+    <div><span>Abonado</span><b>$${account.paid_amount.toFixed(2)}</b></div>
+    <div><span>Saldo pendiente</span><b>$${account.remaining_amount.toFixed(2)}</b></div>
+    <div><span>Equivalente Bs.</span><b>${formatVES(account.remaining_amount * activeRate)}</b></div>
+  </div>
+  ${items.length > 0 ? `
+    <h4>Artículos facturados (${items.length})</h4>
+    <table>
+      <thead><tr><th>SKU</th><th>Artículo</th><th style="text-align:center;">Cant.</th><th style="text-align:right;">Precio</th><th style="text-align:right;">Total</th></tr></thead>
+      <tbody>${itemRows}</tbody>
+    </table>` : ''}
+  <h4>Historial de pagos (${history.length})</h4>
+  <table>
+    <thead><tr><th>#</th><th>Fecha</th><th>Banco / Método</th><th>Referencia</th><th style="text-align:right;">Monto</th></tr></thead>
+    <tbody>${historyRows}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" style="text-align:right; font-weight:700;">Total abonado</td>
+        <td style="text-align:right; font-weight:700;">$${totalAbonado.toFixed(2)}</td>
+      </tr>
+    </tfoot>
+  </table>
+  ${getReportFooterHtml(`Generado el ${new Date().toLocaleString('es-VE')}`)}
+  <script>window.onload = function () { window.print(); };</script>
+</body>
+</html>`;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    showToast('Historial de la orden listo para imprimir.');
+  };
 
   return (
     <div className="content m-root fin-cxc-root" style={{ paddingBottom: 50 }}>
@@ -1484,9 +1702,7 @@ export function Accounts() {
                                       <button
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          setSelectedAccount(order);
-                                          setPayAmount(order.remaining_amount.toString());
-                                          setIsPayModalOpen(true);
+                                          openPayModal(order, order.remaining_amount);
                                         }}
                                         style={{
                                           height: 30,
@@ -1613,11 +1829,7 @@ export function Accounts() {
                           <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                             {acc.remaining_amount > 0 ? (
                               <button
-                                onClick={() => {
-                                  setSelectedAccount(acc);
-                                  setPayAmount(acc.remaining_amount.toString());
-                                  setIsPayModalOpen(true);
-                                }}
+                                onClick={() => openPayModal(acc, acc.remaining_amount)}
                                 style={{
                                   height: 32,
                                   padding: '0 12px',
@@ -1658,6 +1870,7 @@ export function Accounts() {
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: 8,
               marginBottom: 16,
               borderBottom: '1px solid var(--border)',
@@ -1668,6 +1881,30 @@ export function Accounts() {
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
               Historial tal cual se canceló
             </h3>
+            {selectedAccount && (
+              <button
+                type="button"
+                onClick={() => handlePrintOrderHistory(selectedAccount)}
+                title="Imprimir el historial de esta orden"
+                style={{
+                  marginLeft: 'auto',
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: '#fff',
+                  color: '#334155',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5
+                }}
+              >
+                <Printer size={13} /> Imprimir
+              </button>
+            )}
           </div>
 
           {!selectedAccount ? (
@@ -1921,10 +2158,7 @@ export function Accounts() {
                 </div>
               ) : (
                 <button
-                  onClick={() => {
-                    setPayAmount(selectedAccount.remaining_amount.toString());
-                    setIsPayModalOpen(true);
-                  }}
+                  onClick={() => openPayModal(selectedAccount, selectedAccount.remaining_amount)}
                   style={{
                     height: 42,
                     width: '100%',
@@ -2460,25 +2694,98 @@ export function Accounts() {
               </div>
 
               <div className="field">
-                <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Cuenta Bancaria Receptora (Ingreso a Banco):</label>
-                <select
-                  required
-                  value={payBankId}
-                  onChange={(e) => setPayBankId(e.target.value)}
-                  className="input"
-                  style={{ height: 38, fontSize: 13, cursor: 'pointer' }}
-                >
-                  <option value="">Seleccione cuenta registrada...</option>
-                  {bankAccounts.map(b => (
-                    <option key={b.id} value={b.id}>
-                      {b.bank_name} — {b.currency} (Saldo: {b.currency === 'VES' ? formatVES(b.balance) : formatUSD(b.balance, '$ ')})
-                    </option>
-                  ))}
-                </select>
-                <span className="muted small" style={{ fontSize: 10, color: '#64748b' }}>
-                  * Al procesar el cobro, el dinero ingresará automáticamente al saldo y movimientos de la cuenta bancaria seleccionada.
-                </span>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Forma de cobro:</label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setPaySource('bank')}
+                    style={{
+                      flex: '1 1 130px',
+                      height: 36,
+                      borderRadius: 8,
+                      border: paySource === 'bank' ? 'none' : '1px solid #cbd5e1',
+                      background: paySource === 'bank' ? '#2D2E32' : '#fff',
+                      color: paySource === 'bank' ? '#fff' : '#334155',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cuenta bancaria
+                  </button>
+                  {selectedAccountAdvances.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaySource('advance');
+                        setPayAdvanceId(selectedAccountAdvances[0]?.id || '');
+                      }}
+                      style={{
+                        flex: '1 1 130px',
+                        height: 36,
+                        borderRadius: 8,
+                        border: paySource === 'advance' ? 'none' : '1px solid #cbd5e1',
+                        background: paySource === 'advance' ? '#2D2E32' : '#fff',
+                        color: paySource === 'advance' ? '#fff' : '#334155',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Anticipo del cliente
+                    </button>
+                  )}
+                </div>
+                {selectedAccountAdvances.length === 0 && (
+                  <span className="muted small" style={{ fontSize: 10, color: '#64748b' }}>
+                    Este cliente no tiene anticipos disponibles: el cobro se registra en una cuenta bancaria.
+                  </span>
+                )}
               </div>
+
+              {paySource === 'advance' && selectedAccountAdvances.length > 0 ? (
+                <div className="field">
+                  <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Anticipo disponible del cliente:</label>
+                  <select
+                    required
+                    value={payAdvanceId}
+                    onChange={(e) => setPayAdvanceId(e.target.value)}
+                    className="input"
+                    style={{ height: 38, fontSize: 13, cursor: 'pointer' }}
+                  >
+                    <option value="">Seleccione anticipo...</option>
+                    {selectedAccountAdvances.map(a => (
+                      <option key={a.id} value={a.id}>
+                        {a.advance_number} — Disponible {formatUSD(a.balance_usd, '$ ')}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted small" style={{ fontSize: 10, color: '#64748b' }}>
+                    * Se descuenta del saldo a favor del cliente; no genera un nuevo ingreso bancario.
+                  </span>
+                </div>
+              ) : (
+                <div className="field">
+                  <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Cuenta Bancaria Receptora (Ingreso a Banco):</label>
+                  <select
+                    required
+                    value={payBankId}
+                    onChange={(e) => setPayBankId(e.target.value)}
+                    className="input"
+                    style={{ height: 38, fontSize: 13, cursor: 'pointer' }}
+                  >
+                    <option value="">Seleccione cuenta registrada...</option>
+                    {bankAccounts.map(b => (
+                      <option key={b.id} value={b.id}>
+                        {b.bank_name} — {b.currency} (Saldo: {b.currency === 'VES' ? formatVES(b.balance) : formatUSD(b.balance, '$ ')})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted small" style={{ fontSize: 10, color: '#64748b' }}>
+                    * Al procesar el cobro, el dinero ingresará automáticamente al saldo y movimientos de la cuenta bancaria seleccionada.
+                  </span>
+                </div>
+              )}
 
               <div className="field">
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Referencia de Pago:</label>
@@ -2517,7 +2824,7 @@ export function Accounts() {
                     gap: 6
                   }}
                 >
-                  {isSubmittingPayment ? 'Procesando...' : 'Confirmar Cobro'}
+                  {isSubmittingPayment ? 'Procesando...' : paySource === 'advance' && selectedAccountAdvances.length > 0 ? 'Aplicar Anticipo' : 'Confirmar Cobro'}
                 </button>
               </div>
             </form>

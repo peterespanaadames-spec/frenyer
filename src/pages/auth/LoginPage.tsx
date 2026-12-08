@@ -610,13 +610,6 @@ export function LoginPage() {
             {/* --- VISTA BIENVENIDA --- */}
             {view === 'welcome' && (
               <div style={{ animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards' }}>
-                <h2 style={{ fontSize: 23, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', lineHeight: 1.2, margin: '0 0 8px 0' }}>
-                  Todo tu negocio, conectado
-                </h2>
-                <p style={{ color: '#64748B', fontSize: 14, lineHeight: 1.5, margin: '0 0 20px 0' }}>
-                  Lleva el control de tus ventas, deudas, inventario y tienda online sin estrés ni complicaciones.
-                </p>
-
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <button
                     type="button"
@@ -634,17 +627,6 @@ export function LoginPage() {
                   >
                     Ya tengo una cuenta
                   </button>
-                </div>
-
-                <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px solid #F1F5F9', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 11.5, color: '#64748B' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <span style={{ width: 18, height: 18, borderRadius: '50%', background: '#ECFDF5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 10 }}>✓</span>
-                    <span>Configuración en 2 min</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <span style={{ width: 18, height: 18, borderRadius: '50%', background: '#ECFDF5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 10 }}>✓</span>
-                    <span>Multi-sucursal y nube</span>
-                  </div>
                 </div>
               </div>
             )}
@@ -858,10 +840,6 @@ export function LoginPage() {
           {/* Pie de página */}
           <footer style={{ paddingTop: 12, borderTop: '1px solid #F1F5F9', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11, color: '#94A3B8' }}>
             <span>© 2026 Frenyer ERP & POS. Todos los derechos reservados.</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#64748B', fontWeight: 500 }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981' }} />
-              Sistema Operativo 99.9%
-            </span>
           </footer>
         </div>
       </main>
