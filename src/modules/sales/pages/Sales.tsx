@@ -2730,62 +2730,56 @@ export function Sales() {
                     </div>
 
                     {/* Recorded Payments List (Multi-abonos) */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {payments.length === 0 ? (
-                        <div className="pos-multiabonos-hint" style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 8, padding: '12px 14px', fontSize: 11, color: '#64748b', textAlign: 'center' }}>
-                          💡 <b>Sistema Multi-Abonos:</b> Ingrese el monto y presione <b>+ Abonar a cuenta</b> para registrar un pago. Puede dividir el total en diferentes cuentas bancarias (USD / VES) hasta completarlo.
+                    {payments.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
+                          <span>Abonos Registrados ({payments.length})</span>
+                          <span style={{ color: PAYMENT_PALETTE.success }}>Total Abonado: {formatUSD(totalPaidUSD)}</span>
                         </div>
-                      ) : (
-                        <>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
-                            <span>Abonos Registrados ({payments.length})</span>
-                            <span style={{ color: PAYMENT_PALETTE.success }}>Total Abonado: {formatUSD(totalPaidUSD)}</span>
-                          </div>
-                          {payments.map((p, idx) => (
-                            <div
-                              key={p.id}
-                              style={{
-                                border: `1px solid ${PAYMENT_PALETTE.border}`,
-                                borderRadius: 16,
-                                padding: '8px 12px',
-                                background: '#fff',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                fontSize: 12
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ background: '#f1f5f9', color: '#475569', fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 4 }}>
-                                  #{idx + 1}
+                        {payments.map((p, idx) => (
+                          <div
+                            key={p.id}
+                            style={{
+                              border: `1px solid ${PAYMENT_PALETTE.border}`,
+                              borderRadius: 16,
+                              padding: '8px 12px',
+                              background: '#fff',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              fontSize: 12
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <span style={{ background: '#f1f5f9', color: '#475569', fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 4 }}>
+                                #{idx + 1}
+                              </span>
+                              <div>
+                                <b>{p.method}</b>
+                                <span className="muted small" style={{ display: 'block' }}>
+                                  Abono: {p.method.includes('VES') ? formatVES(p.amountVES) : formatUSD(p.amountUSD, '$')}
                                 </span>
-                                <div>
-                                  <b>{p.method}</b>
-                                  <span className="muted small" style={{ display: 'block' }}>
-                                    Abono: {p.method.includes('VES') ? formatVES(p.amountVES) : formatUSD(p.amountUSD, '$')}
-                                  </span>
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div style={{ textAlign: 'right' }}>
-                                  <b>{formatUSD(p.amountUSD)}</b>
-                                  <span className="muted small" style={{ display: 'block', fontSize: 10 }}>
-                                    {formatVES(p.amountVES)}
-                                  </span>
-                                </div>
-                                <button
-                                  onClick={() => removePayment(p.id)}
-                                  style={{ background: 'transparent', border: 'none', color: '#DC2626', cursor: 'pointer', padding: 4 }}
-                                  title="Eliminar este abono"
-                                >
-                                  <X size={15} />
-                                </button>
                               </div>
                             </div>
-                          ))}
-                        </>
-                      )}
-                    </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div style={{ textAlign: 'right' }}>
+                                <b>{formatUSD(p.amountUSD)}</b>
+                                <span className="muted small" style={{ display: 'block', fontSize: 10 }}>
+                                  {formatVES(p.amountVES)}
+                                </span>
+                              </div>
+                              <button
+                                onClick={() => removePayment(p.id)}
+                                style={{ background: 'transparent', border: 'none', color: '#DC2626', cursor: 'pointer', padding: 4 }}
+                                title="Eliminar este abono"
+                              >
+                                <X size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Distribution Badge */}
                     <div

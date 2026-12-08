@@ -137,6 +137,7 @@
   2. Tarjetas simétricas y escaneables en mostrador (`min-height: 108px`, título fijo a 2 líneas, SKU monoespaciado, stock destacado, precios `Bs.` y `$` con `tabular-nums`).
   3. Sin espacio vacío central: parrilla fluida `repeat(auto-fill, minmax(175px, 1fr))` junto a carrito de `440–470px` en escritorio, más productos visibles sin scroll y stepper `-`/`+` de `32×30` sin spinners nativos.
   4. Cierre de venta bimonetario explícito (panel `Total USD` y `Total Bs. (VES)` con tasa BCV visible, aclaración de impuestos/descuentos y botón único `COBRAR VENTA`).
+  5. Paso 2 de pago: eliminado el recuadro informativo «Sistema Multi-Abonos».
 - **Verificación**: `npm run build` y `npm run lint` completados con éxito.
 
 
