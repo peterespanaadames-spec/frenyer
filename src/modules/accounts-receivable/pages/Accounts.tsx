@@ -33,6 +33,8 @@ import { Button } from '../../../components/ui/Button';
 import { CedulaLookupButton } from '../../../components/ui/CedulaLookupButton';
 import { isConsultaDocType, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { Badge } from '../../../components/ui/Badge';
+import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import { formatUSD, formatVES, getActiveExchangeRate } from '../../../lib/currency';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { createCustomerInSupabase } from '../../../lib/supabase/db';
@@ -109,7 +111,8 @@ export function Accounts() {
   const [selectedClientFilter, setSelectedClientFilter] = useState('Todos');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('Todos');
   const [selectedAccount, setSelectedAccount] = useState<ReceivableRecord | null>(null);
-
+  const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
   // Sección activa: cartera por cobrar o anticipos de clientes.
   const location = useLocation();
   const [activeSection, setActiveSection] = useState<'cobrar' | 'anticipos'>(() =>
@@ -638,6 +641,12 @@ export function Accounts() {
         if (!paymentSaved) {
           showToast(payJson?.error || 'No se pudo registrar el pago en el sistema.', 'info');
           return;
+        }
+        if (payJson?.receipt) {
+          setReceiptVoucher(payJson.receipt as OperationReceiptRow);
+          setReceiptWarning(null);
+        } else if (payJson?.receiptWarning) {
+          setReceiptWarning(String(payJson.receiptWarning));
         }
       } catch (payApiErr) {
         console.warn('Aviso registrando pago en proxy de servidor:', payApiErr);
@@ -2515,6 +2524,15 @@ export function Accounts() {
           </div>
         </div>
       )}
+
+      <OperationReceiptModal
+        receipt={receiptVoucher}
+        warning={receiptWarning}
+        onClose={() => {
+          setReceiptVoucher(null);
+          setReceiptWarning(null);
+        }}
+      />
     </div>
   );
 }

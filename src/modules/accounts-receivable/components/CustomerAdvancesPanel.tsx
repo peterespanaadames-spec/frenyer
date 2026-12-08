@@ -12,6 +12,8 @@ import {
   X
 } from 'lucide-react';
 import { Badge } from '../../../components/ui/Badge';
+import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { MobileEmptyState } from '../../../components/mobile/MobileEmptyState';
 import { MobileFilterSheet, MobileFilterTrigger } from '../../../components/mobile/MobileFilterSheet';
@@ -140,6 +142,8 @@ export function CustomerAdvancesPanel({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [movements, setMovements] = useState<Record<string, AdvanceMovementRow[]>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
 
   // Formulario: nuevo anticipo
   const [newCustomerId, setNewCustomerId] = useState('');
@@ -163,6 +167,16 @@ export function CustomerAdvancesPanel({
   const showToast = (message: string, type: 'success' | 'info' = 'success') => {
     setToast({ message, type });
     window.setTimeout(() => setToast(null), 3800);
+  };
+
+  /** Abre el comprobante devuelto por el servidor (o avisa si falta la migración). */
+  const showReceipt = (json: any) => {
+    if (json?.receipt) {
+      setReceiptVoucher(json.receipt as OperationReceiptRow);
+      setReceiptWarning(null);
+    } else if (json?.receiptWarning) {
+      setReceiptWarning(String(json.receiptWarning));
+    }
   };
 
   const activeBankAccounts = useMemo(
@@ -335,6 +349,7 @@ export function CustomerAdvancesPanel({
         return;
       }
       if (!json?.success) throw new Error(json?.error || 'No se pudo registrar el anticipo.');
+      showReceipt(json);
       await afterMutation('Anticipo registrado. El ingreso ya está en la cuenta bancaria.');
     } catch (err: any) {
       showToast(err?.message || 'Error registrando el anticipo.', 'info');
@@ -376,6 +391,7 @@ export function CustomerAdvancesPanel({
       });
       const json = await res.json().catch(() => ({}));
       if (!json?.success) throw new Error(json?.error || 'No se pudo aplicar el anticipo.');
+      showReceipt(json);
       await afterMutation('Anticipo aplicado a la cuenta por cobrar. No se generó un nuevo ingreso bancario.');
     } catch (err: any) {
       showToast(err?.message || 'Error aplicando el anticipo.', 'info');
@@ -420,6 +436,7 @@ export function CustomerAdvancesPanel({
       });
       const json = await res.json().catch(() => ({}));
       if (!json?.success) throw new Error(json?.error || 'No se pudo devolver el anticipo.');
+      showReceipt(json);
       await afterMutation('Devolución registrada. El egreso ya está en la cuenta bancaria.');
     } catch (err: any) {
       showToast(err?.message || 'Error devolviendo el anticipo.', 'info');
@@ -449,6 +466,7 @@ export function CustomerAdvancesPanel({
       });
       const json = await res.json().catch(() => ({}));
       if (!json?.success) throw new Error(json?.error || 'No se pudo anular el anticipo.');
+      showReceipt(json);
       await afterMutation('Anticipo anulado y dinero devuelto a la cuenta bancaria.');
     } catch (err: any) {
       showToast(err?.message || 'Error anulando el anticipo.', 'info');
@@ -1111,6 +1129,15 @@ export function CustomerAdvancesPanel({
           </div>
         </div>
       )}
+
+      <OperationReceiptModal
+        receipt={receiptVoucher}
+        warning={receiptWarning}
+        onClose={() => {
+          setReceiptVoucher(null);
+          setReceiptWarning(null);
+        }}
+      />
     </div>
   );
 }

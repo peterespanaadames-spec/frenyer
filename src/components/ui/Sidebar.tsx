@@ -153,6 +153,7 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
         { label: 'Anticipo de clientes', icon: Banknote, to: '/cuentas/anticipos' },
         { label: 'Cuentas por cobrar', icon: Receipt, to: '/cuentas/cobrar' },
         { label: 'Cuentas por pagar', icon: CreditCard, to: '/cuentas/pagar' },
+        { label: 'Comprobantes', icon: FileText, to: '/cuentas/comprobantes' },
         { label: 'Reporte de cuentas', icon: FileSpreadsheet, to: '/cuentas/reporte' },
       ],
     },

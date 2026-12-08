@@ -158,7 +158,7 @@ async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> 
 
   const lastNumber = json.data?.doc_number;
   if (!lastNumber) {
-    return '0001';
+    return '00000001';
   }
 
   const digits = String(lastNumber).match(/\d+/);
@@ -166,7 +166,7 @@ async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> 
     throw new Error('No se pudo determinar el siguiente correlativo de ventas.');
   }
 
-  return String(Number(digits[0]) + 1).padStart(4, '0');
+  return String(Number(digits[0]) + 1).padStart(8, '0');
 }
 
 export function Sales() {
@@ -1028,7 +1028,7 @@ export function Sales() {
       const match = p.id.match(/^ESP-(\d+)$/);
       return match ? Math.max(max, parseInt(match[1], 10)) : max;
     }, 0);
-    const controlNumber = `ESP-${(maxNum + 1).toString().padStart(3, '0')}`;
+    const controlNumber = `ESP-${(maxNum + 1).toString().padStart(8, '0')}`;
 
     const parked: ParkedInvoice = {
       id: controlNumber,

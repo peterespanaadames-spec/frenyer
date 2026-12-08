@@ -1150,7 +1150,7 @@ export async function createQuoteInSupabase(input: {
       .limit(1);
 
     const nextNum = latestQuotes && latestQuotes[0] ? (parseInt(latestQuotes[0].doc_number, 10) || 0) + 1 : 1;
-    const docNumber = String(nextNum).padStart(4, '0');
+    const docNumber = String(nextNum).padStart(8, '0');
     const expiresAt = new Date(Date.now() + (Math.max(1, input.validityDays || 7)) * 86400000).toISOString();
 
     // Inserción en la tabla core 'sales' (únicamente columnas que existen en sales)
@@ -1314,7 +1314,7 @@ export async function getNextInvoiceCorrelative(): Promise<string> {
     }
 
     const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-    return String(maxNum + 1).padStart(4, '0');
+    return String(maxNum + 1).padStart(8, '0');
   } catch (err) {
     console.warn('Error calculando correlativo de factura:', err);
     return '0001';
@@ -1395,7 +1395,7 @@ export async function convertQuoteToInvoiceInSupabase(
     let invDocNumber = '';
     if (options.customDocNumber && options.customDocNumber.trim()) {
       const trimmed = options.customDocNumber.trim();
-      invDocNumber = /^\d+$/.test(trimmed) ? trimmed.padStart(4, '0') : trimmed;
+      invDocNumber = /^\d+$/.test(trimmed) ? trimmed.padStart(8, '0') : trimmed;
     } else {
       invDocNumber = await getNextInvoiceCorrelative();
     }
@@ -2112,7 +2112,7 @@ export async function createPurchaseInSupabase(input: {
       if (local.length >= nextNum) nextNum = local.length + 1;
     }
 
-    const docNumber = `CMP-${String(nextNum).padStart(5, '0')}`;
+    const docNumber = `CMP-${String(nextNum).padStart(8, '0')}`;
 
     // 1. Intentar RPC en Supabase o llamada al endpoint
     const rpcPayload = {

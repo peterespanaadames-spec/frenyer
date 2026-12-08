@@ -162,7 +162,7 @@ export function OrderTrackerModal({
 
   const formattedOrderNumber = String(order?.order_number || order?.id || searchQuery || '0000000')
     .replace(/\D/g, '')
-    .padStart(7, '0');
+    .padStart(8, '0');
 
   const business = businessProfile || getBusinessProfile();
   const whatsappPhone = (business.whatsapp || business.phone || '584120000000').replace(/\D/g, '');

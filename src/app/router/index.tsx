@@ -11,6 +11,7 @@ export const router = createBrowserRouter([
   { path: '/registro', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
   { path: '/auth/callback', lazy: lazyRoute(() => import('../../pages/auth/AuthCallback').then(m => ({ Component: m.AuthCallback }))) },
   { path: '/verificar/:id', lazy: lazyRoute(() => import('../../pages/VerifyDocumentPage').then(m => ({ Component: m.VerifyDocumentPage }))) },
+  { path: '/comprobante/:id', lazy: lazyRoute(() => import('../../pages/PublicReceiptPage').then(m => ({ Component: m.PublicReceiptPage }))) },
   {
     element: <ProtectedRoute><DashboardLayout /></ProtectedRoute>,
     children: [
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
       { path: 'cuentas/cobrar', lazy: lazyRoute(() => import('../../modules/accounts-receivable/pages/Accounts').then(m => ({ Component: m.Accounts }))) },
 { path: 'cuentas/anticipos', lazy: lazyRoute(() => import('../../modules/accounts-receivable/pages/Accounts').then(m => ({ Component: m.Accounts }))) },
       { path: 'cuentas/pagar', lazy: lazyRoute(() => import('../../modules/finance/pages/AccountsPayable').then(m => ({ Component: m.AccountsPayable }))) },
+      { path: 'cuentas/comprobantes', lazy: lazyRoute(() => import('../../modules/finance/pages/OperationReceiptsPage').then(m => ({ Component: m.OperationReceiptsPage }))) },
       { path: 'cuentas/reporte', lazy: lazyRoute(() => import('../../modules/finance/pages/AccountsReport').then(m => ({ Component: m.AccountsReportPage }))) },
       { path: 'gastos', lazy: lazyRoute(() => import('../../modules/finance/pages/Expenses').then(m => ({ Component: m.ExpensesPage }))) },
       { path: 'contactos/clientes', lazy: lazyRoute(() => import('../../modules/customers/pages/Customers').then(m => ({ Component: m.Customers }))) },

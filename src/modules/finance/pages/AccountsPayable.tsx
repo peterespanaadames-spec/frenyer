@@ -32,6 +32,8 @@ import { Badge } from '../../../components/ui/Badge';
 import { formatUSD, formatVES, getActiveExchangeRate } from '../../../lib/currency';
 import { getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import {
   fetchSuppliersFromSupabase,
   createSupplierInSupabase,
@@ -229,6 +231,8 @@ export function AccountsPayable() {
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState('Todos');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('Todos');
   const [selectedPayable, setSelectedPayable] = useState<PayableRecord | null>(null);
+  const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
 
   // Exchange rate
   const activeRate = getActiveExchangeRate();
@@ -757,6 +761,13 @@ export function AccountsPayable() {
       const json = await res.json();
       if (!res.ok || json.success === false) {
         throw new Error(json.error || 'No se pudo procesar el pago al proveedor');
+      }
+
+      if (json.receipt) {
+        setReceiptVoucher(json.receipt as OperationReceiptRow);
+        setReceiptWarning(null);
+      } else if (json.receiptWarning) {
+        setReceiptWarning(String(json.receiptWarning));
       }
 
       showToast(`Abono de $ ${amt.toFixed(2)} registrado correctamente.`, 'success');
@@ -2610,6 +2621,15 @@ export function AccountsPayable() {
           </div>
         </div>
       )}
+
+      <OperationReceiptModal
+        receipt={receiptVoucher}
+        warning={receiptWarning}
+        onClose={() => {
+          setReceiptVoucher(null);
+          setReceiptWarning(null);
+        }}
+      />
     </div>
   );
 }

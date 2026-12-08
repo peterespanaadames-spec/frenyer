@@ -24,6 +24,7 @@ const GROUPS: { title: string; items: MoreItem[] }[] = [
     { label: 'Anticipo de clientes', icon: Banknote, to: '/cuentas/anticipos', permissionKey: 'finanzas' },
     { label: 'Cuentas por cobrar', icon: Receipt, to: '/cuentas/cobrar', permissionKey: 'finanzas' },
     { label: 'Cuentas por pagar', icon: CreditCard, to: '/cuentas/pagar', permissionKey: 'finanzas' },
+    { label: 'Comprobantes', icon: FileText2, to: '/cuentas/comprobantes', permissionKey: 'finanzas' },
     { label: 'Reporte de cuentas', icon: FileSpreadsheet, to: '/cuentas/reporte', permissionKey: 'finanzas' },
   ]},
   { title: 'Finanzas', items: [

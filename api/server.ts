@@ -564,7 +564,8 @@ const tenantScopedTables = new Set([
   'expense_payments',
   'inventory_movements',
   'customer_advances',
-  'customer_advance_movements'
+  'customer_advance_movements',
+  'operation_receipts'
 ]);
 
 // ---------------------------------------------------------------------------
@@ -590,6 +591,7 @@ const authRequiredPrefixes = [
   '/api/customer-advances',
   '/api/accounts-payable',
   '/api/purchases',
+  '/api/receipts',
   '/api/branches',
   '/api/expenses',
   '/api/expense-categories',
@@ -1795,7 +1797,7 @@ async function authenticatedSupabaseRestRequest(
     'exchange_rates', 'bank_movements', 'payment_methods', 'suppliers',
     'accounts_payable', 'purchases', 'branches', 'expenses', 'expense_categories',
     'expense_payments', 'inventory_movements', 'customer_advances',
-    'customer_advance_movements'
+    'customer_advance_movements', 'operation_receipts'
   ]);
 
   const method = options.method || 'GET';
@@ -2651,7 +2653,7 @@ app.post('/api/orders', async (req, res) => {
 
     const currentOrders = loadPersistedOrders();
     const nextSeq = currentOrders.length + 1;
-    const orderNumber = `PED-${String(nextSeq).padStart(4, '0')}`;
+    const orderNumber = `PED-${String(nextSeq).padStart(8, '0')}`;
     const orderId = `ord-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
     let subtotalUSD = 0;
@@ -3442,7 +3444,8 @@ async function loadCustomerPurchases(email: string, organizationId: string): Pro
     const orderEmail = (localOrder.customer_email || '').trim().toLowerCase();
     if (orderEmail !== normalized) continue;
     const orderNum = localOrder.order_number || String(localOrder.id || '').slice(0, 6);
-    const docNum = `FAC-2026-${String(orderNum).replace(/\D/g, '').padStart(3, '0').slice(-3)}`;
+    const orderDigits = String(orderNum).replace(/\D/g, '') || '0';
+    const docNum = `FAC-2026-${orderDigits.padStart(8, '0').slice(-8)}`;
     if (!purchases.some((p: any) => p.doc_number === docNum || p.order_number === orderNum)) {
       purchases.push({
         id: `fac-${localOrder.id || orderNum}`,
@@ -3922,7 +3925,7 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
     if (Array.isArray(latestSales.data) && latestSales.data.length > 0 && latestSales.data[0].doc_number) {
       nextNum = (parseInt(latestSales.data[0].doc_number, 10) || 0) + 1;
     }
-    const docNumber = String(nextNum).padStart(4, '0');
+    const docNumber = String(nextNum).padStart(8, '0');
     const expiresAt = new Date(Date.now() + (Math.max(1, validityDays || 7)) * 86400000).toISOString();
 
     // 1. Intentar insertar en sales con quote_status y expires_at
@@ -7534,6 +7537,319 @@ app.post('/api/accounts-receivable', async (req, res: AuthenticatedResponse) => 
   }
 });
 
+// ============================================================================
+// 7.a-bis COMPROBANTES DE OPERACIÓN (migración 0043)
+// ----------------------------------------------------------------------------
+// Cada cobro de CxC, pago de CxP y movimiento de anticipos emite un comprobante
+// numerado de 8 dígitos con snapshot JSON de la operación. Si la migración 0043
+// todavía no está aplicada, la operación financiera sigue funcionando y la
+// respuesta devuelve `receiptWarning` en lugar de fallar.
+// ============================================================================
+const OPERATION_RECEIPTS_MIGRATION_HINT =
+  'Falta aplicar la migración 0043_operation_receipts.sql en Supabase y recargar el esquema de la API.';
+
+type OperationReceiptType =
+  | 'COBRO_CXC'
+  | 'PAGO_CXP'
+  | 'ANTICIPO_CLIENTE'
+  | 'APLICACION_ANTICIPO'
+  | 'DEVOLUCION_ANTICIPO'
+  | 'ANULACION_ANTICIPO';
+
+const OPERATION_RECEIPT_LABELS: Record<OperationReceiptType, string> = {
+  COBRO_CXC: 'Comprobante de cobro (cuenta por cobrar)',
+  PAGO_CXP: 'Comprobante de pago (cuenta por pagar)',
+  ANTICIPO_CLIENTE: 'Comprobante de anticipo de cliente',
+  APLICACION_ANTICIPO: 'Comprobante de aplicación de anticipo',
+  DEVOLUCION_ANTICIPO: 'Comprobante de devolución de anticipo',
+  ANULACION_ANTICIPO: 'Comprobante de anulación de anticipo'
+};
+
+function isMissingOperationReceiptsSchema(error?: string): boolean {
+  if (!error) return false;
+  const msg = String(error).toLowerCase();
+  if (!msg.includes('operation_receipt')) return false;
+  return (
+    msg.includes('does not exist') ||
+    msg.includes('schema cache') ||
+    msg.includes('could not find') ||
+    msg.includes('no existe')
+  );
+}
+
+interface OperationReceiptParty {
+  type: 'CLIENTE' | 'PROVEEDOR';
+  id?: string | null;
+  name?: string | null;
+  doc?: string | null;
+  phone?: string | null;
+  email?: string | null;
+}
+
+interface OperationReceiptInput {
+  organizationId: string;
+  type: OperationReceiptType;
+  sourceTable?: string | null;
+  operationId?: string | null;
+  party: OperationReceiptParty;
+  docNumber?: string | null;
+  concept?: string | null;
+  amountUsd: number;
+  amountVes?: number;
+  exchangeRate: number;
+  currency?: string;
+  paymentMethod?: string | null;
+  reference?: string | null;
+  balanceBeforeUsd?: number | null;
+  balanceAfterUsd?: number | null;
+  issuedBy?: string | null;
+  notes?: string | null;
+  snapshot?: Record<string, any>;
+}
+
+/** Lee el nombre/documento de un cliente o proveedor para el comprobante. */
+async function fetchOperationReceiptParty(
+  table: 'customers' | 'suppliers',
+  id: string | null | undefined,
+  organizationId: string
+): Promise<{ id: string | null; name: string | null; doc: string | null; phone: string | null; email: string | null }> {
+  const empty = { id: id || null, name: null, doc: null, phone: null, email: null };
+  if (!id) return empty;
+  try {
+    const result = await supabaseServiceRestRequest(
+      `${table}?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&select=name,doc_number,phone,email&limit=1`
+    );
+    const row = !result.error && Array.isArray(result.data) ? result.data[0] : null;
+    if (!row) return empty;
+    return {
+      id,
+      name: row.name || null,
+      doc: row.doc_number || null,
+      phone: row.phone || null,
+      email: row.email || null
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Emite un comprobante de operación con numeración propia de 8 dígitos por
+ * organización. Nunca lanza: devuelve `{ receipt, warning }` para que el flujo
+ * financiero no se interrumpa si falta la migración o falla la numeración.
+ */
+async function issueOperationReceipt(
+  input: OperationReceiptInput
+): Promise<{ receipt: any | null; warning?: string }> {
+  try {
+    let business: Record<string, any> | null = null;
+    try {
+      let orgRes = await supabaseServiceRestRequest(
+        `organizations?id=eq.${encodeURIComponent(input.organizationId)}&select=id,name,rif,address,phone,email,whatsapp,slogan,logo&limit=1`
+      );
+      if (orgRes.error) {
+        // Esquema base si la migración 0026 (identidad ampliada) no está aplicada.
+        orgRes = await supabaseServiceRestRequest(
+          `organizations?id=eq.${encodeURIComponent(input.organizationId)}&select=id,name,rif,address,phone&limit=1`
+        );
+      }
+      const org = !orgRes.error && Array.isArray(orgRes.data) ? orgRes.data[0] : null;
+      if (org) {
+        business = {
+          name: org.name || '',
+          rif: org.rif || '',
+          address: org.address || '',
+          phone: org.phone || '',
+          email: org.email || '',
+          whatsapp: org.whatsapp || '',
+          slogan: org.slogan || '',
+          logo: org.logo || null
+        };
+      }
+    } catch {
+      business = null;
+    }
+
+    const issuedAt = new Date().toISOString();
+    const snapshot = {
+      receiptType: input.type,
+      receiptTypeLabel: OPERATION_RECEIPT_LABELS[input.type],
+      issuedAt,
+      business,
+      party: {
+        type: input.party.type,
+        id: input.party.id || null,
+        name: input.party.name || null,
+        doc: input.party.doc || null,
+        phone: input.party.phone || null,
+        email: input.party.email || null
+      },
+      docNumber: input.docNumber || null,
+      concept: input.concept || null,
+      amountUsd: roundMoney(input.amountUsd),
+      amountVes: roundMoney(input.amountVes != null ? input.amountVes : input.amountUsd * input.exchangeRate),
+      exchangeRate: Number(input.exchangeRate) || 1,
+      currency: input.currency || 'USD',
+      paymentMethod: input.paymentMethod || null,
+      reference: input.reference || null,
+      balanceBeforeUsd: input.balanceBeforeUsd != null ? roundMoney(input.balanceBeforeUsd) : null,
+      balanceAfterUsd: input.balanceAfterUsd != null ? roundMoney(input.balanceAfterUsd) : null,
+      issuedBy: input.issuedBy || null,
+      notes: input.notes || null,
+      ...(input.snapshot || {})
+    };
+
+    const baseRow = {
+      organization_id: input.organizationId,
+      receipt_type: input.type,
+      source_table: input.sourceTable || null,
+      operation_id: input.operationId || null,
+      party_type: input.party.type,
+      party_id: input.party.id || null,
+      party_name: input.party.name || null,
+      party_doc: input.party.doc || null,
+      doc_number: input.docNumber || null,
+      concept: input.concept || null,
+      amount_usd: roundMoney(input.amountUsd),
+      amount_ves: roundMoney(input.amountVes != null ? input.amountVes : input.amountUsd * input.exchangeRate),
+      exchange_rate: Number(input.exchangeRate) || 1,
+      currency: input.currency || 'USD',
+      payment_method: input.paymentMethod || null,
+      reference: input.reference || null,
+      balance_before_usd: input.balanceBeforeUsd != null ? roundMoney(input.balanceBeforeUsd) : null,
+      balance_after_usd: input.balanceAfterUsd != null ? roundMoney(input.balanceAfterUsd) : null,
+      status: 'EMITIDO',
+      issued_at: issuedAt,
+      issued_by: input.issuedBy || null,
+      notes: input.notes || null,
+      snapshot
+    };
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const head = await supabaseServiceRestRequest(
+        `operation_receipts?organization_id=eq.${encodeURIComponent(input.organizationId)}&select=receipt_seq&order=receipt_seq.desc&limit=1`
+      );
+      if (head.error) {
+        if (isMissingOperationReceiptsSchema(head.error)) {
+          return { receipt: null, warning: OPERATION_RECEIPTS_MIGRATION_HINT };
+        }
+        return { receipt: null, warning: `No se pudo numerar el comprobante: ${head.error}` };
+      }
+
+      const lastSeq = Array.isArray(head.data) && head.data[0] ? Number(head.data[0].receipt_seq) || 0 : 0;
+      const receiptSeq = lastSeq + 1;
+      const row = {
+        ...baseRow,
+        receipt_seq: receiptSeq,
+        receipt_number: String(receiptSeq).padStart(8, '0')
+      };
+
+      const inserted = await supabaseServiceRestRequest('operation_receipts', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: row
+      });
+
+      if (!inserted.error) {
+        const saved = Array.isArray(inserted.data) && inserted.data[0] ? inserted.data[0] : row;
+        return { receipt: saved };
+      }
+
+      if (isMissingOperationReceiptsSchema(inserted.error)) {
+        return { receipt: null, warning: OPERATION_RECEIPTS_MIGRATION_HINT };
+      }
+
+      // Colisión de correlativo por emisiones simultáneas: reintentar.
+      if (/duplicate|unique|23505/i.test(String(inserted.error))) continue;
+
+      return { receipt: null, warning: `No se pudo guardar el comprobante: ${inserted.error}` };
+    }
+
+    return { receipt: null, warning: 'No se pudo asignar un número de comprobante por concurrencia. Reintenta la operación.' };
+  } catch (err: any) {
+    return { receipt: null, warning: err?.message || 'Error emitiendo el comprobante.' };
+  }
+}
+
+app.get('/api/receipts', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext!.organizationId;
+    const type = String(req.query.type || '').trim().toUpperCase();
+    const operationId = String(req.query.operation_id || '').trim();
+    const partyId = String(req.query.party_id || '').trim();
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+
+    const filters = [
+      `organization_id=eq.${encodeURIComponent(orgId)}`,
+      'select=*',
+      'order=issued_at.desc',
+      `limit=${limit}`
+    ];
+    if (type) filters.push(`receipt_type=eq.${encodeURIComponent(type)}`);
+    if (operationId) filters.push(`operation_id=eq.${encodeURIComponent(operationId)}`);
+    if (partyId) filters.push(`party_id=eq.${encodeURIComponent(partyId)}`);
+
+    const result = await supabaseServiceRestRequest(`operation_receipts?${filters.join('&')}`);
+    if (result.error) {
+      if (isMissingOperationReceiptsSchema(result.error)) {
+        return res.status(409).json({ success: false, error: OPERATION_RECEIPTS_MIGRATION_HINT, code: 'MIGRATION_PENDING' });
+      }
+      return res.status(200).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, data: Array.isArray(result.data) ? result.data : [] });
+  } catch (err: any) {
+    return res.status(200).json({ success: false, error: err?.message || 'Error consultando comprobantes.' });
+  }
+});
+
+app.get('/api/receipts/:id', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext!.organizationId;
+    const { id } = req.params;
+    const result = await supabaseServiceRestRequest(
+      `operation_receipts?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}&select=*&limit=1`
+    );
+    if (result.error) {
+      if (isMissingOperationReceiptsSchema(result.error)) {
+        return res.status(409).json({ success: false, error: OPERATION_RECEIPTS_MIGRATION_HINT, code: 'MIGRATION_PENDING' });
+      }
+      return res.status(200).json({ success: false, error: result.error });
+    }
+    const row = Array.isArray(result.data) ? result.data[0] : null;
+    if (!row) return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
+    return res.json({ success: true, data: row });
+  } catch (err: any) {
+    return res.status(200).json({ success: false, error: err?.message || 'Error consultando el comprobante.' });
+  }
+});
+
+/**
+ * Vista pública del comprobante para compartir con el cliente o proveedor.
+ * El UUID es el token de acceso y no requiere sesión.
+ */
+app.get('/api/public/receipt/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
+    }
+    const result = await supabaseServiceRestRequest(
+      `operation_receipts?id=eq.${encodeURIComponent(id)}&select=receipt_number,receipt_type,issued_at,issued_by,party_type,party_name,party_doc,doc_number,concept,amount_usd,amount_ves,exchange_rate,currency,payment_method,reference,balance_before_usd,balance_after_usd,status,snapshot&limit=1`
+    );
+    if (result.error) {
+      if (isMissingOperationReceiptsSchema(result.error)) {
+        return res.status(409).json({ success: false, error: OPERATION_RECEIPTS_MIGRATION_HINT, code: 'MIGRATION_PENDING' });
+      }
+      return res.status(200).json({ success: false, error: result.error });
+    }
+    const row = Array.isArray(result.data) ? result.data[0] : null;
+    if (!row) return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
+    return res.json({ success: true, data: row });
+  } catch (err: any) {
+    return res.status(200).json({ success: false, error: err?.message || 'Error consultando el comprobante.' });
+  }
+});
+
 app.post('/api/accounts-receivable/:id/payments', async (req, res: AuthenticatedResponse) => {
   try {
     const { id } = req.params;
@@ -7549,7 +7865,9 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
 
     // 1. Obtener registro actual
     let currentRec: any = null;
-    const fetchRes = await supabaseRestRequest(`accounts_receivable?id=eq.${encodeURIComponent(id)}&limit=1`);
+    const fetchRes = await supabaseRestRequest(
+      `accounts_receivable?id=eq.${encodeURIComponent(id)}&select=*,customers(name,doc_number,doc_type,phone)&limit=1`
+    );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentRec = fetchRes.data[0];
     } else {
@@ -7691,11 +8009,51 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
     };
     savePersistedReceivable(updatedRec);
 
+    // 4. Emitir comprobante digital de 8 dígitos (no bloquea el cobro).
+    const receiptResult = await issueOperationReceipt({
+      organizationId: orgId,
+      type: 'COBRO_CXC',
+      sourceTable: 'receivable_payments',
+      operationId: paymentRecord.id,
+      party: {
+        type: 'CLIENTE',
+        id: currentRec.customer_id || null,
+        name: currentRec.customers?.name || currentRec.customer_name || 'Cliente',
+        doc: currentRec.customers?.doc_number || currentRec.customer_doc || null,
+        phone: currentRec.customers?.phone || null
+      },
+      docNumber: currentRec.doc_number || id,
+      concept: currentRec.concept || 'Abono a cuenta por cobrar',
+      amountUsd: amt,
+      amountVes: paymentRecord.amount_ves,
+      exchangeRate: paymentRate,
+      currency: 'USD',
+      paymentMethod: paymentRecord.payment_method,
+      reference: paymentRecord.reference,
+      balanceBeforeUsd: currentBalance,
+      balanceAfterUsd: newRemaining,
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: 'COBRO_CXC',
+        operationDate: paymentRecord.payment_date,
+        receivable: {
+          id,
+          doc_number: currentRec.doc_number || null,
+          concept: currentRec.concept || null,
+          total_usd: currentTotal,
+          due_date: currentRec.due_date || null
+        },
+        payment: { ...paymentRecord }
+      }
+    });
+
     return res.json({
       success: true,
       data: updatedRec,
       payment: paymentRecord,
-      remaining_amount: newRemaining
+      remaining_amount: newRemaining,
+      receipt: receiptResult.receipt,
+      receiptWarning: receiptResult.warning || null
     });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
@@ -7850,7 +8208,48 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
       return res.status(400).json({ success: false, error: customerAdvancesErrorMessage(rpc.error) });
     }
 
-    return res.json({ success: true, ...(rpc.data || {}) });
+    // Comprobante de 8 dígitos del anticipo recibido (no bloquea el registro).
+    const advance = rpc.data?.advance || {};
+    const customer = await fetchOperationReceiptParty('customers', advance.customer_id || raw.customer_id, orgId);
+    const advanceUsd = parseMoney(advance.amount_usd) || (currency === 'USD' ? amount : Math.round((amount / rate) * 100) / 100);
+    const receipt = await issueOperationReceipt({
+      organizationId: orgId,
+      type: 'ANTICIPO_CLIENTE',
+      sourceTable: 'customer_advances',
+      operationId: advance.id || null,
+      party: {
+        type: 'CLIENTE',
+        id: advance.customer_id || raw.customer_id,
+        name: customer.name,
+        doc: customer.doc,
+        phone: customer.phone
+      },
+      docNumber: advance.advance_number || null,
+      concept: 'Anticipo recibido del cliente',
+      amountUsd: advanceUsd,
+      amountVes: Math.round(advanceUsd * rate * 100) / 100,
+      exchangeRate: rate,
+      currency,
+      paymentMethod: advance.payment_method || raw.payment_method || null,
+      reference: advance.reference || raw.reference || null,
+      balanceBeforeUsd: 0,
+      balanceAfterUsd: parseMoney(advance.balance_usd) || advanceUsd,
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: 'ANTICIPO_CLIENTE',
+        operationDate: advance.received_at || advance.created_at || new Date().toISOString(),
+        advance: { ...advance },
+        original: { amount, currency, exchange_rate: rate },
+        bank_movement: rpc.data?.bank_movement || null
+      }
+    });
+
+    return res.json({
+      success: true,
+      ...(rpc.data || {}),
+      receipt: receipt.receipt,
+      receiptWarning: receipt.warning || null
+    });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error registrando el anticipo.' });
@@ -7891,7 +8290,63 @@ app.post('/api/customer-advances/:id/apply', async (req, res: AuthenticatedRespo
       return res.status(400).json({ success: false, error: customerAdvancesErrorMessage(rpc.error) });
     }
 
-    return res.json({ success: true, ...(rpc.data || {}) });
+    // Comprobante de aplicación de anticipo (no bloquea la operación).
+    const advance = rpc.data?.advance || {};
+    const appliedReceivable = rpc.data?.receivable || {};
+    const customer = await fetchOperationReceiptParty('customers', advance.customer_id, orgId);
+    let targetDoc: string | null = null;
+    try {
+      const targetRes = await supabaseServiceRestRequest(
+        `accounts_receivable?id=eq.${encodeURIComponent(raw.receivable_id)}&organization_id=eq.${encodeURIComponent(orgId)}&select=doc_number&limit=1`
+      );
+      targetDoc = (!targetRes.error && Array.isArray(targetRes.data) && targetRes.data[0]?.doc_number) || null;
+    } catch {
+      targetDoc = null;
+    }
+    const advanceRate = parseMoney(advance.exchange_rate) || 1;
+    const afterBalance = parseMoney(advance.balance_usd);
+    const receipt = await issueOperationReceipt({
+      organizationId: orgId,
+      type: 'APLICACION_ANTICIPO',
+      sourceTable: 'customer_advance_movements',
+      operationId: advance.id || null,
+      party: {
+        type: 'CLIENTE',
+        id: advance.customer_id || null,
+        name: customer.name,
+        doc: customer.doc,
+        phone: customer.phone
+      },
+      docNumber: advance.advance_number || null,
+      concept: `Aplicación de anticipo a ${targetDoc ? `CxC ${targetDoc}` : 'cuenta por cobrar'}`,
+      amountUsd: amount,
+      amountVes: Math.round(amount * advanceRate * 100) / 100,
+      exchangeRate: advanceRate,
+      currency: 'USD',
+      paymentMethod: 'Aplicación de anticipo',
+      reference: raw.reference || advance.reference || null,
+      balanceBeforeUsd: Math.round((afterBalance + amount) * 100) / 100,
+      balanceAfterUsd: afterBalance,
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: 'APLICACION_ANTICIPO',
+        operationDate: new Date().toISOString(),
+        advance: { ...advance },
+        receivable: {
+          id: raw.receivable_id,
+          doc_number: targetDoc,
+          balance_after_usd: parseMoney(appliedReceivable.balance_usd),
+          status: appliedReceivable.status || null
+        }
+      }
+    });
+
+    return res.json({
+      success: true,
+      ...(rpc.data || {}),
+      receipt: receipt.receipt,
+      receiptWarning: receipt.warning || null
+    });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error aplicando el anticipo.' });
   }
@@ -7934,7 +8389,48 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
       return res.status(400).json({ success: false, error: customerAdvancesErrorMessage(rpc.error) });
     }
 
-    return res.json({ success: true, ...(rpc.data || {}) });
+    // Comprobante de devolución/anulación (no bloquea la operación).
+    const advance = rpc.data?.advance || {};
+    const customer = await fetchOperationReceiptParty('customers', advance.customer_id, orgId);
+    const advanceRate = parseMoney(raw.exchange_rate) || parseMoney(advance.exchange_rate) || 1;
+    const afterBalance = parseMoney(advance.balance_usd);
+    const receipt = await issueOperationReceipt({
+      organizationId: orgId,
+      type: isVoid ? 'ANULACION_ANTICIPO' : 'DEVOLUCION_ANTICIPO',
+      sourceTable: 'customer_advance_movements',
+      operationId: advance.id || null,
+      party: {
+        type: 'CLIENTE',
+        id: advance.customer_id || null,
+        name: customer.name,
+        doc: customer.doc,
+        phone: customer.phone
+      },
+      docNumber: advance.advance_number || null,
+      concept: isVoid ? 'Anulación de anticipo sin uso' : 'Devolución de saldo a favor del cliente',
+      amountUsd: amount,
+      amountVes: Math.round(amount * advanceRate * 100) / 100,
+      exchangeRate: advanceRate,
+      currency: 'USD',
+      paymentMethod: 'Devolución a cuenta bancaria',
+      reference: raw.reference || advance.reference || null,
+      balanceBeforeUsd: Math.round((afterBalance + amount) * 100) / 100,
+      balanceAfterUsd: afterBalance,
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: isVoid ? 'ANULACION_ANTICIPO' : 'DEVOLUCION_ANTICIPO',
+        operationDate: new Date().toISOString(),
+        advance: { ...advance },
+        bank_movement: rpc.data?.bank_movement || null
+      }
+    });
+
+    return res.json({
+      success: true,
+      ...(rpc.data || {}),
+      receipt: receipt.receipt,
+      receiptWarning: receipt.warning || null
+    });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error devolviendo el anticipo.' });
   }
@@ -7957,21 +8453,22 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
       }
       return res.status(400).json({ success: false, error: customerAdvancesErrorMessage(current.error) });
     }
-    const advance = Array.isArray(current.data) ? current.data[0] : null;
-    if (!advance) {
+    const currentAdvance = Array.isArray(current.data) ? current.data[0] : null;
+    if (!currentAdvance) {
       return res.status(404).json({ success: false, error: 'El anticipo no existe.' });
     }
-    if (Number(advance.applied_usd) > 0.005) {
+    if (Number(currentAdvance.applied_usd) > 0.005) {
       return res.status(400).json({ success: false, error: 'El anticipo tiene aplicaciones registradas. Debe reversarlas antes de anularlo.' });
     }
+    const voidAmountUsd = parseMoney(currentAdvance.balance_usd);
 
     const rpc = await authenticatedSupabaseRestRequest(res, 'rpc/customer_advance_refund', {
       method: 'POST',
       body: {
         p_organization_id: orgId,
         p_advance_id: id,
-        p_bank_account_id: raw.bank_account_id || advance.bank_account_id,
-        p_amount_usd: parseMoney(advance.balance_usd),
+        p_bank_account_id: raw.bank_account_id || currentAdvance.bank_account_id,
+        p_amount_usd: voidAmountUsd,
         p_exchange_rate: Number(raw.exchange_rate) > 0 ? Number(raw.exchange_rate) : null,
         p_reference: raw.reference || null,
         p_notes: raw.notes || 'Anulación de anticipo sin uso',
@@ -7987,7 +8484,48 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
       return res.status(400).json({ success: false, error: customerAdvancesErrorMessage(rpc.error) });
     }
 
-    return res.json({ success: true, ...(rpc.data || {}) });
+    // Comprobante de anulación (el saldo se devuelve completo).
+    const advance = rpc.data?.advance || {};
+    const customer = await fetchOperationReceiptParty('customers', advance.customer_id || currentAdvance.customer_id || null, orgId);
+    const advanceRate = parseMoney(raw.exchange_rate) || parseMoney(advance.exchange_rate) || parseMoney(currentAdvance.exchange_rate) || 1;
+    const afterBalance = parseMoney(advance.balance_usd);
+    const receipt = await issueOperationReceipt({
+      organizationId: orgId,
+      type: 'ANULACION_ANTICIPO',
+      sourceTable: 'customer_advance_movements',
+      operationId: advance.id || currentAdvance.id || null,
+      party: {
+        type: 'CLIENTE',
+        id: advance.customer_id || currentAdvance.customer_id || null,
+        name: customer.name,
+        doc: customer.doc,
+        phone: customer.phone
+      },
+      docNumber: advance.advance_number || currentAdvance.advance_number || null,
+      concept: 'Anulación de anticipo sin uso',
+      amountUsd: voidAmountUsd,
+      amountVes: Math.round(voidAmountUsd * advanceRate * 100) / 100,
+      exchangeRate: advanceRate,
+      currency: 'USD',
+      paymentMethod: 'Devolución a cuenta bancaria',
+      reference: raw.reference || advance.reference || currentAdvance.reference || null,
+      balanceBeforeUsd: voidAmountUsd,
+      balanceAfterUsd: Math.max(0, afterBalance),
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: 'ANULACION_ANTICIPO',
+        operationDate: new Date().toISOString(),
+        advance: { ...advance },
+        bank_movement: rpc.data?.bank_movement || null
+      }
+    });
+
+    return res.json({
+      success: true,
+      ...(rpc.data || {}),
+      receipt: receipt.receipt,
+      receiptWarning: receipt.warning || null
+    });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error anulando el anticipo.' });
   }
@@ -8905,7 +9443,9 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
 
     // 1. Obtener cuenta por pagar actual
     let currentPay: any = null;
-    const fetchRes = await supabaseRestRequest(`accounts_payable?id=eq.${encodeURIComponent(id)}&limit=1`);
+    const fetchRes = await supabaseRestRequest(
+      `accounts_payable?id=eq.${encodeURIComponent(id)}&select=*,suppliers(name,doc_number,phone)&limit=1`
+    );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentPay = fetchRes.data[0];
     } else {
@@ -9020,11 +9560,52 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
     };
     savePersistedPayable(updatedPay);
 
+    // 4. Emitir comprobante digital de 8 dígitos (no bloquea el pago).
+    const receiptResult = await issueOperationReceipt({
+      organizationId: orgId,
+      type: 'PAGO_CXP',
+      sourceTable: 'payable_payments',
+      operationId: paymentRecord.id,
+      party: {
+        type: 'PROVEEDOR',
+        id: currentPay.supplier_id || null,
+        name: currentPay.suppliers?.name || currentPay.supplier_name || 'Proveedor',
+        doc: currentPay.suppliers?.doc_number || currentPay.supplier_doc || null,
+        phone: currentPay.suppliers?.phone || null
+      },
+      docNumber: currentPay.doc_number || id,
+      concept: currentPay.concept || 'Abono a cuenta por pagar',
+      amountUsd: amt,
+      amountVes: paymentRecord.amount_ves,
+      exchangeRate: paymentRate,
+      currency: 'USD',
+      paymentMethod: paymentRecord.payment_method,
+      reference: paymentRecord.reference,
+      balanceBeforeUsd: currentBalance,
+      balanceAfterUsd: newRemaining,
+      issuedBy: res.locals.supabaseContext?.userEmail || 'Sistema',
+      snapshot: {
+        kind: 'PAGO_CXP',
+        operationDate: paymentRecord.payment_date,
+        payable: {
+          id,
+          doc_number: currentPay.doc_number || null,
+          concept: currentPay.concept || null,
+          origin: currentPay.origin || null,
+          total_usd: currentTotal,
+          due_date: currentPay.due_date || null
+        },
+        payment: { ...paymentRecord }
+      }
+    });
+
     return res.json({
       success: true,
       data: updatedPay,
       payment: paymentRecord,
-      remaining_amount: newRemaining
+      remaining_amount: newRemaining,
+      receipt: receiptResult.receipt,
+      receiptWarning: receiptResult.warning || null
     });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
@@ -9079,7 +9660,21 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
     const { vesAmount: totalVes, rate } = calculateTransactionVES(subtotalUsd, body.exchangeRate || body.p_exchange_rate);
     const totalUsd = Math.round(subtotalUsd * 100) / 100;
 
-    const docNumber = body.docNumber || body.doc_number || `CMP-${Date.now().toString().slice(-5)}`;
+    let docNumber = String(body.docNumber || body.doc_number || '').trim();
+    if (!docNumber) {
+      let nextNum = 1;
+      try {
+        const lastRes = await supabaseServiceRestRequest(
+          `purchases?organization_id=eq.${encodeURIComponent(orgId)}&select=doc_number&order=created_at.desc&limit=1`
+        );
+        const lastDoc = !lastRes.error && Array.isArray(lastRes.data) && lastRes.data[0]?.doc_number;
+        const lastNum = parseInt(String(lastDoc || '').replace(/\D/g, ''), 10);
+        if (!isNaN(lastNum)) nextNum = lastNum + 1;
+      } catch {
+        nextNum = Number(String(Date.now()).slice(-8));
+      }
+      docNumber = `CMP-${String(nextNum).padStart(8, '0')}`;
+    }
     const invoiceNumber = (body.invoiceNumber || body.p_invoice_number || docNumber).trim();
     const supplierName = (body.supplierName || body.supplier_name || 'Proveedor').trim();
     const paymentType = (body.paymentType || body.p_payment_type || 'CONTADO').toUpperCase();
