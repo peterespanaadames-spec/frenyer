@@ -1,6 +1,7 @@
 import { supabase, hasBrowserSupabaseClient as isSupabaseConfigured } from './client';
 import { authenticatedFetch, withSessionInit } from './api';
 import { getActiveExchangeRate } from '../currency';
+import { ALL_EXPENSE_CATEGORIES } from '../expenses/categories';
 
 export interface DbCustomer {
   id: string;
@@ -2750,20 +2751,7 @@ interface DbExpensePayment {
   created_at?: string;
 }
 
-export const DEFAULT_INITIAL_EXPENSE_CATEGORIES: string[] = [
-  'Alquiler',
-  'Gas',
-  'Electricidad / luz',
-  'Agua',
-  'Internet / teléfono',
-  'Patente y permisos',
-  'Sueldos y salarios',
-  'Cotizaciones o cargas sociales',
-  'Compra de mercadería / productos',
-  'Materiales e insumos',
-  'Limpieza',
-  'Otros gastos'
-];
+export const DEFAULT_INITIAL_EXPENSE_CATEGORIES: string[] = [...ALL_EXPENSE_CATEGORIES];
 
 function syncExpenseToLocalStorage(expense: DbExpense) {
   if (typeof window === 'undefined') return;

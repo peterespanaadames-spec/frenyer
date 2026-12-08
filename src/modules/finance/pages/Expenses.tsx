@@ -39,17 +39,16 @@ import {
   deleteExpenseFromSupabase,
   recordExpensePaymentInSupabase,
   fetchExpenseCategoriesFromSupabase,
-  createExpenseCategoryInSupabase,
-  DEFAULT_INITIAL_EXPENSE_CATEGORIES,
   fetchBankAccountsFromSupabase
 } from '../../../lib/supabase/db';
+import { ALL_EXPENSE_CATEGORIES, categoriesForExpenseType } from '../../../lib/expenses/categories';
 import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD } from '../../../lib/currency';
 
 type TabFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
 export function ExpensesPage() {
   const [expenses, setExpenses] = useState<DbExpense[]>([]);
-  const [categories, setCategories] = useState<string[]>(DEFAULT_INITIAL_EXPENSE_CATEGORIES);
+  const [categories, setCategories] = useState<string[]>(ALL_EXPENSE_CATEGORIES);
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeRate, setActiveRate] = useState<number>(36.5);
@@ -69,8 +68,6 @@ export function ExpensesPage() {
   const [deleteConfirmExpense, setDeleteConfirmExpense] = useState<DbExpense | null>(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
   const [isCopiedSql, setIsCopiedSql] = useState(false);
-  const [isNewCategoryOpen, setIsNewCategoryOpen] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState('');
 
   // Form State
   const [formType, setFormType] = useState<ExpenseType>('FIJO');
@@ -84,6 +81,14 @@ export function ExpensesPage() {
   const [formNotes, setFormNotes] = useState('');
   const [formIsSubmitting, setFormIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Rubros visibles según el tipo: los fijos y los variables nunca se mezclan.
+  // Si se edita un gasto antiguo con un rubro fuera del catálogo, se conserva
+  // como primera opción para no cambiarlo en silencio.
+  const formCategoryOptions = (() => {
+    const base = categoriesForExpenseType(formType);
+    return formCategory && !base.includes(formCategory) ? [formCategory, ...base] : [...base];
+  })();
 
   // Pay Modal State
   const [payAmount, setPayAmount] = useState('');
@@ -138,6 +143,12 @@ export function ExpensesPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // El filtro de categoría se ciñe al tipo activo: no mezcla rubros fijos con variables.
+  useEffect(() => {
+    if (activeTab === 'TODOS' || categoryFilter === 'Todas') return;
+    if (!categoriesForExpenseType(activeTab).includes(categoryFilter)) setCategoryFilter('Todas');
+  }, [activeTab, categoryFilter]);
 
   // Recálculo dinámico de días restantes y estado de vencimiento
   const getExpenseRemainingInfo = (exp: DbExpense) => {
@@ -198,6 +209,8 @@ export function ExpensesPage() {
     };
   }, [expenses, activeRate]);
 
+  const filterCategoryOptions = activeTab === 'TODOS' ? categories : categoriesForExpenseType(activeTab);
+
   // Filtrado de la tabla
   const filteredExpenses = useMemo(() => {
     return expenses.filter(exp => {
@@ -238,13 +251,29 @@ export function ExpensesPage() {
     }, 0);
   }, [filteredExpenses, activeRate]);
 
+  // Resumen contable minimalista por rubro (solo la vista filtrada)
+  const categorySummary = useMemo(() => {
+    const map = new Map<string, { category: string; totalUsd: number; count: number }>();
+    for (const exp of filteredExpenses) {
+      const rate = exp.exchange_rate || activeRate;
+      const amtUsd = exp.currency === 'USD' ? Number(exp.amount) : convertVEStoUSD(Number(exp.amount), rate);
+      const key = exp.category || 'Sin categoría';
+      const current = map.get(key) || { category: key, totalUsd: 0, count: 0 };
+      current.totalUsd = Math.round((current.totalUsd + amtUsd) * 100) / 100;
+      current.count += 1;
+      map.set(key, current);
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalUsd - a.totalUsd);
+  }, [filteredExpenses, activeRate]);
+
   // Manejo de Modal de Creación / Edición
   const handleOpenCreateModal = (defaultType?: ExpenseType) => {
+    const type = defaultType || (activeTab === 'VARIABLE' ? 'VARIABLE' : 'FIJO');
     setEditingExpense(null);
-    setFormType(defaultType || (activeTab === 'VARIABLE' ? 'VARIABLE' : 'FIJO'));
+    setFormType(type);
     setFormName('');
     setFormDescription('');
-    setFormCategory(categories[0] || 'Alquiler');
+    setFormCategory(categoriesForExpenseType(type)[0] || 'Alquiler');
     setFormAmount('');
     setFormCurrency('USD');
     setFormDueDate(new Date().toISOString().slice(0, 10));
@@ -462,20 +491,6 @@ export function ExpensesPage() {
       showToast(err?.message || 'Error procesando pago.', 'error');
     } finally {
       setPayIsSubmitting(false);
-    }
-  };
-
-  // Crear nueva categoría
-  const handleCreateCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCategoryName.trim()) return;
-    const res = await createExpenseCategoryInSupabase(newCategoryName.trim());
-    if (res.success && res.name) {
-      setCategories(prev => (prev.includes(res.name!) ? prev : [...prev, res.name!]));
-      setFormCategory(res.name);
-      setNewCategoryName('');
-      setIsNewCategoryOpen(false);
-      showToast(`Categoría "${res.name}" añadida.`);
     }
   };
 
@@ -830,7 +845,7 @@ grant all on table public.expense_payments to anon, authenticated;
               style={{ height: 38, fontSize: 12, width: '100%', cursor: 'pointer' }}
             >
               <option value="Todas">Todas las categorías</option>
-              {categories.map(c => (
+              {filterCategoryOptions.map(c => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -887,6 +902,42 @@ grant all on table public.expense_payments to anon, authenticated;
             </div>
           </div>
         </div>
+
+        {/* Resumen contable por rubro */}
+        {categorySummary.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 6,
+              padding: '10px 18px',
+              borderBottom: '1px solid var(--border)'
+            }}
+          >
+            {categorySummary.map(item => (
+              <span
+                key={item.category}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background: 'var(--canvas)',
+                  border: '1px solid var(--border)',
+                  fontSize: 11.5,
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                {item.category}
+                <strong style={{ color: 'var(--text-main)' }}>
+                  $ {item.totalUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>
+                <span style={{ color: '#94a3b8' }}>· {item.count}</span>
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* 2.E Tabla de Gastos */}
         <div style={{ overflowX: 'auto' }}>
@@ -1169,7 +1220,6 @@ grant all on table public.expense_payments to anon, authenticated;
             zIndex: 2500,
             padding: 16
           }}
-          onClick={() => setIsFormModalOpen(false)}
         >
           <div
             style={{
@@ -1218,19 +1268,6 @@ grant all on table public.expense_payments to anon, authenticated;
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsFormModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--text-secondary)',
-                  padding: 4
-                }}
-              >
-                <X size={20} />
-              </button>
             </div>
 
             {/* Body Form */}
@@ -1243,7 +1280,10 @@ grant all on table public.expense_payments to anon, authenticated;
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <button
                     type="button"
-                    onClick={() => setFormType('FIJO')}
+                    onClick={() => {
+                      setFormType('FIJO');
+                      setFormCategory(categoriesForExpenseType('FIJO')[0]);
+                    }}
                     style={{
                       padding: '10px 14px',
                       borderRadius: 10,
@@ -1264,7 +1304,10 @@ grant all on table public.expense_payments to anon, authenticated;
 
                   <button
                     type="button"
-                    onClick={() => setFormType('VARIABLE')}
+                    onClick={() => {
+                      setFormType('VARIABLE');
+                      setFormCategory(categoriesForExpenseType('VARIABLE')[0]);
+                    }}
                     style={{
                       padding: '10px 14px',
                       borderRadius: 10,
@@ -1283,6 +1326,11 @@ grant all on table public.expense_payments to anon, authenticated;
                     <TrendingDown size={16} /> Gasto Variable (Inmediato)
                   </button>
                 </div>
+                <p style={{ margin: '8px 0 0', fontSize: 11.5, lineHeight: 1.45, color: 'var(--text-secondary)' }}>
+                  {formType === 'FIJO'
+                    ? 'Recurrentes: alquiler, nómina base, servicios básicos (luz, agua, internet, suscripciones/software), seguros, patente y permisos.'
+                    : 'Puntuales: comisiones por venta, fletes/envíos, mantenimiento o reparaciones, consumibles no ligados a receta y combustibles.'}
+                </p>
               </div>
 
               {/* 3.B Categoría */}
@@ -1291,58 +1339,7 @@ grant all on table public.expense_payments to anon, authenticated;
                   <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Categoría *
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewCategoryOpen(true)}
-                    style={{
-                      background: 'var(--brand-dark)',
-                      border: 'none',
-                      borderRadius: 8,
-                      padding: '5px 12px',
-                      color: '#FFFFFF',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      transition: 'background 0.15s ease'
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = '#1F2023'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--brand-dark)'; }}
-                  >
-                    <Plus size={13} /> Nueva categoría
-                  </button>
                 </div>
-
-                {isNewCategoryOpen && (
-                  <div
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      background: 'var(--brand-accent)',
-                      border: '1px solid #FDF06F',
-                      marginBottom: 10,
-                      display: 'flex',
-                      gap: 8
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Nombre de la nueva categoría…"
-                      value={newCategoryName}
-                      onChange={e => setNewCategoryName(e.target.value)}
-                      style={{ height: 34, fontSize: 13, flex: 1 }}
-                    />
-                    <Button type="button" variant="primary" onClick={handleCreateCategory} style={{ height: 34, fontSize: 12 }}>
-                      Guardar
-                    </Button>
-                    <Button type="button" variant="secondary" onClick={() => setIsNewCategoryOpen(false)} style={{ height: 34, fontSize: 12 }}>
-                      Cancelar
-                    </Button>
-                  </div>
-                )}
 
                 <select
                   value={formCategory}
@@ -1351,7 +1348,7 @@ grant all on table public.expense_payments to anon, authenticated;
                   style={{ width: '100%', height: 40, fontSize: 13, marginBottom: 8 }}
                   required
                 >
-                  {categories.map(c => (
+                  {formCategoryOptions.map(c => (
                     <option key={c} value={c}>
                       {c}
                     </option>
@@ -1360,7 +1357,7 @@ grant all on table public.expense_payments to anon, authenticated;
 
                 {/* Botones de categorías frecuentes */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {DEFAULT_INITIAL_EXPENSE_CATEGORIES.slice(0, 8).map(catName => (
+                  {formCategoryOptions.map(catName => (
                     <button
                       key={catName}
                       type="button"
@@ -1489,7 +1486,7 @@ grant all on table public.expense_payments to anon, authenticated;
                 {formType === 'FIJO' && (
                   <div>
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      Frecuencia de Reprogramación *
+                      Periodicidad del gasto fijo *
                     </label>
                     <select
                       value={formFrequency}
@@ -1497,13 +1494,15 @@ grant all on table public.expense_payments to anon, authenticated;
                       className="input"
                       style={{ width: '100%', height: 40, fontSize: 13 }}
                     >
-                      <option value="SEMANAL">Semanal (cada 7 días)</option>
-                      <option value="QUINCENAL">Quincenal (cada 15 días)</option>
-                      <option value="MENSUAL">Mensual (cada 30 días)</option>
-                      <option value="BIMESTRAL">Bimestral (cada 60 días)</option>
-                      <option value="TRIMESTRAL">Trimestral (cada 90 días)</option>
-                      <option value="SEMESTRAL">Semestral (cada 180 días)</option>
-                      <option value="ANUAL">Anual (cada 365 días)</option>
+                      <option value="MENSUAL">Mensual</option>
+                      <option value="TRIMESTRAL">Trimestral</option>
+                      <option value="SEMESTRAL">Semestral</option>
+                      <option value="ANUAL">Anual</option>
+                      {!['MENSUAL', 'TRIMESTRAL', 'SEMESTRAL', 'ANUAL'].includes(formFrequency) && (
+                        <option value={formFrequency}>
+                          {formFrequency.charAt(0) + formFrequency.slice(1).toLowerCase()} (frecuencia anterior)
+                        </option>
+                      )}
                     </select>
                   </div>
                 )}
