@@ -868,7 +868,7 @@ async function authenticateSupabaseRequest(
   if (!session) {
     res.status(401).json({
       success: false,
-      error: 'SesiÃ³n requerida. Inicia sesiÃ³n para acceder a esta informaciÃ³n.'
+      error: 'Sesión requerida. Inicia sesión para acceder a esta información.'
     });
     return;
   }
@@ -882,7 +882,7 @@ async function authenticateSupabaseRequest(
     logAuthEvent('ACCESO_DENEGADO', getClientIp(req), `rol=${roleForAccess || 'desconocido'} ruta=${originalPath.split('?')[0]}`);
     res.status(403).json({
       success: false,
-      error: 'No tienes autorizaciÃ³n para administrar esta secciÃ³n.',
+      error: 'No tienes autorización para administrar esta sección.',
       code: 'ROLE_FORBIDDEN'
     });
     return;
@@ -1346,19 +1346,19 @@ app.post('/api/bcv/rates/manual', async (req, res: AuthenticatedResponse) => {
 
   if (!role || !['admin', 'superadmin', 'gerente', 'gerente general', 'manager', 'owner'].includes(role)) {
     return res.status(403).json({
-      error: 'AcciÃ³n restringida: La intervenciÃ³n manual de tasas requiere privilegios de Administrador.'
+      error: 'Acción restringida: La intervención manual de tasas requiere privilegios de Administrador.'
     });
   }
 
   const numCurrent = parseFloat(rate);
   if (!numCurrent || numCurrent <= 0) {
-    return res.status(400).json({ error: 'La tasa manual ingresada debe ser un nÃºmero positivo vÃ¡lido.' });
+    return res.status(400).json({ error: 'La tasa manual ingresada debe ser un número positivo válido.' });
   }
 
   const numFuture = manualFutureRate ? parseFloat(manualFutureRate) : null;
   const timeInfo = getCaracasTimeInfo();
 
-  // Rule: Si existe una tasa futura es la que se grabarÃ¡, de lo contrario se queda con la tasa actual
+  // Rule: Si existe una tasa futura es la que se grabará, de lo contrario se queda con la tasa actual
   let appliedRate = numCurrent;
   let isFutureApplied = false;
 
@@ -1805,11 +1805,11 @@ async function authenticatedSupabaseRestRequest(
     const rows = Array.isArray(body) ? body : [body];
     for (const row of rows) {
       if (!row || typeof row !== 'object') {
-        return Promise.resolve({ status: 400, data: null, error: 'El cuerpo de la solicitud no es vÃ¡lido.' });
+        return Promise.resolve({ status: 400, data: null, error: 'El cuerpo de la solicitud no es válido.' });
       }
       const rowOrgId = (row as { organization_id?: string }).organization_id;
       if (rowOrgId && rowOrgId !== context.organizationId) {
-        return Promise.resolve({ status: 403, data: null, error: 'No puede modificar datos de otra organizaciÃ³n.' });
+        return Promise.resolve({ status: 403, data: null, error: 'No puede modificar datos de otra organización.' });
       }
       (row as { organization_id?: string }).organization_id = context.organizationId;
     }
@@ -1903,7 +1903,7 @@ app.post('/api/products', authenticateSupabaseRequest, async (req, res) => {
     const rawProduct = req.body || {};
     let productPayload: Record<string, any> = { ...rawProduct };
 
-    // Sanitizar branch_id si no es UUID vÃ¡lido
+    // Sanitizar branch_id si no es UUID válido
     const isValidUuid = (val?: string | null) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
     if (productPayload.branch_id && !isValidUuid(productPayload.branch_id)) {
       delete productPayload.branch_id;
@@ -2155,7 +2155,7 @@ function savePersistedAdjustment(adjustment: any) {
 app.get('/api/inventory/movements', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   try {
-    // Resolver orgId y token (ya sea desde sesiÃ³n de usuario o entorno predeterminado)
+    // Resolver orgId y token (ya sea desde sesión de usuario o entorno predeterminado)
     let orgId = (res as AuthenticatedResponse).locals?.supabaseContext?.organizationId;
     let token = (res as AuthenticatedResponse).locals?.supabaseContext?.accessToken;
 
@@ -2289,7 +2289,7 @@ app.get('/api/inventory/movements', async (req, res) => {
       }
     }
 
-    // 4. Unificar y ordenar cronolÃ³gicamente
+    // 4. Unificar y ordenar cronológicamente
     const allMovements = [...rawMovements, ...syntheticSalesMovements, ...syntheticPurchasesMovements].sort((a, b) => {
       const timeA = new Date(a.created_at).getTime() || 0;
       const timeB = new Date(b.created_at).getTime() || 0;
@@ -2365,7 +2365,7 @@ app.post('/api/inventory/adjustments', async (req, res) => {
     );
 
     if (prodRes.error || !Array.isArray(prodRes.data) || prodRes.data.length === 0) {
-      return res.status(404).json({ success: false, error: `Producto con cÃ³digo ${sku} no encontrado en catÃ¡logo.` });
+      return res.status(404).json({ success: false, error: `Producto con código ${sku} no encontrado en catálogo.` });
     }
 
     const product = prodRes.data[0];
@@ -2559,7 +2559,7 @@ app.post('/api/orders', async (req, res) => {
   if (!orderLimit.allowed) {
     return res.status(429).json({
       success: false,
-      error: `Has alcanzado el lÃ­mite de pedidos por hora. Espera ${orderLimit.retryAfterSeconds} segundos.`
+      error: `Has alcanzado el límite de pedidos por hora. Espera ${orderLimit.retryAfterSeconds} segundos.`
     });
   }
 
@@ -2768,7 +2768,7 @@ app.post('/api/orders', async (req, res) => {
               body: movementData
             });
           } catch {
-            // Guardar en respaldo persistente local si tabla aÃºn no existe en Supabase
+            // Guardar en respaldo persistente local si tabla aún no existe en Supabase
             savePersistedAdjustment({ ...movementData, id: `mov-order-${it.sku}-${orderId}` });
           }
         }
@@ -2777,7 +2777,7 @@ app.post('/api/orders', async (req, res) => {
       }
     }
 
-    // 3. Intentar inserciÃ³n en Supabase si la tabla orders existe
+    // 3. Intentar inserción en Supabase si la tabla orders existe
     try {
       const sbOrderPayload = {
         id: orderId,
@@ -2842,7 +2842,7 @@ app.patch('/api/orders/:id/delivery-status', async (req, res) => {
     const { status, user = 'Operador', notes } = req.body || {};
     const validStatuses = ['RECIBIDO', 'PREPARADO', 'LISTO_PARA_ENTREGAR', 'EN_CAMINO', 'ENTREGADO', 'CANCELADO'];
     if (!status || !validStatuses.includes(status)) {
-      return res.status(400).json({ success: false, error: 'Estado de entrega no vÃ¡lido.' });
+      return res.status(400).json({ success: false, error: 'Estado de entrega no válido.' });
     }
 
     const currentOrders = loadPersistedOrders();
@@ -2854,7 +2854,7 @@ app.patch('/api/orders/:id/delivery-status', async (req, res) => {
     const order = currentOrders[orderIdx];
     const prevStatus = order.delivery_status;
 
-    // Reglas de transiciÃ³n de estado
+    // Reglas de transición de estado
     if (prevStatus === 'CANCELADO' && status !== 'CANCELADO') {
       return res.status(400).json({ success: false, error: 'Un pedido cancelado no puede reactivarse directamente.' });
     }
@@ -2872,7 +2872,7 @@ app.patch('/api/orders/:id/delivery-status', async (req, res) => {
     const auditEntry = {
       timestamp: nowIso,
       action: 'CAMBIO_ESTADO_ENTREGA',
-      description: `Estado de entrega actualizado: ${prevStatus} â†’ ${status}${notes ? ` (${notes})` : ''}`,
+      description: `Estado de entrega actualizado: ${prevStatus} → ${status}${notes ? ` (${notes})` : ''}`,
       user: String(user)
     };
     if (!Array.isArray(order.activity_history)) order.activity_history = [];
@@ -2880,7 +2880,7 @@ app.patch('/api/orders/:id/delivery-status', async (req, res) => {
 
     savePersistedOrder(order);
 
-    // Intentar actualizar en Supabase si estÃ¡ disponible
+    // Intentar actualizar en Supabase si está disponible
     try {
       await supabaseRestRequest(`orders?id=eq.${encodeURIComponent(order.id)}`, {
         method: 'PATCH',
@@ -2907,7 +2907,7 @@ app.patch('/api/orders/:id/payment-status', async (req, res) => {
     const { status, user = 'Operador', reference } = req.body || {};
     const validStatuses = ['PENDIENTE', 'PAGADO', 'REEMBOLSADO'];
     if (!status || !validStatuses.includes(status)) {
-      return res.status(400).json({ success: false, error: 'Estado de pago no vÃ¡lido.' });
+      return res.status(400).json({ success: false, error: 'Estado de pago no válido.' });
     }
 
     const currentOrders = loadPersistedOrders();
@@ -2927,7 +2927,7 @@ app.patch('/api/orders/:id/payment-status', async (req, res) => {
     const auditEntry = {
       timestamp: nowIso,
       action: 'CAMBIO_ESTADO_PAGO',
-      description: `Estado del pago actualizado: ${prevStatus} â†’ ${status}${reference ? ` (Ref: ${reference})` : ''}`,
+      description: `Estado del pago actualizado: ${prevStatus} → ${status}${reference ? ` (Ref: ${reference})` : ''}`,
       user: String(user)
     };
     if (!Array.isArray(order.activity_history)) order.activity_history = [];
@@ -3891,7 +3891,7 @@ app.get('/api/quotes/migration-sql', (_req, res) => {
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.send(sql);
     }
-    return res.status(404).json({ success: false, error: 'MigraciÃ³n de cotizaciones no encontrada' });
+    return res.status(404).json({ success: false, error: 'Migración de cotizaciones no encontrada' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message });
   }
@@ -3901,19 +3901,19 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
     if (!orgId) {
-      return res.status(403).json({ success: false, error: 'Sin organizaciÃ³n asignada.' });
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
     }
     const { customerId, validityDays, notes, items, exchangeRate, rateSource, isFutureRate, rateValueDate } = req.body;
 
     if (!customerId || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ success: false, error: 'Datos de cotizaciÃ³n incompletos (cliente e Ã­tems requeridos).' });
+      return res.status(400).json({ success: false, error: 'Datos de cotización incompletos (cliente e ítems requeridos).' });
     }
 
     const rate = resolveTransactionRate(exchangeRate).rate;
     const subtotal = items.reduce((acc: number, it: any) => acc + (Number(it.quantity) || 1) * (Number(it.unit_price_usd) || 0), 0);
     const totalVes = Math.round(subtotal * rate * 100) / 100;
 
-    // Obtener siguiente correlativo de cotizaciÃ³n
+    // Obtener siguiente correlativo de cotización
     const latestSales = await authenticatedSupabaseRestRequest(
       res,
       `sales?organization_id=eq.${encodeURIComponent(orgId)}&doc_type=eq.COTIZACION&select=doc_number&order=created_at.desc&limit=1`
@@ -3951,7 +3951,7 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
       body: salePayload
     });
 
-    // Si fallÃ³ por falta de la columna quote_status o expires_at, reintentar sin ellas
+    // Si falló por falta de la columna quote_status o expires_at, reintentar sin ellas
     if (
       insertSale.error &&
       typeof insertSale.error === 'string' &&
@@ -4005,10 +4005,10 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
     const saleId = createdSale?.id;
 
     if (!saleId) {
-      return res.status(200).json({ success: false, error: 'No se obtuvo el identificador de la cotizaciÃ³n generada.' });
+      return res.status(200).json({ success: false, error: 'No se obtuvo el identificador de la cotización generada.' });
     }
 
-    // Insertar Ã­tems en sale_items
+    // Insertar ítems en sale_items
     const itemsPayload = items.map((it: any) => {
       const q = Math.max(1, Number(it.quantity) || 1);
       const p = Math.max(0, Number(it.unit_price_usd) || 0);
@@ -4041,7 +4041,7 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
     });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
-    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor registrando cotizaciÃ³n.' });
+    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor registrando cotización.' });
   }
 });
 
@@ -4053,7 +4053,7 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
     const { customerId, validityDays, notes, items, exchangeRate } = req.body || {};
 
     if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ success: false, error: 'La cotizaciÃ³n debe tener al menos un Ã­tem.' });
+      return res.status(400).json({ success: false, error: 'La cotización debe tener al menos un ítem.' });
     }
 
     const rate = resolveTransactionRate(exchangeRate).rate;
@@ -4118,7 +4118,7 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
     });
   } catch (err: any) {
     if (sendRateUnavailable(res, err)) return;
-    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor actualizando cotizaciÃ³n.' });
+    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor actualizando cotización.' });
   }
 });
 
@@ -4130,7 +4130,7 @@ app.patch('/api/quotes/:id/status', async (req, res: AuthenticatedResponse) => {
     const { status } = req.body || {};
 
     if (!status) {
-      return res.status(400).json({ success: false, error: 'Debe indicar el estado de la cotizaciÃ³n.' });
+      return res.status(400).json({ success: false, error: 'Debe indicar el estado de la cotización.' });
     }
 
     const updated = await authenticatedSupabaseRestRequest(
@@ -4163,7 +4163,7 @@ app.patch('/api/quotes/:id/status', async (req, res: AuthenticatedResponse) => {
 
     return res.json({ success: true, data: updated.data });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor cambiando el estado de la cotizaciÃ³n.' });
+    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor cambiando el estado de la cotización.' });
   }
 });
 
@@ -4191,7 +4191,7 @@ app.delete('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
 
     return res.json({ success: true, data: { id: quoteId } });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor eliminando cotizaciÃ³n.' });
+    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor eliminando cotización.' });
   }
 });
 
@@ -4411,13 +4411,13 @@ function loadPersistedPaymentMethods(): any[] {
       }
     }
   } catch (err) {
-    console.warn('Aviso cargando mÃ©todos de pago locales:', err);
+    console.warn('Aviso cargando métodos de pago locales:', err);
   }
   return [
-    { id: 'pm-1', name: 'Pago MÃ³vil Banesco', currency: 'VES', type: 'Pago MÃ³vil', bank_account_id: 'a37f2b1e-2ee8-46ef-b76b-44a4f3d6b517' },
+    { id: 'pm-1', name: 'Pago Móvil Banesco', currency: 'VES', type: 'Pago Móvil', bank_account_id: 'a37f2b1e-2ee8-46ef-b76b-44a4f3d6b517' },
     { id: 'pm-2', name: 'Transferencia Banesco', currency: 'VES', type: 'Transferencia', bank_account_id: 'a37f2b1e-2ee8-46ef-b76b-44a4f3d6b517' },
     { id: 'pm-3', name: 'Punto de Venta Banesco', currency: 'VES', type: 'Punto de Venta', bank_account_id: 'a37f2b1e-2ee8-46ef-b76b-44a4f3d6b517' },
-    { id: 'pm-4', name: 'Efectivo DÃ³lares', currency: 'USD', type: 'Efectivo', bank_account_id: 'ba063cfe-3aef-4a50-b86f-52ef90bf7fdb' },
+    { id: 'pm-4', name: 'Efectivo Dólares', currency: 'USD', type: 'Efectivo', bank_account_id: 'ba063cfe-3aef-4a50-b86f-52ef90bf7fdb' },
     { id: 'pm-5', name: 'Transferencia Banco de Venezuela', currency: 'VES', type: 'Transferencia', bank_account_id: 'ef41a1a3-abce-443a-9f3c-0cfb434d06e2' }
   ];
 }
@@ -4435,7 +4435,7 @@ function savePersistedPaymentMethod(pm: any) {
     }
     fs.writeFileSync(PAYMENT_METHODS_FILE, JSON.stringify(current, null, 2), 'utf-8');
   } catch (err) {
-    console.warn('Aviso guardando mÃ©todo de pago local:', err);
+    console.warn('Aviso guardando método de pago local:', err);
   }
 }
 
@@ -4459,7 +4459,7 @@ app.post('/api/payment-methods', async (req, res) => {
     const method = req.body || {};
     const created = {
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'pm-' + Date.now(),
-      name: method.name || 'MÃ©todo',
+      name: method.name || 'Método',
       currency: method.currency || 'VES',
       type: method.type || 'Transferencia',
       bank_account_id: method.bank_account_id || null,
@@ -4622,7 +4622,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     }
     const numAmount = Number(amount);
     if (!Number.isFinite(numAmount) || numAmount <= 0) {
-      return res.status(400).json({ success: false, error: 'El monto del movimiento debe ser un nÃºmero positivo.' });
+      return res.status(400).json({ success: false, error: 'El monto del movimiento debe ser un número positivo.' });
     }
     const numRate = resolveTransactionRate(rate).rate;
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
@@ -4649,7 +4649,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     }
 
     if (!targetAccount) {
-      // Buscar cuenta segÃºn tipo o moneda
+      // Buscar cuenta según tipo o moneda
       if (movement.currency === 'USD' || concept.toLowerCase().includes('usd') || concept.toLowerCase().includes('dolar')) {
         targetAccount = accounts.find((a: any) => a.currency === 'USD' && a.status === 'Activo') ||
                         accounts.find((a: any) => a.currency === 'USD');
@@ -4662,7 +4662,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     }
 
     if (!targetAccount) {
-      return res.status(404).json({ success: false, error: 'No se encontrÃ³ la cuenta bancaria para registrar el movimiento.' });
+      return res.status(404).json({ success: false, error: 'No se encontró la cuenta bancaria para registrar el movimiento.' });
     }
 
     const resolvedAccountId = targetAccount.id;
@@ -4673,7 +4673,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     let rpcSuccess = false;
     let createdMovement: any = null;
 
-    // 1. Intentar registrar vÃ­a RPC atÃ³mica si estÃ¡ disponible
+    // 1. Intentar registrar vía RPC atómica si está disponible
     try {
       const rpcResult = await authenticatedSupabaseRestRequest(res, 'rpc/record_bank_movement', {
         method: 'POST',
@@ -4768,7 +4768,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
     const numSrcAmount = Number(sourceAmount);
     const numTgtAmount = Number(targetAmount);
     if (!Number.isFinite(numSrcAmount) || numSrcAmount <= 0 || !Number.isFinite(numTgtAmount) || numTgtAmount <= 0) {
-      return res.status(400).json({ success: false, error: 'Los montos deben ser nÃºmeros positivos.' });
+      return res.status(400).json({ success: false, error: 'Los montos deben ser números positivos.' });
     }
     const numRate = resolveTransactionRate(rate).rate;
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
@@ -4909,7 +4909,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
 
         const expensePayload = {
           organization_id: orgId,
-          name: `ComisiÃ³n bancaria - Transferencia (${reference})`,
+          name: `Comisión bancaria - Transferencia (${reference})`,
           category: 'Gastos Bancarios',
           type: 'VARIABLE',
           amount: effectiveCommission,
@@ -4918,7 +4918,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
           due_date: new Date().toISOString().slice(0, 10),
           status: 'PAGADO',
           payment_account_id: sourceAccountId,
-          notes: `ComisiÃ³n registrada automÃ¡ticamente por transferencia bancaria desde ${srcBankName} (Ref: ${reference})`
+          notes: `Comisión registrada automáticamente por transferencia bancaria desde ${srcBankName} (Ref: ${reference})`
         };
 
         await authenticatedSupabaseRestRequest(res, 'expenses', {
@@ -4927,7 +4927,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
           body: expensePayload
         });
       } catch (commErr) {
-        console.warn('Aviso registrando gasto de comisiÃ³n bancaria en transferencia:', commErr);
+        console.warn('Aviso registrando gasto de comisión bancaria en transferencia:', commErr);
       }
     }
 
@@ -4981,21 +4981,21 @@ function findExistingSupplier(
     if (idx >= 0) return { supplier: suppliersList[idx], index: idx };
   }
 
-  // 2. Coincidencia por RIF / doc_number normalizado (si no estÃ¡ vacÃ­o)
+  // 2. Coincidencia por RIF / doc_number normalizado (si no está vacío)
   const normDoc = normalizeSupplierDoc(candidate.doc_number);
   if (normDoc) {
     const idx = suppliersList.findIndex((s: any) => normalizeSupplierDoc(s?.doc_number) === normDoc);
     if (idx >= 0) return { supplier: suppliersList[idx], index: idx };
   }
 
-  // 3. Coincidencia por nombre normalizado (si no estÃ¡ vacÃ­o)
+  // 3. Coincidencia por nombre normalizado (si no está vacío)
   const normName = normalizeSupplierName(candidate.name);
   if (normName) {
     const idx = suppliersList.findIndex((s: any) => normalizeSupplierName(s?.name) === normName);
     if (idx >= 0) return { supplier: suppliersList[idx], index: idx };
   }
 
-  // 4. Coincidencia por cÃ³digo PRV
+  // 4. Coincidencia por código PRV
   if (candidate.code && candidate.code !== 'PRV-0001' && candidate.code !== 'PRV-GEN') {
     const idx = suppliersList.findIndex((s: any) => s && s.code === candidate.code);
     if (idx >= 0) return { supplier: suppliersList[idx], index: idx };
@@ -5125,7 +5125,7 @@ function autoReconcileSuppliers(orgId: string): any[] {
         organization_id: orgId,
         code: newCode,
         name: name || 'Proveedor Comercial',
-        doc_type: doc.startsWith('J') ? 'RIF JurÃ­dico' : 'RIF (J / G / V)',
+        doc_type: doc.startsWith('J') ? 'RIF Jurídico' : 'RIF (J / G / V)',
         doc_number: doc,
         phone: p.supplier_phone || '',
         email: p.supplier_email || '',
@@ -5187,7 +5187,7 @@ app.get('/api/suppliers', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
     if (!orgId) {
-      return res.status(403).json({ success: false, error: 'Sin organizaciÃ³n asignada.' });
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
     }
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
@@ -5196,7 +5196,7 @@ app.get('/api/suppliers', async (req, res: AuthenticatedResponse) => {
     const isLegacyOrg = orgId === '00000000-0000-0000-0000-000000000001';
     const autoSuppliers = isLegacyOrg ? autoReconcileSuppliers(orgId) : [];
 
-    // 2. Consultar tabla suppliers en Supabase si estÃ¡ disponible
+    // 2. Consultar tabla suppliers en Supabase si está disponible
     let dbSuppliers: any[] = [];
     try {
       const result = await authenticatedSupabaseRestRequest(
@@ -5210,7 +5210,7 @@ app.get('/api/suppliers', async (req, res: AuthenticatedResponse) => {
       console.warn('Aviso consultando suppliers en Supabase:', e);
     }
 
-    // 3. Fusionar usando findExistingSupplier por clave de negocio canÃ³nica (doc_number / name)
+    // 3. Fusionar usando findExistingSupplier por clave de negocio canónica (doc_number / name)
     const mergedList: any[] = [];
     for (const s of autoSuppliers) {
       const found = findExistingSupplier(mergedList, s);
@@ -5527,7 +5527,7 @@ app.get('/api/branches', async (_req, res: AuthenticatedResponse) => {
       return res.json({ success: true, data: result.data });
     }
 
-    // 2. Si hubo fallo de conexiÃ³n temporal con Supabase, retornar sedes persistidas del usuario (sin datos estÃ¡ticos)
+    // 2. Si hubo fallo de conexión temporal con Supabase, retornar sedes persistidas del usuario (sin datos estáticos)
     const local = loadPersistedBranches(orgId);
     return res.json({ success: true, data: local });
   } catch (err: any) {
@@ -5640,7 +5640,7 @@ app.delete('/api/branches/:id', async (req, res: AuthenticatedResponse) => {
 });
 
 // ---------------------------------------------------------------------------
-// 7.B.2 GESTIÃ“N DE USUARIOS ASOCIADOS Y CONTROL RBAC PROXY
+// 7.B.2 GESTIÓN DE USUARIOS ASOCIADOS Y CONTROL RBAC PROXY
 // ---------------------------------------------------------------------------
 const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
 
@@ -5840,7 +5840,7 @@ app.get('/api/users', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
     if (!orgId) {
-      return res.status(403).json({ success: false, error: 'Sin organizaciÃ³n asignada.' });
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
     }
 
     // 1. Obtener los user_id de los miembros de esta organización.
@@ -6188,7 +6188,7 @@ app.delete('/api/users/:id', async (req, res: AuthenticatedResponse) => {
 });
 
 // ---------------------------------------------------------------------------
-// 7.C MÃ“DULO DE GASTOS FIJOS Y VARIABLES (EXPENSES) PROXY
+// 7.C MÓDULO DE GASTOS FIJOS Y VARIABLES (EXPENSES) PROXY
 // ---------------------------------------------------------------------------
 app.get('/api/expense-categories', async (_req, res: AuthenticatedResponse) => {
   try {
@@ -6427,7 +6427,7 @@ app.delete('/api/expenses/:id', async (req, res: AuthenticatedResponse) => {
   }
 });
 
-// Endpoint para registrar pago de gasto con auditorÃ­a y enlace a tesorerÃ­a
+// Endpoint para registrar pago de gasto con auditoría y enlace a tesorería
 app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
@@ -6446,7 +6446,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
 
     const numAmount = parseFloat(amount);
     if (!numAmount || numAmount <= 0) {
-      return res.status(400).json({ success: false, error: 'Monto de pago no vÃ¡lido.' });
+      return res.status(400).json({ success: false, error: 'Monto de pago no válido.' });
     }
 
     const payDate = paidAt || new Date().toISOString().split('T')[0];
@@ -6474,7 +6474,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
       console.warn('Aviso registrando en expense_payments:', e);
     }
 
-    // 2. Si se especificÃ³ cuenta bancaria, registrar movimiento de egreso
+    // 2. Si se especificó cuenta bancaria, registrar movimiento de egreso
     if (bankAccountId) {
       try {
         const accRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bankAccountId)}&select=balance,currency,organization_id,bank_name`);
@@ -6507,7 +6507,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
             type: 'SALIDA',
             concept: notes || `Pago de gasto operativo (${currency || 'USD'} ${numAmount.toFixed(2)})`,
             reference: reference || `EXP-${id.slice(0, 8)}`,
-            user_name: 'AdministraciÃ³n / Gastos',
+            user_name: 'Administración / Gastos',
             rate: paymentRate,
             commission: 0,
             commission_type: 'Fija',
@@ -6529,7 +6529,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
       }
     }
 
-    // 3. Actualizar el registro del gasto (Ãºltimo pago y prÃ³xima fecha si es fijo)
+    // 3. Actualizar el registro del gasto (último pago y próxima fecha si es fijo)
     const updates: Record<string, any> = {
       last_payment_date: payDate,
       updated_at: new Date().toISOString()
@@ -7479,7 +7479,7 @@ app.post('/api/accounts-receivable', async (req, res: AuthenticatedResponse) => 
       organization_id: orgId,
       customer_id: resolvedCustomerId || undefined,
       doc_number: (raw.doc_number || '').trim(),
-      concept: raw.concept?.trim() || 'Venta a crÃ©dito o saldo pendiente',
+      concept: raw.concept?.trim() || 'Venta a crédito o saldo pendiente',
       total_usd: Number(raw.total_usd) || 0,
       balance_usd: Number(raw.balance_usd != null ? raw.balance_usd : raw.total_usd) || 0,
       status: raw.status || 'PENDIENTE',
@@ -7531,7 +7531,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
     const { amount_usd, amount_ves, exchange_rate, bank_account_id, payment_method, reference } = req.body || {};
     const amt = Number(amount_usd);
     if (!Number.isFinite(amt) || amt <= 0) {
-      return res.status(400).json({ success: false, error: 'Monto de abono invÃ¡lido' });
+      return res.status(400).json({ success: false, error: 'Monto de abono inválido' });
     }
 
     const orgId = res.locals.supabaseContext!.organizationId;
@@ -7615,7 +7615,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
         bAcc = accountsList.find((a: any) => a.id === targetBankAccountId);
       }
 
-      // Si no se enviÃ³ ID o no se encontrÃ³, resolver segÃºn moneda o mÃ©todo
+      // Si no se envió ID o no se encontró, resolver según moneda o método
       if (!bAcc && accountsList.length > 0) {
         const methodStr = (payment_method || '').toLowerCase();
         const wantsUsd = methodStr.includes('usd') || methodStr.includes('dolar') || (amt > 0 && (!amount_ves || Number(amount_ves) === amt));
@@ -8887,7 +8887,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
     const { amount_usd, amount_ves, exchange_rate, bank_account_id, payment_method, reference } = req.body || {};
     const amt = Number(amount_usd);
     if (!Number.isFinite(amt) || amt <= 0) {
-      return res.status(400).json({ success: false, error: 'Monto de abono invÃ¡lido' });
+      return res.status(400).json({ success: false, error: 'Monto de abono inválido' });
     }
 
     const orgId = res.locals.supabaseContext!.organizationId;
@@ -8949,7 +8949,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
       console.warn('Aviso actualizando balance de accounts_payable en Supabase:', e);
     }
 
-    // 2.b Si se especificÃ³ una cuenta bancaria, registrar egreso (SALIDA) de la cuenta
+    // 2.b Si se especificó una cuenta bancaria, registrar egreso (SALIDA) de la cuenta
     if (bank_account_id) {
       try {
         const existingMovs = loadPersistedBankMovements(bank_account_id);
@@ -9119,7 +9119,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
     // 1. Guardar compra en persistencia local
     savePersistedPurchase(purchaseRecord);
 
-    // 2. Si es compra a CRÃ‰DITO, generar y registrar automÃ¡ticamente el compromiso en cuentas por pagar
+    // 2. Si es compra a CRÉDITO, generar y registrar automáticamente el compromiso en cuentas por pagar
     if (paymentType === 'CREDITO') {
       const payableId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'pay-cr-' + Date.now();
       const payableRecord = {
@@ -9136,7 +9136,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
         balance_usd: totalUsd,
         status: 'PENDIENTE',
         due_date: dueDate,
-        description: notes || `Compra a crÃ©dito registrada bajo ${docNumber}`,
+        description: notes || `Compra a crédito registrada bajo ${docNumber}`,
         created_at: new Date().toISOString()
       };
       savePersistedPayable(payableRecord);
@@ -9144,14 +9144,14 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
       // Sincronizar en Supabase accounts_payable
       try {
         let pPayload: Record<string, any> = { ...payableRecord };
-        delete pPayload.supplier_id; // Evitar colisiÃ³n si no existe la columna en Supabase
+        delete pPayload.supplier_id; // Evitar colisión si no existe la columna en Supabase
         await supabaseRestRequest('accounts_payable', {
           method: 'POST',
           headers: { Prefer: 'return=representation' },
           body: pPayload
         });
       } catch (apErr) {
-        console.warn('Aviso sincronizando compromiso de crÃ©dito en Supabase:', apErr);
+        console.warn('Aviso sincronizando compromiso de crédito en Supabase:', apErr);
       }
     }
 
@@ -9205,7 +9205,7 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
 
     return res.json({
       success: true,
-      message: 'Compra registrada con Ã©xito.',
+      message: 'Compra registrada con éxito.',
       purchaseId,
       docNumber,
       data: purchaseRecord
@@ -9226,7 +9226,7 @@ app.get('/api/supabase/status', async (_req, res) => {
       configured: false,
       connected: false,
       url: SUPABASE_URL,
-      message: 'Supabase no estÃ¡ configurado con una URL o clave anÃ³nima vÃ¡lida.'
+      message: 'Supabase no está configurado con una URL o clave anónima válida.'
     });
   }
 
@@ -9264,7 +9264,7 @@ app.get('/api/supabase/migrations-bundle', (_req, res) => {
       return res.status(404).json({ success: false, error: 'Directorio de migraciones no encontrado.' });
     }
     const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
-    let bundledSql = `-- ==============================================================================\n-- FRENYER ERP â€” PAQUETE COMPLETO DE MIGRACIONES UNIFICADAS (0001 - 0015)\n-- ==============================================================================\n-- Ejecuta este script en el SQL Editor de tu consola de Supabase para inicializar\n-- todas las tablas, Ã­ndices, triggers y polÃ­ticas RLS necesarias para Frenyer.\n-- ==============================================================================\n\n`;
+    let bundledSql = `-- ==============================================================================\n-- FRENYER ERP — PAQUETE COMPLETO DE MIGRACIONES UNIFICADAS (0001 - 0015)\n-- ==============================================================================\n-- Ejecuta este script en el SQL Editor de tu consola de Supabase para inicializar\n-- todas las tablas, índices, triggers y políticas RLS necesarias para Frenyer.\n-- ==============================================================================\n\n`;
 
     for (const file of files) {
       bundledSql += `-- ------------------------------------------------------------------------------\n`;
@@ -9852,11 +9852,11 @@ app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!cleanEmail || !password) {
-    return res.status(400).json({ success: false, error: 'Correo y contraseÃ±a son obligatorios.' });
+    return res.status(400).json({ success: false, error: 'Correo y contraseña son obligatorios.' });
   }
 
   if (!isSupabaseConfigured) {
-    return res.status(503).json({ success: false, error: 'Supabase no estÃ¡ configurado en el servidor.' });
+    return res.status(503).json({ success: false, error: 'Supabase no está configurado en el servidor.' });
   }
 
   // Segundo contador por CORREO: rotar IP o cabeceras no evade el limite.
@@ -9876,7 +9876,7 @@ app.post('/api/auth/login', async (req, res) => {
 
   if (result.error || !result.data?.access_token) {
     logAuthEvent('LOGIN_FALLIDO', ip, `email=${cleanEmail} motivo=${result.error || 'sin token'}`);
-    return res.status(401).json({ success: false, error: 'Correo o contraseÃ±a incorrectos.' });
+    return res.status(401).json({ success: false, error: 'Correo o contraseña incorrectos.' });
   }
 
   // Credencial valida: el contador por correo y por IP se reinician.
@@ -9943,7 +9943,7 @@ app.post('/api/auth/register', async (req, res) => {
   if (!limit.allowed) {
     return res.status(429).json({
       success: false,
-      error: `Demasiados registros desde esta conexiÃ³n. Espera ${limit.retryAfterSeconds} segundos.`
+      error: `Demasiados registros desde esta conexión. Espera ${limit.retryAfterSeconds} segundos.`
     });
   }
 
@@ -10100,7 +10100,7 @@ app.get('/api/auth/session', async (req, res) => {
     clearSessionCookie(res, REFRESH_COOKIE, req);
     const sid = readOpaqueSessionHeader(req);
     if (sid) opaqueSessions.delete(sid);
-    return res.status(401).json({ success: false, error: 'Sin sesiÃ³n activa.' });
+    return res.status(401).json({ success: false, error: 'Sin sesión activa.' });
   }
 
   const refreshCookie = readCookie(req, REFRESH_COOKIE);
@@ -10318,7 +10318,7 @@ app.post('/api/auth/logout-all', async (req, res) => {
   const ip = getClientIp(req);
   const session = await resolveRequestSession(req, res as AuthenticatedResponse);
   if (!session) {
-    return res.status(401).json({ success: false, error: 'SesiÃ³n requerida. Inicia sesiÃ³n para acceder a esta informaciÃ³n.' });
+    return res.status(401).json({ success: false, error: 'Sesión requerida. Inicia sesión para acceder a esta información.' });
   }
 
   if (session.local) {
@@ -10332,7 +10332,7 @@ app.post('/api/auth/logout-all', async (req, res) => {
 
   const userId = session.remote?.user?.id || '';
   if (!userId) {
-    return res.status(401).json({ success: false, error: 'SesiÃ³n requerida. Inicia sesiÃ³n para acceder a esta informaciÃ³n.' });
+    return res.status(401).json({ success: false, error: 'Sesión requerida. Inicia sesión para acceder a esta información.' });
   }
 
   // 1) Revocar todas las sesiones del usuario en Supabase.
@@ -10373,7 +10373,7 @@ app.post('/api/auth/local-login', async (req, res) => {
   if (!ACCESS_KEY) {
     return res.status(503).json({
       success: false,
-      error: 'El acceso directo no estÃ¡ habilitado en este servidor.'
+      error: 'El acceso directo no está habilitado en este servidor.'
     });
   }
 
@@ -10434,7 +10434,7 @@ app.post('/api/auth/local-login', async (req, res) => {
 /** Inicio de sesion con Google: el servidor gestiona todo el intercambio con Supabase. */
 app.get('/api/auth/google', (req, res) => {
   if (!isSupabaseConfigured) {
-    return res.status(503).json({ success: false, error: 'Supabase no estÃ¡ configurado en el servidor.' });
+    return res.status(503).json({ success: false, error: 'Supabase no está configurado en el servidor.' });
   }
 
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
@@ -10465,7 +10465,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
 
   if (errorDescription) {
     logAuthEvent('GOOGLE_FALLIDO', ip, errorDescription);
-    return res.redirect(`/login?error=${encodeURIComponent('No se pudo iniciar sesiÃ³n con Google.')}`);
+    return res.redirect(`/login?error=${encodeURIComponent('No se pudo iniciar sesión con Google.')}`);
   }
 
   const codeVerifier = readCookie(req, 'frenyer_pkce');
@@ -10473,7 +10473,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
 
   if (!code || !codeVerifier) {
     logAuthEvent('GOOGLE_FALLIDO', ip, 'codigo o verificador ausente');
-    return res.redirect(`/login?error=${encodeURIComponent('La sesiÃ³n con Google expirÃ³. Intenta de nuevo.')}`);
+    return res.redirect(`/login?error=${encodeURIComponent('La sesión con Google expiró. Intenta de nuevo.')}`);
   }
 
   const result = await supabaseAuthRequest('token?grant_type=pkce', {
@@ -10485,7 +10485,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
 
   if (result.error || !result.data?.access_token) {
     logAuthEvent('GOOGLE_FALLIDO', ip, `motivo=${result.error || 'sin token'}`);
-    return res.redirect(`/login?error=${encodeURIComponent('No se pudo completar el inicio de sesiÃ³n con Google.')}`);
+    return res.redirect(`/login?error=${encodeURIComponent('No se pudo completar el inicio de sesión con Google.')}`);
   }
 
   const resolved = await resolveSessionUser(result.data.access_token);
@@ -10522,7 +10522,7 @@ app.post('/api/auth/customer/register', async (req, res) => {
   try {
     let authUser: any = null;
 
-    // Intentar con admin createUser si estÃ¡ disponible
+    // Intentar con admin createUser si está disponible
     try {
       const { data: adminData, error: adminError } = await supabaseServer.auth.admin.createUser({
         email,
@@ -10534,10 +10534,10 @@ app.post('/api/auth/customer/register', async (req, res) => {
         authUser = adminData.user;
       }
     } catch {
-      // Si auth.admin requiere Bearer token/service_role, recurrir al signUp estÃ¡ndar
+      // Si auth.admin requiere Bearer token/service_role, recurrir al signUp estándar
     }
 
-    // Fallback a signUp estÃ¡ndar con clave anÃ³nima (Alternativa 3)
+    // Fallback a signUp estándar con clave anónima (Alternativa 3)
     if (!authUser) {
       const { data: signData, error: signError } = await supabaseServer.auth.signUp({
         email,
