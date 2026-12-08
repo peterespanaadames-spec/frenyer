@@ -39,6 +39,9 @@ const font = "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
 // Orden de las pestañas del mockup que el login rota automáticamente.
 const PREVIEW_ORDER = ['dashboard', 'ventas', 'tienda'] as const;
 
+// Frases que se intercambian bajo el titular del hero.
+const HERO_PHRASES = ['Sin estrés', 'Sin complicaciones'] as const;
+
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -60,6 +63,15 @@ export function LoginPage() {
   const [preview, setPreview] = useState<'dashboard' | 'ventas' | 'tienda'>('dashboard');
   // Rotación automática de las pestañas del mockup: se detiene cuando el visitante elige una.
   const [previewAuto, setPreviewAuto] = useState(true);
+  const [heroPhrase, setHeroPhrase] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setHeroPhrase((prev) => (prev + 1) % HERO_PHRASES.length);
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (!previewAuto) return;
@@ -241,7 +253,7 @@ export function LoginPage() {
             >
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', animation: 'pulse 2s infinite' }} />
               <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', letterSpacing: '0.02em' }}>
-                ERP + Punto de Venta + Tienda Online
+                Gestión Administrativa + Punto de Venta + Tienda Online
               </span>
             </div>
 
@@ -269,12 +281,30 @@ export function LoginPage() {
               >
                 Punto de Venta
               </span>{' '}
-              y gestión total
+              y gestión total{' '}
+              <span
+                key={heroPhrase}
+                style={{
+                  display: 'inline-block',
+                  whiteSpace: 'nowrap',
+                  padding: '2px 10px',
+                  borderRadius: 12,
+                  background: C.zinc900,
+                  color: C.gold,
+                  border: '1px solid rgba(250,204,21,0.5)',
+                  fontSize: 'clamp(16px, 1.5vw, 22px)',
+                  lineHeight: 1.25,
+                  verticalAlign: 'middle',
+                  animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards'
+                }}
+              >
+                {HERO_PHRASES[heroPhrase]}
+              </span>
             </h1>
 
             <p style={{ color: '#475569', fontSize: 'clamp(14px, 1.15vw, 16.5px)', lineHeight: 1.6, margin: 0, maxWidth: 680 }}>
-              Digitaliza tu negocio con <strong style={{ fontWeight: 600, color: C.zinc900 }}>Frenyer</strong>. Controla Ventas Flash, inventario multimoneda{' '}
-              <span style={{ fontWeight: 600, color: '#1F2937' }}>(Bs. / USD)</span>, cuentas por cobrar y tu propia tienda online desde cualquier dispositivo.
+              Digitaliza tu negocio con <strong style={{ fontWeight: 600, color: C.zinc900 }}>Frenyer</strong> todo en un solo Lugar. Controla tus Ventas, inventario multimoneda{' '}
+              <span style={{ fontWeight: 600, color: '#1F2937' }}>(Bs. / USD)</span>, CXC, CXP y tu propia tienda online desde cualquier dispositivo.
             </p>
           </div>
 
@@ -643,12 +673,9 @@ export function LoginPage() {
                   Volver al inicio
                 </button>
 
-                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 4px 0' }}>
+                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 16px 0' }}>
                   Bienvenido de nuevo
                 </h2>
-                <p style={{ color: '#64748B', fontSize: 13.5, margin: '0 0 16px 0' }}>
-                  Ingresa tus credenciales para acceder a tu panel operativo.
-                </p>
 
                 {error && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: 12.5, marginBottom: 12 }}>
