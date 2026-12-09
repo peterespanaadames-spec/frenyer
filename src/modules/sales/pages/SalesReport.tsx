@@ -498,7 +498,7 @@ export const SalesReportPage = () => {
   const handleExportExcel = () => {
     if (reportView === 'PRODUCTOS') {
       if (topProductsList.length === 0) return;
-      const rows = topProductsList.map((p, index) => ({
+      const rows: Record<string, any>[] = topProductsList.map((p, index) => ({
         'Ranking': `#${index + 1}`,
         'Producto': p.name,
         'SKU': p.sku,
@@ -508,9 +508,55 @@ export const SalesReportPage = () => {
         'Total VES': p.totalVes.toFixed(2),
         '% Participación': totalIncome > 0 ? `${((p.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
       }));
+
+      // Fila de totales de los productos exportados
+      const exportedQuantity = topProductsList.reduce((sum, p) => sum + p.totalQuantity, 0);
+      const exportedUsd = topProductsList.reduce((sum, p) => sum + p.totalUsd, 0);
+      const exportedVes = topProductsList.reduce((sum, p) => sum + p.totalVes, 0);
+      rows.push({
+        'Ranking': '',
+        'Producto': 'TOTAL',
+        'SKU': '',
+        'Cantidad Vendida': exportedQuantity,
+        'Precio Promedio USD': (exportedQuantity > 0 ? (exportedUsd / exportedQuantity).toFixed(2) : '0.00'),
+        'Total USD': exportedUsd.toFixed(2),
+        'Total VES': exportedVes.toFixed(2),
+        '% Participación': totalIncome > 0 ? `${((exportedUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
+      });
+
       const worksheet = createWorksheetWithBusinessHeader('Reporte de Productos Más Vendidos', rows);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Productos Más Vendidos');
+
+      // Si hay un producto elegido, se agrega su desglose en una hoja aparte.
+      if (selectedProduct) {
+        const detailRows: Record<string, any>[] = productSalesRows.map(row => ({
+          'Fecha': new Date(row.sale.created_at).toLocaleDateString(),
+          'N° Comprobante': row.sale.display_number,
+          'Tipo': row.sale.doc_type,
+          'Cliente': row.sale.customer_name,
+          'Cantidad': row.quantity,
+          'Precio Unit. USD': row.unitPriceUsd.toFixed(2),
+          'Total USD': row.totalUsd.toFixed(2),
+          'Total VES': row.totalVes.toFixed(2)
+        }));
+        detailRows.push({
+          'Fecha': '',
+          'N° Comprobante': '',
+          'Tipo': '',
+          'Cliente': 'TOTAL DEL PRODUCTO',
+          'Cantidad': productSalesTotals.quantity,
+          'Precio Unit. USD': (productSalesTotals.quantity > 0 ? (productSalesTotals.totalUsd / productSalesTotals.quantity).toFixed(2) : '0.00'),
+          'Total USD': productSalesTotals.totalUsd.toFixed(2),
+          'Total VES': productSalesTotals.totalVes.toFixed(2)
+        });
+        const detailSheet = createWorksheetWithBusinessHeader(
+          `Ventas del producto: ${selectedProduct.name}${selectedProduct.sku && selectedProduct.sku !== 'S/N' ? ` (${selectedProduct.sku})` : ''}`,
+          detailRows
+        );
+        XLSX.utils.book_append_sheet(workbook, detailSheet, 'Detalle Producto');
+      }
+
       XLSX.writeFile(workbook, `Reporte_Productos_Mas_Vendidos_${new Date().toISOString().slice(0, 10)}.xlsx`);
       return;
     }
@@ -578,6 +624,51 @@ export const SalesReportPage = () => {
         p.totalVes.toFixed(2),
         totalIncome > 0 ? `"${((p.totalUsd / totalIncome) * 100).toFixed(1)}%"` : '"0%"'
       ].join(','));
+
+      // Fila de totales de los productos exportados
+      const exportedQuantity = topProductsList.reduce((sum, p) => sum + p.totalQuantity, 0);
+      const exportedUsd = topProductsList.reduce((sum, p) => sum + p.totalUsd, 0);
+      const exportedVes = topProductsList.reduce((sum, p) => sum + p.totalVes, 0);
+      rows.push([
+        '""',
+        '"TOTAL"',
+        '""',
+        exportedQuantity,
+        (exportedQuantity > 0 ? (exportedUsd / exportedQuantity).toFixed(2) : '0.00'),
+        exportedUsd.toFixed(2),
+        exportedVes.toFixed(2),
+        totalIncome > 0 ? `"${((exportedUsd / totalIncome) * 100).toFixed(1)}%"` : '"0%"'
+      ].join(','));
+
+      // Si hay un producto elegido, su desglose se agrega al final del archivo.
+      if (selectedProduct && productSalesRows.length > 0) {
+        rows.push('');
+        rows.push(`"DETALLE DEL PRODUCTO: ${selectedProduct.name.replace(/"/g, '""')} (${selectedProduct.sku.replace(/"/g, '""')})"`);
+        rows.push(['Fecha', 'N° Comprobante', 'Tipo', 'Cliente', 'Cantidad', 'Precio Unit. USD', 'Total USD', 'Total VES'].join(','));
+        productSalesRows.forEach(row => {
+          rows.push([
+            `"${new Date(row.sale.created_at).toLocaleDateString()}"`,
+            `"${row.sale.display_number.replace(/"/g, '""')}"`,
+            `"${row.sale.doc_type.replace(/"/g, '""')}"`,
+            `"${row.sale.customer_name.replace(/"/g, '""')}"`,
+            row.quantity,
+            row.unitPriceUsd.toFixed(2),
+            row.totalUsd.toFixed(2),
+            row.totalVes.toFixed(2)
+          ].join(','));
+        });
+        rows.push([
+          '""',
+          '""',
+          '""',
+          '"TOTAL DEL PRODUCTO"',
+          productSalesTotals.quantity,
+          (productSalesTotals.quantity > 0 ? (productSalesTotals.totalUsd / productSalesTotals.quantity).toFixed(2) : '0.00'),
+          productSalesTotals.totalUsd.toFixed(2),
+          productSalesTotals.totalVes.toFixed(2)
+        ].join(','));
+      }
+
       const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
