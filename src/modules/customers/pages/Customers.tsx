@@ -259,7 +259,7 @@ export function Customers() {
     setIsSaving(true);
 
     if (editingId) {
-      const success = await updateCustomerInSupabase(editingId, {
+      const result = await updateCustomerInSupabase(editingId, {
         name: nameInput.trim(),
         doc_type: docTypeInput,
         doc_number: docNumberInput.trim(),
@@ -269,11 +269,13 @@ export function Customers() {
         address: addressInput.trim()
       });
 
-      if (success) {
+      if (result.ok) {
         showToast(`Cliente ${nameInput} actualizado correctamente.`);
         await loadCustomers();
+        setIsModalOpen(false);
       } else {
-        showToast('Error al actualizar en la base de datos.');
+        // Se conserva el formulario abierto para no perder la corrección escrita.
+        showToast(result.error || 'No se pudo actualizar el cliente.');
       }
     } else {
       const nextNum = customers.length + 1;
@@ -295,32 +297,36 @@ export function Customers() {
       if (created) {
         showToast(`Cliente ${created.name} registrado exitosamente.`);
         await loadCustomers();
+        setIsModalOpen(false);
       } else {
         showToast('Error al registrar cliente.');
       }
     }
 
     setIsSaving(false);
-    setIsModalOpen(false);
   };
 
   // Toggle status
   const handleToggleStatus = async (client: DbCustomer) => {
     const newStatus = client.status === 'Activo' ? 'Inactivo' : 'Activo';
-    const success = await updateCustomerInSupabase(client.id, { status: newStatus });
-    if (success) {
+    const result = await updateCustomerInSupabase(client.id, { status: newStatus });
+    if (result.ok) {
       showToast(`Estado cambiado a ${newStatus}.`);
       await loadCustomers();
+    } else {
+      showToast(result.error || 'No se pudo cambiar el estado del cliente.');
     }
   };
 
   // Delete
   const handleDeleteCustomer = async (id: string) => {
-    const success = await deleteCustomerFromSupabase(id);
-    if (success) {
+    const result = await deleteCustomerFromSupabase(id);
+    if (result.ok) {
       if (selectedClient?.id === id) setSelectedClient(null);
       showToast('Cliente eliminado correctamente.');
       await loadCustomers();
+    } else {
+      showToast(result.error || 'No se pudo eliminar el cliente.');
     }
   };
 

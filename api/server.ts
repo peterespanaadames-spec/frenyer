@@ -3811,18 +3811,28 @@ app.post('/api/customers', async (req, res: AuthenticatedResponse) => {
 app.patch('/api/customers/:id', async (req, res: AuthenticatedResponse) => {
   try {
     const customerId = req.params.id;
-    const result = await authenticatedSupabaseRestRequest(res, `customers?id=eq.${encodeURIComponent(customerId)}`, {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(401).json({ success: false, error: 'Sesión no válida. Inicia sesión de nuevo.' });
+    }
+    // El proxy usa la clave de servicio (omite RLS), por eso el filtro por
+    // organización es obligatorio: solo se edita un cliente del propio tenant.
+    const endpoint = `customers?id=eq.${encodeURIComponent(customerId)}&organization_id=eq.${encodeURIComponent(orgId)}`;
+    const result = await authenticatedSupabaseRestRequest(res, endpoint, {
       method: 'PATCH',
       headers: { 'Prefer': 'return=representation' },
       body: req.body
     });
 
     if (result.error) {
-      const saved = localCustomers.upsert({ ...req.body, id: customerId }, ['id']);
+      const saved = localCustomers.upsert({ ...req.body, id: customerId, organization_id: orgId }, ['id']);
       return res.json({ success: true, data: saved, source: 'local' });
     }
 
     const updated = Array.isArray(result.data) ? result.data[0] : result.data;
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'El cliente no existe en tu organización.' });
+    }
     return res.json({ success: true, data: updated });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error en servidor' });
@@ -3832,7 +3842,13 @@ app.patch('/api/customers/:id', async (req, res: AuthenticatedResponse) => {
 app.delete('/api/customers/:id', async (req, res: AuthenticatedResponse) => {
   try {
     const customerId = req.params.id;
-    const result = await authenticatedSupabaseRestRequest(res, `customers?id=eq.${encodeURIComponent(customerId)}`, {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(401).json({ success: false, error: 'Sesión no válida. Inicia sesión de nuevo.' });
+    }
+    // Igual que en PATCH: el borrado se limita al cliente de la organización activa.
+    const endpoint = `customers?id=eq.${encodeURIComponent(customerId)}&organization_id=eq.${encodeURIComponent(orgId)}`;
+    const result = await authenticatedSupabaseRestRequest(res, endpoint, {
       method: 'DELETE'
     });
 

@@ -250,39 +250,45 @@ export async function createCustomerInSupabase(customer: Omit<DbCustomer, 'id' |
   }
 }
 
-export async function updateCustomerInSupabase(id: string, updates: Partial<DbCustomer>): Promise<boolean> {
-  try {
-    const { error } = await supabase
-      .from('customers')
-      .update(updates)
-      .eq('id', id);
+export interface CustomerWriteResult {
+  ok: boolean;
+  error?: string;
+}
 
-    if (error) {
-      console.error('Error updating customer in Supabase:', error.message);
-      return false;
-    }
-    return true;
+export async function updateCustomerInSupabase(id: string, updates: Partial<DbCustomer>): Promise<CustomerWriteResult> {
+  // La escritura va por el proxy del servidor: el navegador no tiene credenciales
+  // de Supabase (el cliente local es inerte), por lo que un update directo nunca
+  // aplicaba la RLS y el cambio no se guardaba.
+  try {
+    const res = await authenticatedFetch(`/api/customers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates)
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success) return { ok: true };
+    const error = json?.error || json?.message || `No se pudo guardar (HTTP ${res.status}).`;
+    console.error('Error updating customer:', res.status, error);
+    return { ok: false, error };
   } catch (err) {
-    console.error('Network error updating customer in Supabase:', err);
-    return false;
+    console.error('Network error updating customer:', err);
+    return { ok: false, error: 'No se pudo conectar con el servidor.' };
   }
 }
 
-export async function deleteCustomerFromSupabase(id: string): Promise<boolean> {
+export async function deleteCustomerFromSupabase(id: string): Promise<CustomerWriteResult> {
   try {
-    const { error } = await supabase
-      .from('customers')
-      .delete()
-      .eq('id', id);
-
-    if (error) {
-      console.error('Error deleting customer from Supabase:', error.message);
-      return false;
-    }
-    return true;
+    const res = await authenticatedFetch(`/api/customers/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success) return { ok: true };
+    const error = json?.error || json?.message || `No se pudo eliminar (HTTP ${res.status}).`;
+    console.error('Error deleting customer:', res.status, error);
+    return { ok: false, error };
   } catch (err) {
-    console.error('Network error deleting customer from Supabase:', err);
-    return false;
+    console.error('Network error deleting customer:', err);
+    return { ok: false, error: 'No se pudo conectar con el servidor.' };
   }
 }
 
