@@ -151,14 +151,16 @@ interface PaymentEntry {
 }
 
 /**
- * Tope de cantidad para ítems de Venta Libre: el botón «+» no pasa de 12.
- * Si el usuario escribe otra cantidad a mano, esa cantidad se respeta.
+ * Stock y tope de cantidad de un ítem de Venta Libre: 12 unidades.
+ * No es inventario real; se asigna este valor para que el producto libre
+ * quede registrado con 12 unidades y no con un stock ficticio de 9999.
  */
 const FREE_ITEM_MAX_QTY = 12;
+const FREE_ITEM_STOCK = FREE_ITEM_MAX_QTY;
 
-/** Un ítem de venta libre no tiene stock real: se crea con stock 9999 y SKU «VL-». */
+/** Un ítem de venta libre se identifica por su SKU «VL-» (y el stock legado 9999). */
 function isFreeItem(item: CartItem): boolean {
-  return item.stock >= 9999 || String(item.sku).startsWith('VL-');
+  return String(item.sku).startsWith('VL-') || item.stock >= 9999;
 }
 
 async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> {
@@ -660,10 +662,10 @@ export function Sales() {
         .map(item => {
           if (item.sku === sku) {
             const currentQty = Number(item.quantity) || 1;
-            // Venta libre: el botón «+» topa en 12; una cantidad escrita a mano se respeta.
+            // Venta libre: la cantidad máxima es el stock asignado (12).
             if (delta > 0 && isFreeItem(item) && currentQty >= FREE_ITEM_MAX_QTY) {
               showToast(
-                `La cantidad máxima por defecto en Venta Libre es ${FREE_ITEM_MAX_QTY}. Escribe la cantidad a mano si necesitas más.`,
+                `La cantidad máxima en Venta Libre es ${FREE_ITEM_MAX_QTY} unidades.`,
                 'info'
               );
               return item;
@@ -821,8 +823,8 @@ export function Sales() {
     e.preventDefault();
     const price = parseFloat(freeItemPriceUSD);
     if (isNaN(price) || price <= 0) return;
-    // La cantidad escrita a mano se respeta; el tope de 12 aplica solo al botón «+».
-    const qty = Math.max(1, parseInt(freeItemQuantity) || 1);
+    // El ítem de venta libre tiene stock de 12: la cantidad se limita a ese tope.
+    const qty = Math.min(FREE_ITEM_MAX_QTY, Math.max(1, parseInt(freeItemQuantity) || 1));
 
     const sku = `VL-${Date.now().toString().slice(-4)}`;
     const cleanName = freeItemName.trim() || 'Venta Libre';
@@ -838,7 +840,7 @@ export function Sales() {
         priceCustom: price,
         priceMode: 'menor',
         quantity: qty,
-        stock: 9999
+        stock: FREE_ITEM_STOCK
       }
     ]);
     setIsFreeItemOpen(false);
@@ -853,7 +855,7 @@ export function Sales() {
       category: 'Venta Libre',
       cost_usd: 0,
       price_usd: price,
-      stock: 9999,
+      stock: FREE_ITEM_STOCK,
       // El ítem de venta libre se crea igual que cualquier producto: aviso con stock mínimo 3
       min_stock: 3,
       unit: 'unidad',
@@ -2082,7 +2084,7 @@ export function Sales() {
                               }}
                               title={
                                 isFreeItem(item)
-                                  ? `Cantidad máxima por defecto: ${FREE_ITEM_MAX_QTY}. Escribe la cantidad si necesitas más.`
+                                  ? `Cantidad máxima en Venta Libre: ${FREE_ITEM_MAX_QTY} unidades.`
                                   : `Stock disponible: ${item.stock}. Puedes escribir la cantidad deseada.`
                               }
                             />
@@ -3980,6 +3982,7 @@ export function Sales() {
                     className="input"
                     type="number"
                     min="1"
+                    max={FREE_ITEM_MAX_QTY}
                     step="1"
                     value={freeItemQuantity}
                     onChange={(e) => setFreeItemQuantity(e.target.value)}
@@ -4023,7 +4026,7 @@ export function Sales() {
                   </button>
                 </div>
                 <span className="muted small" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
-                  El botón <b>+</b> llega hasta {FREE_ITEM_MAX_QTY} unidades. Si necesitas más, escribe la cantidad directamente en el campo.
+                  Máximo <b>{FREE_ITEM_MAX_QTY}</b> unidades por ítem de Venta Libre.
                 </span>
               </div>
 
