@@ -9,7 +9,8 @@ import {
   Printer, 
   FileText,
   FileSpreadsheet,
-  ExternalLink
+  ExternalLink,
+  X
 } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
@@ -59,6 +60,34 @@ interface SaleRecord {
   payments?: SalePaymentRecord[];
 }
 
+/**
+ * Identidad de un producto dentro del reporte: se usa el SKU cuando existe
+ * (los pedidos web traen «WEB» y los históricos «S/N», que no identifican);
+ * en esos casos se agrupa por nombre.
+ */
+function saleItemKey(item: { sku?: string | null; name?: string | null }): string {
+  const sku = String(item.sku || '').trim();
+  const usableSku = sku && sku !== 'S/N' && sku !== 'WEB' ? sku : '';
+  return usableSku || String(item.name || '').trim() || 'Producto sin nombre';
+}
+
+interface ProductSalesRow {
+  sale: SaleRecord;
+  quantity: number;
+  unitPriceUsd: number;
+  totalUsd: number;
+  totalVes: number;
+}
+
+/** Escapa texto para incrustarlo en el HTML de impresión. */
+function escapeReportHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export const SalesReportPage = () => {
   const navigate = useNavigate();
   const [period, setPeriod] = useState<'today' | 'week' | 'month' | 'all' | 'custom'>('month');
@@ -70,6 +99,8 @@ export const SalesReportPage = () => {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [exchangeRate, setExchangeRate] = useState(getActiveExchangeRate());
+  // Producto elegido para ver su detalle (unidades, monto y ventas totalizadas).
+  const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null);
 
   // Tasa histórica de cada documento. Los reportes deben mostrar los bolívares
   // del momento de la venta, no reconvertir el histórico con la tasa de hoy.
@@ -326,8 +357,9 @@ export const SalesReportPage = () => {
   });
 
   // Cálculo de Productos Más Vendidos a partir del periodo filtrado
-  const topProductsList = (() => {
+  const allProductsList = (() => {
     const map = new Map<string, {
+      key: string;
       sku: string;
       name: string;
       totalQuantity: number;
@@ -339,8 +371,9 @@ export const SalesReportPage = () => {
     salesMatchingPeriodAndDoc.forEach(s => {
       const saleRate = rateFor(s);
       (s.items || []).forEach(it => {
-        const key = (it.sku && it.sku !== 'S/N' && it.sku !== 'WEB') ? it.sku : it.name;
+        const key = saleItemKey(it);
         const current = map.get(key) || {
+          key,
           sku: it.sku || 'S/N',
           name: it.name || 'Producto sin nombre',
           totalQuantity: 0,
@@ -356,15 +389,52 @@ export const SalesReportPage = () => {
       });
     });
 
-    let list = Array.from(map.values()).sort((a, b) => b.totalQuantity - a.totalQuantity);
-
-    if (searchQuery.trim() && reportView === 'PRODUCTOS') {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(p => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
-    }
-
-    return list;
+    return Array.from(map.values()).sort((a, b) => b.totalQuantity - a.totalQuantity);
   })();
+
+  // Lista visible según la búsqueda del usuario
+  const topProductsList = (() => {
+    if (!searchQuery.trim() || reportView !== 'PRODUCTOS') return allProductsList;
+    const q = searchQuery.toLowerCase();
+    return allProductsList.filter(p => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
+  })();
+
+  // Detalle del producto elegido: unidades, montos y cada venta que lo incluyó.
+  const selectedProduct = selectedProductKey
+    ? allProductsList.find(p => p.key === selectedProductKey) || null
+    : null;
+
+  const productSalesRows: ProductSalesRow[] = (() => {
+    if (!selectedProductKey) return [];
+    const rows: ProductSalesRow[] = [];
+    salesMatchingPeriodAndDoc.forEach(s => {
+      const saleRate = rateFor(s);
+      (s.items || []).forEach(it => {
+        if (saleItemKey(it) !== selectedProductKey) return;
+        const quantity = Number(it.quantity) || 1;
+        const totalUsd = Number(it.total_usd) || 0;
+        rows.push({
+          sale: s,
+          quantity,
+          unitPriceUsd: Number(it.unit_price_usd) || (quantity > 0 ? totalUsd / quantity : 0),
+          totalUsd,
+          totalVes: totalUsd * saleRate
+        });
+      });
+    });
+    return rows.sort((a, b) => new Date(b.sale.created_at).getTime() - new Date(a.sale.created_at).getTime());
+  })();
+
+  const productSalesTotals = productSalesRows.reduce(
+    (acc, row) => {
+      acc.quantity += row.quantity;
+      acc.totalUsd += row.totalUsd;
+      acc.totalVes += row.totalVes;
+      acc.sales.add(row.sale.id);
+      return acc;
+    },
+    { quantity: 0, totalUsd: 0, totalVes: 0, sales: new Set<string>() }
+  );
 
   // Cálculo de Métodos de Pago a partir del periodo filtrado
   const paymentMethodsList = (() => {
@@ -745,6 +815,101 @@ export const SalesReportPage = () => {
           setTimeout(function() {
             window.print();
           }, 500);
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+  };
+
+  // Imprime el detalle del producto elegido: totales y cada venta que lo incluyó.
+  const handlePrintProduct = () => {
+    if (!selectedProduct) return;
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('Permite las ventanas emergentes para imprimir el detalle del producto.');
+      return;
+    }
+
+    const business = getBusinessProfile();
+    const productName = selectedProduct.name;
+    const productSku = selectedProduct.sku;
+    const averagePrice = productSalesTotals.quantity > 0 ? productSalesTotals.totalUsd / productSalesTotals.quantity : 0;
+
+    const rowsHtml = productSalesRows.map(row => `
+      <tr>
+        <td>${new Date(row.sale.created_at).toLocaleDateString()}</td>
+        <td><b>${escapeReportHtml(row.sale.display_number)}</b></td>
+        <td>${escapeReportHtml(row.sale.doc_type)}</td>
+        <td>${escapeReportHtml(row.sale.customer_name)}</td>
+        <td style="text-align: center;">${row.quantity}</td>
+        <td style="text-align: right;">$${row.unitPriceUsd.toFixed(2)}</td>
+        <td style="text-align: right;">$${row.totalUsd.toFixed(2)}</td>
+        <td style="text-align: right;">Bs. ${row.totalVes.toFixed(2)}</td>
+      </tr>
+    `).join('');
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Ventas del producto ${escapeReportHtml(productName)} - ${business.businessName}</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 25px; margin: 0; background: #ffffff; }
+          h1 { font-size: 18px; margin: 0 0 4px; }
+          .sub { font-size: 12px; color: #64748b; margin: 0 0 16px; }
+          .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
+          .box { flex: 1 1 160px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; }
+          .box .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; font-weight: 700; }
+          .box .value { font-size: 16px; font-weight: 800; margin-top: 4px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11.5px; }
+          th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
+          th { background: #4b5563; color: #ffffff; }
+          tr:nth-child(even) { background: #f8fafc; }
+          tfoot td { background: #f1f5f9; font-weight: 800; }
+          .footer { margin-top: 30px; font-size: 11px; color: #94a3b8; text-align: right; }
+          @media print { body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+        </style>
+      </head>
+      <body>
+        <h1>Ventas del producto: ${escapeReportHtml(productName)}</h1>
+        <p class="sub">SKU: ${escapeReportHtml(productSku)} · Generado el ${new Date().toLocaleString()} · Tasa BCV de referencia: ${exchangeRate.toFixed(2)} Bs/USD (cada venta conserva la tasa de su fecha)</p>
+        <div class="summary">
+          <div class="box"><div class="label">Unidades vendidas</div><div class="value">${productSalesTotals.quantity}</div></div>
+          <div class="box"><div class="label">Total ventas USD</div><div class="value">$${productSalesTotals.totalUsd.toFixed(2)}</div></div>
+          <div class="box"><div class="label">Total ventas VES</div><div class="value">Bs. ${productSalesTotals.totalVes.toFixed(2)}</div></div>
+          <div class="box"><div class="label">Comprobantes</div><div class="value">${productSalesTotals.sales.size}</div></div>
+          <div class="box"><div class="label">Precio promedio USD</div><div class="value">$${averagePrice.toFixed(2)}</div></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>N° Comprobante</th>
+              <th>Tipo</th>
+              <th>Cliente</th>
+              <th style="text-align: center;">Cantidad</th>
+              <th style="text-align: right;">Precio Unit. USD</th>
+              <th style="text-align: right;">Total USD</th>
+              <th style="text-align: right;">Total VES</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot>
+            <tr>
+              <td colspan="4">TOTAL DEL PRODUCTO</td>
+              <td style="text-align: center;">${productSalesTotals.quantity}</td>
+              <td style="text-align: right;">$${averagePrice.toFixed(2)}</td>
+              <td style="text-align: right;">$${productSalesTotals.totalUsd.toFixed(2)}</td>
+              <td style="text-align: right;">Bs. ${productSalesTotals.totalVes.toFixed(2)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        ${getReportFooterHtml()}
+        <script>
+          setTimeout(function() { window.print(); }, 500);
         </script>
       </body>
       </html>
@@ -1177,10 +1342,130 @@ export const SalesReportPage = () => {
 
         {reportView === 'PRODUCTOS' && (
           <>
-            <div className="section-head">
+            <div className="section-head rep-prod-head">
               <h3>Ranking de Productos Más Vendidos</h3>
-              <span className="badge brand">{topProductsList.length} artículos</span>
+              <div className="rep-prod-head__actions">
+                <select
+                  className="input rep-prod-picker"
+                  value={selectedProductKey ?? ''}
+                  onChange={(e) => setSelectedProductKey(e.target.value || null)}
+                  aria-label="Ver un producto específico"
+                  title="Buscar y ver un producto específico"
+                >
+                  <option value="">Ver un producto específico…</option>
+                  {allProductsList.map(p => (
+                    <option key={p.key} value={p.key}>
+                      {p.name}{p.sku && p.sku !== 'S/N' ? ` · ${p.sku}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className="badge brand">{topProductsList.length} artículos</span>
+              </div>
             </div>
+
+            {selectedProduct && (
+              <div className="rep-prod-detail">
+                <div className="rep-prod-detail__head">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="rep-prod-detail__kicker">Detalle del producto</div>
+                    <h4 className="rep-prod-detail__title">{selectedProduct.name}</h4>
+                    <div className="rep-prod-detail__sub">
+                      SKU {selectedProduct.sku} · {productSalesTotals.sales.size} comprobante(s) · {productSalesRows.length} línea(s) de venta
+                    </div>
+                  </div>
+                  <div className="rep-prod-detail__actions">
+                    <Button
+                      variant="secondary"
+                      onClick={handlePrintProduct}
+                      style={{ height: 32, padding: '0 10px', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <Printer size={13} /> Imprimir
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProductKey(null)}
+                      aria-label="Cerrar detalle del producto"
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        border: '1px solid var(--border)',
+                        background: '#fff',
+                        color: '#475569',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rep-prod-detail__kpis">
+                  <div className="rep-prod-kpi">
+                    <div className="rep-prod-kpi__label">Unidades vendidas</div>
+                    <div className="rep-prod-kpi__value">{productSalesTotals.quantity}</div>
+                  </div>
+                  <div className="rep-prod-kpi">
+                    <div className="rep-prod-kpi__label">Total ventas USD</div>
+                    <div className="rep-prod-kpi__value">{formatUSD(productSalesTotals.totalUsd)}</div>
+                  </div>
+                  <div className="rep-prod-kpi">
+                    <div className="rep-prod-kpi__label">Total ventas VES</div>
+                    <div className="rep-prod-kpi__value">{formatVES(productSalesTotals.totalVes)}</div>
+                  </div>
+                  <div className="rep-prod-kpi">
+                    <div className="rep-prod-kpi__label">Comprobantes</div>
+                    <div className="rep-prod-kpi__value">{productSalesTotals.sales.size}</div>
+                  </div>
+                  <div className="rep-prod-kpi">
+                    <div className="rep-prod-kpi__label">Precio promedio USD</div>
+                    <div className="rep-prod-kpi__value">
+                      {formatUSD(productSalesTotals.quantity > 0 ? productSalesTotals.totalUsd / productSalesTotals.quantity : 0)}
+                    </div>
+                  </div>
+                </div>
+
+                {productSalesRows.length === 0 ? (
+                  <MobileEmptyState title="Este producto no tiene ventas en el rango de fechas seleccionado." />
+                ) : (
+                  <div className="rep-prod-sales">
+                    <div className="rep-prod-sales__head">
+                      <span>Fecha</span>
+                      <span>Comprobante</span>
+                      <span>Cliente</span>
+                      <span className="num">Cant.</span>
+                      <span className="num">Precio USD</span>
+                      <span className="num">Total USD</span>
+                      <span className="num">Total VES</span>
+                    </div>
+                    {productSalesRows.map((row, index) => (
+                      <div className="rep-prod-sales__row" key={row.sale.id + '-' + index}>
+                        <span data-label="Fecha">{new Date(row.sale.created_at).toLocaleDateString()}</span>
+                        <span data-label="Comprobante"><b>{row.sale.display_number}</b></span>
+                        <span data-label="Cliente" className="is-wide">{row.sale.customer_name}</span>
+                        <span data-label="Cant." className="num">{row.quantity}</span>
+                        <span data-label="Precio USD" className="num">{formatUSD(row.unitPriceUsd)}</span>
+                        <span data-label="Total USD" className="num">{formatUSD(row.totalUsd)}</span>
+                        <span data-label="Total VES" className="num">{formatVES(row.totalVes)}</span>
+                      </div>
+                    ))}
+                    <div className="rep-prod-sales__row is-total">
+                      <span data-label="Total" className="is-total-label">TOTAL DEL PRODUCTO</span>
+                      <span data-label="Cant." className="num">{productSalesTotals.quantity}</span>
+                      <span data-label="Precio USD" className="num">
+                        {formatUSD(productSalesTotals.quantity > 0 ? productSalesTotals.totalUsd / productSalesTotals.quantity : 0)}
+                      </span>
+                      <span data-label="Total USD" className="num">{formatUSD(productSalesTotals.totalUsd)}</span>
+                      <span data-label="Total VES" className="num">{formatVES(productSalesTotals.totalVes)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {topProductsList.length === 0 ? (
               <MobileEmptyState title="No se registraron productos vendidos en el rango de fechas seleccionado." />
             ) : (
@@ -1202,8 +1487,15 @@ export const SalesReportPage = () => {
                     {topProductsList.map((prod, index) => {
                       const sharePercent = totalIncome > 0 ? (prod.totalUsd / totalIncome) * 100 : 0;
                       const avgPrice = prod.totalQuantity > 0 ? prod.totalUsd / prod.totalQuantity : 0;
+                      const isSelected = selectedProductKey === prod.key;
                       return (
-                        <tr key={prod.sku + '-' + prod.name + '-' + index}>
+                        <tr
+                          key={prod.key}
+                          className={`rep-prod-row${isSelected ? ' is-active' : ''}`}
+                          onClick={() => setSelectedProductKey(prod.key)}
+                          title="Ver el detalle de ventas de este producto"
+                          style={{ cursor: 'pointer' }}
+                        >
                           <td>
                             <span 
                               style={{
