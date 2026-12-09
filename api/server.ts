@@ -7378,7 +7378,7 @@ app.get('/api/sales/report', async (_req, res: AuthenticatedResponse) => {
   const [rateRes, salesRes, customersRes, banksRes, paymentsRes, itemsRes] = await Promise.all([
     authenticatedSupabaseRestRequest(res, 'exchange_rates?select=rate&order=observed_at.desc&limit=1')
       .catch(() => ({ status: 500, data: null, error: 'error' })),
-    authenticatedSupabaseRestRequest(res, 'sales?select=*&order=created_at.desc&limit=1000')
+    authenticatedSupabaseRestRequest(res, 'sales?select=*&doc_type=in.(FACTURA,NOTA)&order=created_at.desc&limit=1000')
       .catch((err: any) => ({ status: 500, data: null, error: err?.message || 'error' })),
     authenticatedSupabaseRestRequest(res, 'customers?select=id,name,doc_number,doc_type,phone&limit=2000')
       .catch((err: any) => ({ status: 500, data: null, error: err?.message || 'error' })),

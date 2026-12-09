@@ -192,21 +192,25 @@ export const SalesReportPage = () => {
       const unifiedRecords: SaleRecord[] = [];
 
       (salesData || []).forEach((s: any) => {
+        const rawDocType = (s.doc_type || '').toUpperCase();
+        // Este reporte solo registra comprobantes emitidos: facturas y notas de
+        // entrega. Una cotización no cuenta hasta convertirse en una de ellas.
+        if (rawDocType !== 'FACTURA' && rawDocType !== 'NOTA') return;
+
         const cust = s.customer_id ? customerMap.get(s.customer_id) : null;
         const customerName = cust?.name || s.customer_name || 'Consumidor Final';
         const customerDoc = cust?.doc_number || s.customer_doc || 'N/A';
 
-        const rawDocType = (s.doc_type || 'FACTURA').toUpperCase();
         let displayNumber = s.doc_number || s.id.slice(0, 8);
         if (rawDocType === 'FACTURA') {
           displayNumber = displayNumber.startsWith('FACT-') ? displayNumber : `FACT-${displayNumber}`;
         } else if (rawDocType === 'NOTA') {
           displayNumber = displayNumber.startsWith('NE-') ? displayNumber : `NE-${displayNumber}`;
-        } else if (rawDocType === 'PEDIDO' || rawDocType === 'PEDIDO_WEB') {
-          displayNumber = displayNumber.startsWith('#') || displayNumber.startsWith('PED-') ? displayNumber : `#${displayNumber}`;
         }
 
         const salePayments = paymentsBySale.get(s.id) || [];
+        // Comprobante emitido sin método de pago ni pago registrado: no cuenta.
+        if (!s.payment_type && salePayments.length === 0) return;
         const saleItems = itemsBySale.get(s.id) || [];
         const paymentDisplay = salePayments && salePayments.length > 0 
           ? Array.from(new Set(salePayments.map(p => p.method))).join(', ') 
@@ -234,63 +238,8 @@ export const SalesReportPage = () => {
         });
       });
 
-      // 6. Consultar pedidos web desde /api/orders (para incluir pedidos web que aún no se hayan facturado en sales)
-      try {
-        const ordersRes = await authenticatedFetch('/api/orders');
-        if (ordersRes.ok) {
-          const json = await ordersRes.json();
-          if (json.success && Array.isArray(json.data)) {
-            const existingSalesIds = new Set(unifiedRecords.map(r => r.id));
-            const existingSalesNums = new Set(unifiedRecords.map(r => r.doc_number));
-
-            json.data.forEach((o: any) => {
-              const orderNum = o.order_number || o.id.slice(0, 8);
-              if (existingSalesIds.has(o.id) || existingSalesNums.has(orderNum)) {
-                return;
-              }
-
-              const displayNum = orderNum.startsWith('#') || orderNum.startsWith('PED-') ? orderNum : `#${orderNum}`;
-
-              const oItems: SaleItemRecord[] = (o.items || []).map((it: any) => ({
-                sku: it.sku || 'WEB',
-                name: it.name || it.product_name || 'Producto Web',
-                quantity: Number(it.quantity) || 1,
-                unit_price_usd: Number(it.unit_price_usd || it.price) || 0,
-                total_usd: Number(it.total_usd || it.total || (Number(it.quantity || 1) * Number(it.unit_price_usd || it.price || 0)))
-              }));
-
-              const oPayments: SalePaymentRecord[] = [{
-                method: o.payment_method || 'Pago Móvil',
-                amount_usd: Number(o.total_usd) || 0
-              }];
-
-              unifiedRecords.push({
-                id: o.id,
-                doc_type: 'PEDIDO_WEB',
-                doc_number: orderNum,
-                display_number: displayNum,
-                created_at: o.created_at,
-                total_usd: Number(o.total_usd) || 0,
-                exchange_rate: Number(o.exchange_rate) > 1 ? Number(o.exchange_rate) : undefined,
-                total_ves: Number(o.total_ves) > 0 ? Number(o.total_ves) : undefined,
-                discount_percent: Number(o.discount_percent) || 0,
-                discount_usd: Number(o.discount_usd) || 0,
-                surcharge_usd: Number(o.surcharge_usd) || 0,
-                surcharge_reason: o.surcharge_reason || '',
-                status: o.delivery_status || o.payment_status || 'ENTREGADO',
-                customer_name: o.customer_name || 'Cliente Web',
-                customer_doc: o.customer_doc || 'N/A',
-                payment_method: o.payment_method || 'Pago Móvil',
-                items: oItems,
-                payments: oPayments
-              });
-            });
-          }
-        }
-      } catch (orderErr) {
-        console.warn('Aviso consultando /api/orders:', orderErr);
-      }
-
+      // Solo comprobantes emitidos (facturas y notas de entrega): los pedidos
+      // web y las cotizaciones no forman parte de este reporte de ventas.
       // Ordenar cronológicamente descendente
       unifiedRecords.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       setSales(unifiedRecords);
@@ -336,7 +285,6 @@ export const SalesReportPage = () => {
     if (docTypeFilter !== 'TODOS') {
       if (docTypeFilter === 'FACTURA' && s.doc_type !== 'FACTURA') return false;
       if (docTypeFilter === 'NOTA' && s.doc_type !== 'NOTA') return false;
-      if (docTypeFilter === 'PEDIDO' && !['PEDIDO', 'PEDIDO_WEB'].includes(s.doc_type)) return false;
     }
 
     return true;
@@ -1322,7 +1270,6 @@ export const SalesReportPage = () => {
           <option value="TODOS">Todos los comprobantes</option>
           <option value="FACTURA">Facturas</option>
           <option value="NOTA">Notas de Entrega</option>
-          <option value="PEDIDO">Pedidos Web</option>
         </select>
       </div>
 
