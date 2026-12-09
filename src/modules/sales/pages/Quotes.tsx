@@ -60,7 +60,7 @@ import {
   convertQuoteToInvoiceInSupabase,
   rejectQuoteInSupabase,
   fetchBankAccountsFromSupabase,
-  getNextInvoiceCorrelative,
+  fetchNextQuoteDocument,
   type ConvertQuoteOptions,
   type DbQuote
 } from '../../../lib/supabase/db';
@@ -151,7 +151,9 @@ export function QuotesPage() {
 
   // Convert confirm modal
   const [convertQuote, setConvertQuote] = useState<DbQuote | null>(null);
+  const [convertDocType, setConvertDocType] = useState<'FACTURA' | 'NOTA'>('FACTURA');
   const [convertNextCorrelative, setConvertNextCorrelative] = useState('');
+  const [convertControlNumber, setConvertControlNumber] = useState('');
   const [isCheckingCorrelative, setIsCheckingCorrelative] = useState(false);
   const [convertPaymentType, setConvertPaymentType] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
   const [convertBankAccounts, setConvertBankAccounts] = useState<any[]>([]);
@@ -164,6 +166,8 @@ export function QuotesPage() {
   const [isConverting, setIsConverting] = useState(false);
   const [convertResult, setConvertResult] = useState<{
     invoiceDocNumber?: string;
+    docType?: 'FACTURA' | 'NOTA';
+    controlNumber?: string | null;
     totalUsd?: number;
     totalVes?: number;
     paymentType?: string;
@@ -251,7 +255,9 @@ export function QuotesPage() {
     return 'Creada';
   };
 
-  const isRestricted = (status: string) => status === 'Facturada' || status === 'Pagada';
+  // Una cotización facturada, pagada o rechazada queda cerrada: no se edita.
+  const isRestricted = (status: string) => status === 'Facturada' || status === 'Pagada' || status === 'Rechazada';
+  const canConvertQuote = (status: string) => status === 'Creada' || status === 'Expirada';
 
 
   const getCustomerPhone = (q: DbQuote): string | null => {
@@ -352,25 +358,15 @@ export function QuotesPage() {
     return matchesSearch && matchesCategory;
   });
 
-  // Vista móvil (≤767 px): mostrar máximo 6 productos iniciales (3 filas de 2) si no hay búsqueda activa
-  const [isMobileViewport, setIsMobileViewport] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
-  );
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(max-width: 767px)');
-    const handleViewportChange = (event: MediaQueryListEvent) => setIsMobileViewport(event.matches);
-    mediaQuery.addEventListener('change', handleViewportChange);
-    return () => mediaQuery.removeEventListener('change', handleViewportChange);
-  }, []);
+  // Tablero compacto: 15 productos como máximo (3 columnas × 5 filas) para
+  // que la pantalla quepa completa; la búsqueda sigue mostrando resultados.
+  const MAX_VISIBLE_PRODUCTS = 15;
   const visibleProducts = useMemo(() => {
-    if (!isMobileViewport || catalogSearch.trim() !== '') {
-      return filteredProducts;
-    }
     const availableFirst = [...filteredProducts].sort(
       (a, b) => (b.stock > 0 ? 1 : 0) - (a.stock > 0 ? 1 : 0)
     );
-    return availableFirst.slice(0, 6);
-  }, [filteredProducts, isMobileViewport, catalogSearch]);
+    return availableFirst.slice(0, MAX_VISIBLE_PRODUCTS);
+  }, [filteredProducts]);
 
   const filteredCustomers = customers.filter(c =>
     !customerSearch.trim()
@@ -854,16 +850,34 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
     }
   };
 
+  const loadDocumentPreview = async (docType: 'FACTURA' | 'NOTA') => {
+    setIsCheckingCorrelative(true);
+    try {
+      const next = await fetchNextQuoteDocument(docType);
+      if (next.success && next.docNumber) {
+        setConvertNextCorrelative(next.docNumber);
+        setConvertControlNumber(next.controlNumber || '');
+      } else {
+        setConvertNextCorrelative('');
+        setConvertControlNumber('');
+        if (next.error) showToast(next.error, 'info');
+      }
+    } finally {
+      setIsCheckingCorrelative(false);
+    }
+  };
+
   const openConvertModal = async (quote: DbQuote) => {
     setConvertQuote(quote);
+    setConvertDocType('FACTURA');
     setConvertPaymentType(quote.payment_type === 'CREDITO' ? 'CREDITO' : 'CONTADO');
     setConvertResult(null);
     setConvertReference('');
     setConvertCreditNotes('');
     setConvertDueDateDays(15);
+    setConvertControlNumber('');
     const defaultDue = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
     setConvertCustomDueDate(defaultDue);
-    setIsCheckingCorrelative(true);
 
     try {
       // 1. Obtener cuentas bancarias de Supabase para vincular el pago de contado
@@ -878,15 +892,20 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
           setConvertPaymentMethod('Transferencia bancaria');
         }
       }
-
-      // 2. Chequear el número o correlativo consecutivo que lleva el sistema
-      const nextNum = await getNextInvoiceCorrelative();
-      setConvertNextCorrelative(nextNum);
     } catch (e) {
-      console.warn('Aviso cargando datos para facturación:', e);
-    } finally {
-      setIsCheckingCorrelative(false);
+      console.warn('Aviso cargando cuentas bancarias:', e);
     }
+
+    // 2. Correlativo y número de control del documento que se va a emitir
+    await loadDocumentPreview('FACTURA');
+  };
+
+  const handleConvertDocTypeChange = (docType: 'FACTURA' | 'NOTA') => {
+    if (docType === convertDocType) return;
+    setConvertDocType(docType);
+    setConvertNextCorrelative('');
+    setConvertControlNumber('');
+    loadDocumentPreview(docType);
   };
 
   const handleConvertToInvoice = async () => {
@@ -895,8 +914,8 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
     try {
       const result = await convertQuoteToInvoiceInSupabase({
         quoteId: convertQuote.id,
+        docType: convertDocType,
         paymentType: convertPaymentType,
-        customDocNumber: convertNextCorrelative.trim(),
         bankAccountId: convertPaymentType === 'CONTADO' ? convertSelectedBankId : undefined,
         paymentMethod: convertPaymentType === 'CONTADO' ? convertPaymentMethod : undefined,
         paymentReference: convertPaymentType === 'CONTADO' ? convertReference.trim() : undefined,
@@ -905,12 +924,14 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
       });
 
       if (!result.success) {
-        showToast(result.error || 'No se pudo convertir la cotización a factura.', 'info');
+        showToast(result.error || 'No se pudo convertir la cotización.', 'info');
         return;
       }
 
       setConvertResult({
         invoiceDocNumber: result.invoiceDocNumber,
+        docType: result.docType || convertDocType,
+        controlNumber: result.controlNumber ?? null,
         totalUsd: result.totalUsd,
         totalVes: result.totalVes,
         paymentType: result.paymentType,
@@ -920,7 +941,11 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
         removedItems: result.removedItems || []
       });
 
-      showToast(`Factura ${result.invoiceDocNumber} generada y registrada en el sistema.`);
+      const docLabel = (result.docType || convertDocType) === 'NOTA' ? 'Nota de Entrega' : 'Factura';
+      showToast(`${docLabel} ${result.invoiceDocNumber} generada. La cotización quedó facturada.`);
+      if (result.warnings && result.warnings.length > 0) {
+        console.warn('Avisos al convertir la cotización:', result.warnings);
+      }
       await loadData();
     } catch (err: any) {
       showToast(err?.message || 'Error al convertir la cotización a factura.', 'info');
@@ -933,13 +958,13 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
     try {
       const result = await rejectQuoteInSupabase(quote.id);
       if (!result.success) {
-        showToast(result.error || 'No se pudo cancelar la cotización.', 'info');
+        showToast(result.error || 'No se pudo rechazar la cotización.', 'info');
         return;
       }
-      showToast(`Cotización ${quote.doc_number} cancelada.`);
+      showToast(`Cotización ${quote.doc_number} marcada como rechazada.`);
       await loadData();
     } catch (err: any) {
-      showToast(err?.message || 'Error al cancelar la cotización.', 'info');
+      showToast(err?.message || 'Error al rechazar la cotización.', 'info');
     }
   };
 
@@ -1479,23 +1504,27 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                             <Eye size={14} />
                           </button>
 
-                          {/* 2. FACTURAR */}
+                          {/* 2. FACTURAR / NOTA DE ENTREGA */}
                           <button
                             onClick={() => openConvertModal(q)}
-                            title={status === 'Facturada' ? 'Ya convertida a factura' : 'Facturar cotización'}
-                            disabled={status === 'Facturada'}
+                            title={
+                              status === 'Facturada' ? 'Ya convertida en documento'
+                                : status === 'Rechazada' ? 'Cotización rechazada: no se puede facturar'
+                                  : 'Facturar o generar nota de entrega'
+                            }
+                            disabled={!canConvertQuote(status)}
                             style={{
                               width: 32,
                               height: 32,
                               borderRadius: 8,
                               border: '1px solid #d1fae5',
-                              background: status === 'Facturada' ? '#f8fafc' : '#ecfdf5',
-                              cursor: status === 'Facturada' ? 'not-allowed' : 'pointer',
+                              background: canConvertQuote(status) ? '#ecfdf5' : '#f8fafc',
+                              cursor: canConvertQuote(status) ? 'pointer' : 'not-allowed',
                               display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              color: status === 'Facturada' ? '#94a3b8' : '#15803D',
-                              opacity: status === 'Facturada' ? 0.6 : 1
+                              color: canConvertQuote(status) ? '#15803D' : '#94a3b8',
+                              opacity: canConvertQuote(status) ? 1 : 0.6
                             }}
                           >
                             <Receipt size={14} />
@@ -1579,14 +1608,15 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
 
       {/* ================= CREATE MODAL (full-screen overlay) ================= */}
       {isCreateOpen && (
-        <div className="cot-create-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 1300, display: 'flex', flexDirection: 'column' }}>
+        <div className="cot-create-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 1300, display: 'flex', padding: 12 }}>
           <div
             className="cot-create-dialog"
             style={{
-              flex: 1,
-              maxWidth: 1280,
               width: '100%',
-              margin: '18px auto',
+              maxWidth: 1320,
+              height: 'calc(100dvh - 24px)',
+              maxHeight: 940,
+              margin: '0 auto',
               display: 'flex',
               flexDirection: 'column',
               background: 'var(--canvas)',
@@ -1628,12 +1658,12 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
             </div>
 
             {/* Modal body */}
-            <div className="cot-create-body" style={{ flex: 1, overflow: 'auto', padding: 24, display: 'grid', gridTemplateColumns: '1fr 400px', gap: 20, alignItems: 'start', maxWidth: 1500, margin: '0 auto', width: '100%' }}>
+            <div className="cot-create-body" style={{ flex: 1, minHeight: 0, overflow: 'hidden', padding: '14px 18px 16px', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 370px', gap: 16, alignItems: 'stretch', width: '100%' }}>
               {/* LEFT: Customer + product board */}
-              <div className="cot-create-left" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="cot-create-left" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0 }}>
                 {/* Customer selector */}
-                <Card className="cot-create-card cot-create-customer-card" style={{ padding: 16 }}>
-                  <div className="cot-create-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, color: '#1e293b', fontWeight: 700, fontSize: 13 }}>
+                <Card className="cot-create-card cot-create-customer-card" style={{ padding: 14, flexShrink: 0 }}>
+                  <div className="cot-create-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, color: '#1e293b', fontWeight: 700, fontSize: 13 }}>
                     <User size={15} /> Cliente
                   </div>
                   <div style={{ position: 'relative' }}>
@@ -1711,7 +1741,7 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                     </div>
                   )}
 
-                  <div className="cot-create-meta-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 14 }}>
+                  <div className="cot-create-meta-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
                     <div>
                       <label style={{ fontSize: 12, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 6 }}>
                         <Calendar size={12} style={{ marginRight: 4 }} /> Vigencia (días)
@@ -1741,19 +1771,19 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                     </div>
                   </div>
 
-                  <div className="cot-create-notes-wrap" style={{ marginTop: 12 }}>
-                    <label style={{ fontSize: 12, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 6 }}>Notas / observaciones</label>
+                  <div className="cot-create-notes-wrap" style={{ marginTop: 10 }}>
+                    <label style={{ fontSize: 12, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>Notas / observaciones</label>
                     <textarea
                       className="input cot-create-notes-input"
-                      rows={2}
+                      rows={1}
                       placeholder="Condiciones de pago, validez, entrega..."
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      style={{ resize: 'vertical' }}
+                      style={{ resize: 'none', minHeight: 36 }}
                     />
                   </div>
 
-                  <div className="cot-create-tax-checks" style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 12, color: '#64748b' }}>
+                  <div className="cot-create-tax-checks" style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 12, color: '#64748b' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                       <input type="checkbox" checked={isTaxSubject} onChange={(e) => setIsTaxSubject(e.target.checked)} />
                       Sujeto a IVA (16%)
@@ -1766,8 +1796,8 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                 </Card>
 
                 {/* Product board */}
-                <Card className="cot-create-card cot-create-board-card" style={{ padding: 16 }}>
-                  <div className="cot-create-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, color: '#1e293b', fontWeight: 700, fontSize: 13 }}>
+                <Card className="cot-create-card cot-create-board-card" style={{ padding: 14, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                  <div className="cot-create-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, color: '#1e293b', fontWeight: 700, fontSize: 13 }}>
                     <ShoppingCart size={15} /> Tablero de productos
                   </div>
                   <div className="cot-create-search-row" style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
@@ -1782,7 +1812,7 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                       />
                     </div>
                   </div>
-                  <div className="cot-create-cats-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8, marginBottom: 10 }}>
+                  <div className="cot-create-cats-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6, marginBottom: 8 }}>
                     {categories.map(cat => (
                       <button
                         key={cat}
@@ -1790,7 +1820,7 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                         className="cot-create-cat-pill"
                         onClick={() => setSelectedCategory(cat)}
                         style={{
-                          padding: '5px 12px', borderRadius: 20, border: selectedCategory === cat ? '1px solid var(--brand-500)' : '1px solid var(--border)',
+                          padding: '4px 11px', borderRadius: 20, border: selectedCategory === cat ? '1px solid var(--brand-500)' : '1px solid var(--border)',
                           background: selectedCategory === cat ? 'var(--brand-500)' : '#fff',
                           color: selectedCategory === cat ? '#fff' : 'var(--text)',
                           fontSize: 11, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap'
@@ -1800,7 +1830,8 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                       </button>
                     ))}
                   </div>
-                  <div className="cot-create-products-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
+                  <div className="cot-create-products-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+                  <div className="cot-create-products-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
                     {visibleProducts.map(p => (
                       <button
                         key={p.sku}
@@ -1809,27 +1840,27 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                         onClick={() => addProductToDraft(p)}
                         disabled={p.stock <= 0}
                         style={{
-                          border: '1px solid var(--border)', borderRadius: 11, background: '#fff', padding: 11,
-                          display: 'flex', flexDirection: 'column', gap: 6, cursor: p.stock <= 0 ? 'not-allowed' : 'pointer',
-                          textAlign: 'left', opacity: p.stock <= 0 ? 0.55 : 1, transition: 'all 0.12s ease'
+                          border: '1px solid var(--border)', borderRadius: 10, background: '#fff', padding: 9,
+                          display: 'flex', flexDirection: 'column', gap: 5, minHeight: 82, cursor: p.stock <= 0 ? 'not-allowed' : 'pointer',
+                          textAlign: 'left', opacity: p.stock <= 0 ? 0.55 : 1, transition: 'all 0.12s ease', minWidth: 0
                         }}
                       >
-                        <div className="cot-create-product-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                          <span className="cot-create-product-sku" style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8' }}>{p.sku}</span>
+                        <div className="cot-create-product-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                          <span className="cot-create-product-sku" style={{ fontSize: 9.5, fontWeight: 700, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.sku}</span>
                           <span
                             className="cot-create-product-stock"
                             style={{
-                              fontSize: 10, fontWeight: 700,
+                              fontSize: 9, fontWeight: 700,
                               color: p.stock <= 0 ? '#dc2626' : p.stock <= 5 ? '#d97706' : '#15803D',
                               background: p.stock <= 0 ? '#fee2e2' : p.stock <= 5 ? '#fef3c7' : '#ecfdf5',
-                              padding: '2px 6px', borderRadius: 6
+                              padding: '1.5px 5px', borderRadius: 5, whiteSpace: 'nowrap', flexShrink: 0
                             }}
                           >
                             {p.stock <= 0 ? 'SIN STOCK' : `${p.stock} disp.`}
                           </span>
                         </div>
-                        <div className="cot-create-product-name" style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', lineHeight: 1.3 }}>{p.name}</div>
-                        <div className="cot-create-product-price" style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>${p.priceUSD.toFixed(2)}</div>
+                        <div className="cot-create-product-name" style={{ fontSize: 11.5, fontWeight: 700, color: '#1e293b', lineHeight: 1.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}>{p.name}</div>
+                        <div className="cot-create-product-price" style={{ fontSize: 12.5, fontWeight: 800, color: '#0f172a', marginTop: 'auto' }}>${p.priceUSD.toFixed(2)}</div>
                       </button>
                     ))}
                     {visibleProducts.length === 0 && (
@@ -1838,13 +1869,14 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                       </div>
                     )}
                   </div>
+                  </div>
                 </Card>
               </div>
 
               {/* RIGHT: Detail table */}
-              <div className="cot-create-right" style={{ position: 'sticky', top: 16 }}>
-                <Card className="cot-create-card cot-create-detail-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div className="cot-create-detail-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+              <div className="cot-create-right" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <Card className="cot-create-card cot-create-detail-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0 }}>
+                  <div className="cot-create-detail-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 8, flexShrink: 0 }}>
                     <b style={{ fontSize: 13, color: '#1e293b' }}>Detalle de la cotización ({draftItems.length})</b>
                     {draftItems.length > 0 && (
                       <button type="button" className="cot-create-clear-btn" onClick={() => setDraftItems([])} style={{ background: 'transparent', border: 'none', color: '#DC2626', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
@@ -1854,12 +1886,12 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                   </div>
 
                   {draftItems.length === 0 ? (
-                    <div className="cot-create-detail-empty" style={{ padding: '28px 0', textAlign: 'center', color: '#94a3b8' }}>
+                    <div className="cot-create-detail-empty" style={{ padding: '28px 0', textAlign: 'center', color: '#94a3b8', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                       <ShoppingCart size={30} strokeWidth={1.5} style={{ margin: '0 auto 8px', opacity: 0.5 }} />
                       <div style={{ fontSize: 12 }}>Selecciona productos del tablero<br />para cotizarlos.</div>
                     </div>
                   ) : (
-                    <div className="cot-create-items-list" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 380, overflowY: 'auto' }}>
+                    <div className="cot-create-items-list" style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
                       {draftItems.map(it => (
                         <div key={it.sku} className="cot-create-item" style={{ border: '1px solid #f1f5f9', borderRadius: 9, padding: '10px 12px', background: '#fafbfc', display: 'flex', flexDirection: 'column', gap: 8 }}>
                           <div className="cot-create-item-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -1929,7 +1961,7 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                   )}
 
                   {draftItems.length > 0 && (
-                    <div className="cot-create-summary" style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                    <div className="cot-create-summary" style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, flexShrink: 0 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b' }}>
                         <span>Subtotal</span>
                         <span style={{ fontWeight: 600, color: '#0f172a' }}>{formatUSD(rawSubtotalUSD, '$ ')}</span>
@@ -2292,7 +2324,21 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
               >
                 <Printer size={14} /> Imprimir / PDF
               </Button>
-              {viewQuote.quote_status !== 'Facturada' && (
+              {canConvertQuote(getQuoteStatus(viewQuote)) && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const q = viewQuote;
+                    setViewQuote(null);
+                    handleReject(q);
+                  }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#b91c1c', borderColor: '#fecaca' }}
+                  title="Marcar la cotización como rechazada (queda cerrada)"
+                >
+                  <Ban size={14} /> Rechazar
+                </Button>
+              )}
+              {canConvertQuote(getQuoteStatus(viewQuote)) && (
                 <Button
                   variant="primary"
                   onClick={() => {
@@ -2302,7 +2348,7 @@ _Válida por ${docData.validityDays || 7} días. Cotizado con ${getBusinessProfi
                   }}
                   style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#15803D', borderColor: '#15803D' }}
                 >
-                  <Receipt size={14} /> Facturar cotización
+                  <Receipt size={14} /> Facturar o nota de entrega
                 </Button>
               )}
             </div>
@@ -2665,7 +2711,7 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
-                  Convertir Cotización a Factura
+                  Convertir cotización en documento
                 </h3>
                 <span style={{ fontSize: 13, color: '#64748b' }}>
                   Cotización <b>COT-{convertQuote.doc_number}</b> · {convertQuote.customer?.name || 'Cliente general'}
@@ -2695,11 +2741,67 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
               </div>
             </div>
 
-            {/* 1. Chequeo y definición del Correlativo de Factura del Sistema */}
+            {/* 1. Tipo de documento a emitir */}
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, marginBottom: 14 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                <FileText size={14} color="var(--brand-500)" /> ¿Qué documento desea emitir?
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => handleConvertDocTypeChange('FACTURA')}
+                  style={{
+                    padding: '12px 10px',
+                    borderRadius: 10,
+                    border: convertDocType === 'FACTURA' ? '2px solid #15803D' : '1px solid #e2e8f0',
+                    background: convertDocType === 'FACTURA' ? '#ecfdf5' : '#f8fafc',
+                    color: convertDocType === 'FACTURA' ? '#166534' : '#475569',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 4,
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <Receipt size={18} />
+                  Factura
+                  <span style={{ fontSize: 10, fontWeight: 600, opacity: 0.75 }}>Documento fiscal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConvertDocTypeChange('NOTA')}
+                  style={{
+                    padding: '12px 10px',
+                    borderRadius: 10,
+                    border: convertDocType === 'NOTA' ? '2px solid #15803D' : '1px solid #e2e8f0',
+                    background: convertDocType === 'NOTA' ? '#ecfdf5' : '#f8fafc',
+                    color: convertDocType === 'NOTA' ? '#166534' : '#475569',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 4,
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <FileText size={18} />
+                  Nota de entrega
+                  <span style={{ fontSize: 10, fontWeight: 600, opacity: 0.75 }}>Sin efecto fiscal</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Correlativo y número de control asignados por el sistema */}
             <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, marginBottom: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
-                  <Hash size={14} color="var(--brand-500)" /> Número / Correlativo de Factura en el Sistema
+                  <Hash size={14} color="var(--brand-500)" />
+                  {convertDocType === 'FACTURA' ? 'Correlativo de Factura' : 'Correlativo de Nota de Entrega'} (8 dígitos)
                 </label>
                 {isCheckingCorrelative ? (
                   <Badge tone="warning">
@@ -2708,23 +2810,27 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
                     </span>
                   </Badge>
                 ) : (
-                  <Badge tone="success">
-                    ✓ Secuencia verificada
-                  </Badge>
+                  <Badge tone="success">✓ Continuo</Badge>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, alignItems: 'center' }}>
                 <input
                   type="text"
                   className="input"
                   value={convertNextCorrelative}
-                  onChange={(e) => setConvertNextCorrelative(e.target.value)}
-                  placeholder="Ej: 0012"
-                  style={{ height: 40, fontWeight: 700, fontSize: 15, letterSpacing: '0.05em', color: '#0f172a' }}
+                  readOnly
+                  placeholder="Calculando..."
+                  style={{ height: 40, fontWeight: 700, fontSize: 15, letterSpacing: '0.08em', color: '#0f172a', background: '#f8fafc' }}
                 />
+                <div>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Nro. de Control</span>
+                  <div style={{ height: 40, display: 'flex', alignItems: 'center', padding: '0 12px', border: '1px solid #e2e8f0', borderRadius: 8, background: '#f8fafc', fontWeight: 700, fontSize: 15, letterSpacing: '0.08em', color: '#0f172a' }}>
+                    {convertControlNumber || '—'}
+                  </div>
+                </div>
               </div>
-              <span style={{ fontSize: 11, color: '#64748b', display: 'block', marginTop: 4 }}>
-                Correlativo consecutivo de ventas asignado a la nueva factura oficial en base de datos.
+              <span style={{ fontSize: 11, color: '#64748b', display: 'block', marginTop: 6 }}>
+                Asignado automáticamente por el servidor al emitir; continúa la secuencia de {convertDocType === 'FACTURA' ? 'facturas' : 'notas de entrega'}.
               </span>
             </div>
 
@@ -2958,7 +3064,11 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#15803D', borderColor: '#15803D' }}
               >
                 <Receipt size={15} />
-                {isConverting ? 'Facturando y registrando...' : 'Convertir y Facturar'}
+                {isConverting
+                  ? 'Emitiendo documento...'
+                  : convertDocType === 'NOTA'
+                    ? 'Emitir nota de entrega'
+                    : 'Emitir factura'}
               </Button>
             </div>
           </Card>
@@ -2984,10 +3094,10 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
-                  Factura {convertResult.invoiceDocNumber} Generada con Éxito
+                  {convertResult.docType === 'NOTA' ? 'Nota de Entrega' : 'Factura'} {convertResult.invoiceDocNumber} emitida
                 </h3>
                 <span style={{ fontSize: 13, color: '#64748b' }}>
-                  Cotización COT-{convertQuote.doc_number} actualizada a estado <b>FACTURADA</b>
+                  Cotización COT-{convertQuote.doc_number} cerrada en estado <b>FACTURADA</b>
                 </span>
               </div>
             </div>
@@ -2995,11 +3105,15 @@ GRANT ALL ON TABLE public.sale_items TO anon, authenticated;`}
             {/* Desglose de registros efectuados */}
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: '#64748b' }}>Número de Factura:</span>
-                <span style={{ fontWeight: 800, color: '#0f172a' }}>FACT-{convertResult.invoiceDocNumber}</span>
+                <span style={{ color: '#64748b' }}>{convertResult.docType === 'NOTA' ? 'Número de Nota:' : 'Número de Factura:'}</span>
+                <span style={{ fontWeight: 800, color: '#0f172a' }}>{convertResult.invoiceDocNumber}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: '#64748b' }}>Total Facturado (USD):</span>
+                <span style={{ color: '#64748b' }}>Nro. de Control:</span>
+                <span style={{ fontWeight: 700, color: '#0f172a' }}>{convertResult.controlNumber || '—'}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: '#64748b' }}>Total del documento (USD):</span>
                 <span style={{ fontWeight: 800, color: 'var(--brand-700)' }}>{formatUSD(convertResult.totalUsd || 0, '$ ')}</span>
               </div>
               {convertResult.totalVes != null && (

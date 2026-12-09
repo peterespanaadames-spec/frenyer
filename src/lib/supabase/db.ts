@@ -1335,6 +1335,8 @@ export async function getNextInvoiceCorrelative(): Promise<string> {
 export interface ConvertQuoteOptions {
   quoteId: string;
   paymentType: 'CONTADO' | 'CREDITO';
+  /** Documento que se genera: factura fiscal o nota de entrega. */
+  docType?: 'FACTURA' | 'NOTA';
   customDocNumber?: string;
   // Opciones de Contado (Tesorería / Cuentas Bancarias):
   bankAccountId?: string;
@@ -1345,6 +1347,27 @@ export interface ConvertQuoteOptions {
   creditNotes?: string;
 }
 
+export async function fetchNextQuoteDocument(
+  docType: 'FACTURA' | 'NOTA'
+): Promise<{ success: boolean; docNumber?: string; controlNumber?: string | null; error?: string }> {
+  try {
+    const response = await authenticatedFetch(
+      `/api/quotes/next-document?docType=${encodeURIComponent(docType)}`
+    );
+    const json = await response.json().catch(() => null);
+    if (!response.ok || !json?.success) {
+      return { success: false, error: json?.error || 'No se pudo calcular el correlativo del documento.' };
+    }
+    return {
+      success: true,
+      docNumber: json.docNumber,
+      controlNumber: json.controlNumber ?? null
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error de conexión' };
+  }
+}
+
 export async function convertQuoteToInvoiceInSupabase(
   quoteIdOrOptions: string | ConvertQuoteOptions,
   legacyPaymentType?: 'CONTADO' | 'CREDITO'
@@ -1352,6 +1375,8 @@ export async function convertQuoteToInvoiceInSupabase(
   success: boolean;
   invoiceId?: string;
   invoiceDocNumber?: string;
+  docType?: 'FACTURA' | 'NOTA';
+  controlNumber?: string | null;
   totalUsd?: number;
   totalVes?: number;
   paymentType?: 'CONTADO' | 'CREDITO';
@@ -1359,6 +1384,7 @@ export async function convertQuoteToInvoiceInSupabase(
   paymentMethod?: string;
   dueDate?: string;
   removedItems?: Array<{ sku: string; name: string; quantity: number; available: number; reason: string }>;
+  warnings?: string[];
   error?: string;
 }> {
   try {
@@ -1366,311 +1392,48 @@ export async function convertQuoteToInvoiceInSupabase(
       ? { quoteId: quoteIdOrOptions, paymentType: legacyPaymentType || 'CONTADO' }
       : quoteIdOrOptions;
 
-    const { quoteId, paymentType = 'CONTADO' } = options;
-    const organizationId = await getActiveOrgId() || '00000000-0000-0000-0000-000000000001';
-
-    // 1. Obtener la cotización con sus ítems y datos de cliente
-    let quote: any = null;
-    let rawItems: any[] = [];
-
-    const { data: dbQuote, error: qErr } = await supabase
-      .from('sales')
-      .select('*, sale_items(*), customers(name, doc_number)')
-      .eq('id', quoteId)
-      .maybeSingle();
-
-    if (!qErr && dbQuote) {
-      quote = dbQuote;
-      rawItems = dbQuote.sale_items || [];
-    } else if (typeof window !== 'undefined') {
-      const localQuotes = JSON.parse(localStorage.getItem('frenyer_local_quotes') || '[]');
-      const foundLocal = localQuotes.find((q: any) => q.id === quoteId);
-      if (foundLocal) {
-        quote = foundLocal;
-        rawItems = (foundLocal.sale_items || foundLocal.items || []).map((it: any) => ({
-          sku: it.sku,
-          name: it.name,
-          quantity: it.quantity,
-          unit_price_usd: it.unitPriceUSD || it.unit_price_usd,
-          total_usd: it.totalUSD || it.total_usd,
-          total_ves: it.totalVES || it.total_ves
-        }));
+    // Toda la conversión (correlativo, número de control, sello, stock, pago o
+    // CxC y cierre de la cotización) se resuelve en el servidor con la sesión.
+    const response = await authenticatedFetch(
+      `/api/quotes/${encodeURIComponent(options.quoteId)}/convert`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          docType: options.docType || 'FACTURA',
+          paymentType: options.paymentType || 'CONTADO',
+          bankAccountId: options.bankAccountId,
+          paymentMethod: options.paymentMethod,
+          paymentReference: options.paymentReference,
+          dueDate: options.dueDate,
+          creditNotes: options.creditNotes
+        })
       }
-    }
+    );
 
-    if (!quote) {
-      return { success: false, error: 'No se encontró la cotización a convertir.' };
-    }
-
-    // 2. Determinar correlativo de la factura (verificando secuencia del sistema)
-    let invDocNumber = '';
-    if (options.customDocNumber && options.customDocNumber.trim()) {
-      const trimmed = options.customDocNumber.trim();
-      invDocNumber = /^\d+$/.test(trimmed) ? trimmed.padStart(8, '0') : trimmed;
-    } else {
-      invDocNumber = await getNextInvoiceCorrelative();
-    }
-
-    // 3. Verificación de inventario y descuento de stock
-    const removedItems: Array<{ sku: string; name: string; quantity: number; available: number; reason: string }> = [];
-    const keptItems: any[] = [];
-    let runningTotalUsd = 0;
-
-    for (const it of rawItems) {
-      const qty = Number(it.quantity) || 1;
-      const unitPrice = Number(it.unit_price_usd) || 0;
-      const itemSku = it.sku;
-
-      if (!itemSku) {
-        keptItems.push(it);
-        runningTotalUsd += Number(it.total_usd) || (qty * unitPrice);
-        continue;
-      }
-
-      const { data: prodList } = await supabase
-        .from('products')
-        .select('id, stock, name')
-        .eq('sku', itemSku)
-        .limit(1);
-
-      const prod = prodList && prodList.length > 0 ? prodList[0] : null;
-
-      const currentStock = prod ? Number(prod.stock) || 0 : null;
-      if (currentStock !== null && currentStock <= 0) {
-        removedItems.push({
-          sku: itemSku,
-          name: it.name || prod?.name || itemSku,
-          quantity: qty,
-          available: 0,
-          reason: 'Sin existencia disponible en inventario'
-        });
-        continue;
-      }
-
-      // Si hay producto y existencia, rebajar stock
-      if (prod && currentStock !== null && currentStock > 0) {
-        const nextStock = Math.max(0, currentStock - qty);
-        await supabase
-          .from('products')
-          .update({ stock: nextStock })
-          .eq('sku', itemSku);
-      }
-
-      keptItems.push(it);
-      runningTotalUsd += Number(it.total_usd) || (qty * unitPrice);
-    }
-
-    if (keptItems.length === 0 && rawItems.length > 0) {
-      return {
-        success: false,
-        removedItems,
-        error: 'Ningún ítem de la cotización cuenta con stock disponible para facturar.'
-      };
-    }
-
-    const exchangeRate = Number(quote.exchange_rate) || 1;
-    const finalTotalUsd = keptItems.length === rawItems.length
-      ? (Number(quote.total_usd) || runningTotalUsd)
-      : Math.round(runningTotalUsd * 100) / 100;
-    const finalTotalVes = Math.round(finalTotalUsd * exchangeRate * 100) / 100;
-
-    // 4. Crear registro de FACTURA en la tabla sales
-    const invoicePayload = {
-      organization_id: quote.organization_id || organizationId,
-      customer_id: quote.customer_id,
-      doc_type: 'FACTURA',
-      doc_number: invDocNumber,
-      status: 'COMPLETADA',
-      payment_type: paymentType,
-      exchange_rate: exchangeRate,
-      subtotal_usd: finalTotalUsd,
-      discount_usd: quote.discount_usd || 0,
-      tax_usd: quote.tax_usd || 0,
-      igtf_usd: quote.igtf_usd || 0,
-      total_usd: finalTotalUsd,
-      total_ves: finalTotalVes,
-      notes: `Factura generada desde Cotización COT-${quote.doc_number}.${options.creditNotes ? ' ' + options.creditNotes : (quote.notes ? ' ' + quote.notes : '')}`,
-      created_at: new Date().toISOString()
-    };
-
-    let newInvoiceId = '';
-    const { data: newInvoiceRows, error: invErr } = await supabase
-      .from('sales')
-      .insert([invoicePayload])
-      .select('id, doc_number');
-
-    const newInvoice = Array.isArray(newInvoiceRows) ? newInvoiceRows[0] : newInvoiceRows;
-
-    if (invErr || !newInvoice) {
-      console.warn('Aviso insertando factura en Supabase:', invErr?.message);
-      newInvoiceId = `local_inv_${Date.now()}`;
-      if (typeof window !== 'undefined') {
-        const localSales = JSON.parse(localStorage.getItem('frenyer_local_sales') || '[]');
-        localSales.unshift({
-          id: newInvoiceId,
-          ...invoicePayload,
-          sale_items: keptItems
-        });
-        localStorage.setItem('frenyer_local_sales', JSON.stringify(localSales));
-      }
-    } else {
-      newInvoiceId = newInvoice.id;
-    }
-
-    // 5. Insertar ítems en sale_items
-    if (keptItems.length > 0 && newInvoiceId) {
-      const itemsPayload = keptItems.map((it: any) => ({
-        sale_id: newInvoiceId,
-        sku: it.sku || null,
-        name: it.name || 'Producto',
-        quantity: it.quantity || 1,
-        unit_price_usd: it.unit_price_usd || it.unitPriceUSD || 0,
-        total_usd: it.total_usd || it.totalUSD || 0,
-        total_ves: it.total_ves || it.totalVES || 0
-      }));
-      await supabase.from('sale_items').insert(itemsPayload);
-    }
-
-    // 6. Marcar la cotización como 'Facturada' y enlazar la factura
-    await supabase
-      .from('sales')
-      .update({
-        quote_status: 'Facturada',
-        converted_to_sale_id: newInvoiceId
-      })
-      .eq('id', quoteId);
-
-    // Actualizar también en almacenamiento local si existe
-    if (typeof window !== 'undefined') {
-      const localQuotes = JSON.parse(localStorage.getItem('frenyer_local_quotes') || '[]');
-      const updated = localQuotes.map((q: any) => {
-        if (q.id === quoteId) {
-          return {
-            ...q,
-            quote_status: 'Facturada',
-            status: 'Facturada',
-            converted_to_sale_id: newInvoiceId
-          };
-        }
-        return q;
-      });
-      localStorage.setItem('frenyer_local_quotes', JSON.stringify(updated));
-    }
-
-    // 7. REGISTROS FINANCIEROS (CUENTAS BANCARIAS O CUENTAS POR COBRAR)
-    let selectedBankName = '';
-    const customerDisplayName = quote.customers?.name || quote.customer?.name || 'Cliente';
-
-    if (paymentType === 'CONTADO') {
-      // 7.A CONTADO: Registrar en tabla payments y abonar a la cuenta bancaria / caja
-      let bankAcc: any = null;
-      if (options.bankAccountId) {
-        const { data: bData } = await supabase
-          .from('bank_accounts')
-          .select('id, bank_name, account_number, currency, balance')
-          .eq('id', options.bankAccountId)
-          .maybeSingle();
-        if (bData) {
-          bankAcc = bData;
-          selectedBankName = bData.bank_name;
-        }
-      }
-
-      const methodLabel = `${options.paymentMethod || 'Contado'}${selectedBankName ? ` (${selectedBankName})` : ''}`;
-
-      // Insertar pago en tabla payments
-      await supabase.from('payments').insert([{
-        sale_id: newInvoiceId,
-        bank_account_id: options.bankAccountId || null,
-        method: methodLabel,
-        amount_usd: finalTotalUsd,
-        amount_ves: finalTotalVes,
-        exchange_rate: exchangeRate,
-        reference_number: options.paymentReference?.trim() || invDocNumber
-      }]);
-
-      // Si se vinculó una cuenta bancaria, registrar movimiento y actualizar su saldo
-      if (options.bankAccountId && bankAcc) {
-        const isVes = bankAcc.currency === 'VES';
-        const depositAmount = isVes ? finalTotalVes : finalTotalUsd;
-
-        // Intentar registrar movimiento formal a través de la API
-        try {
-          await authenticatedFetch('/api/bank-movements', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              bank_account_id: options.bankAccountId,
-              type: 'ENTRADA',
-              concept: `Cobro Factura ${invDocNumber} (Cotización COT-${quote.doc_number}) - ${customerDisplayName}`,
-              reference: options.paymentReference?.trim() || invDocNumber,
-              user_name: 'Facturación / Caja',
-              rate: exchangeRate,
-              commission: 0,
-              amount: depositAmount
-            })
-          });
-        } catch (movErr) {
-          console.warn('Aviso registrando /api/bank-movements:', movErr);
-        }
-
-        // Actualizar directamente el saldo de la cuenta bancaria para garantizar inmediatez
-        const currentBalance = Number(bankAcc.balance) || 0;
-        const updatedBalance = Math.round((currentBalance + depositAmount) * 100) / 100;
-        await supabase
-          .from('bank_accounts')
-          .update({ balance: updatedBalance })
-          .eq('id', options.bankAccountId);
-      }
-    } else {
-      // 7.B CRÉDITO: Registrar en tabla accounts_receivable (Cuentas por Cobrar)
-      const dueDate = options.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
-      const cxcPayload = {
-        organization_id: quote.organization_id || organizationId,
-        customer_id: quote.customer_id,
-        sale_id: newInvoiceId,
-        doc_number: invDocNumber,
-        total_usd: finalTotalUsd,
-        balance_usd: finalTotalUsd,
-        status: 'PENDIENTE',
-        due_date: dueDate
-      };
-
-      const { error: cxcErr } = await supabase
-        .from('accounts_receivable')
-        .insert([cxcPayload]);
-
-      if (cxcErr) {
-        console.warn('Aviso insertando en accounts_receivable:', cxcErr.message);
-      }
-
-      // Si existe cache local de cuentas por cobrar, sincronizar
-      if (typeof window !== 'undefined') {
-        const localCxc = JSON.parse(localStorage.getItem('frenyer_local_cxc') || '[]');
-        localCxc.unshift({
-          id: `local_cxc_${Date.now()}`,
-          ...cxcPayload,
-          customer_name: customerDisplayName
-        });
-        localStorage.setItem('frenyer_local_cxc', JSON.stringify(localCxc));
-      }
+    const json = await response.json().catch(() => null);
+    if (!response.ok || !json?.success) {
+      return { success: false, error: json?.error || 'No se pudo convertir la cotización.' };
     }
 
     return {
       success: true,
-      invoiceId: newInvoiceId,
-      invoiceDocNumber: invDocNumber,
-      totalUsd: finalTotalUsd,
-      totalVes: finalTotalVes,
-      paymentType,
-      bankAccountName: selectedBankName || (options.paymentMethod || 'Contado'),
-      paymentMethod: options.paymentMethod || 'Contado',
-      dueDate: options.dueDate,
-      removedItems
+      invoiceId: json.invoiceId,
+      invoiceDocNumber: json.docNumber,
+      docType: json.docType,
+      controlNumber: json.controlNumber ?? null,
+      totalUsd: Number(json.totalUsd) || 0,
+      totalVes: Number(json.totalVes) || 0,
+      paymentType: json.paymentType,
+      bankAccountName: json.bankAccountName,
+      paymentMethod: json.paymentMethod,
+      dueDate: json.dueDate || undefined,
+      removedItems: [],
+      warnings: Array.isArray(json.warnings) ? json.warnings : []
     };
   } catch (err: any) {
-    console.error('Error convirtiendo cotización en Supabase:', err);
-    return { success: false, error: err?.message || 'Error de conexión con Supabase' };
+    console.error('Error convirtiendo cotización:', err);
+    return { success: false, error: err?.message || 'Error de conexión con el servidor' };
   }
 }
 
@@ -1836,6 +1599,9 @@ export async function rejectQuoteInSupabase(quoteId: string): Promise<{ success:
       }
       if (res.status === 401) {
         return { success: false, error: 'Sesión requerida para rechazar cotizaciones.' };
+      }
+      if ((res.status === 409 || res.status === 400 || res.status === 403) && json?.error) {
+        return { success: false, error: json.error };
       }
     } catch (err) {
       console.warn('Aviso en proxy de rechazo de cotización:', err);

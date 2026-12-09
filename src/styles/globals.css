@@ -4605,15 +4605,76 @@ button:active:not(:disabled) {
 }
 
 /* ==========================================================================
+   COTIZACIONES — MODAL DE NUEVA COTIZACIÓN (escritorio / tablet)
+   Todo el formulario vive dentro del alto de la pantalla: tablero compacto
+   de 3 columnas × 5 filas, detalle con scroll propio y resumen siempre visible.
+   ========================================================================== */
+.cot-create-dialog {
+  min-height: 0;
+}
+.cot-create-body {
+  min-height: 0;
+}
+.cot-create-left,
+.cot-create-right {
+  min-height: 0;
+}
+.cot-create-board-card {
+  min-height: 0;
+}
+.cot-create-products-scroll,
+.cot-create-items-list {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.cot-create-products-scroll::-webkit-scrollbar,
+.cot-create-items-list::-webkit-scrollbar {
+  width: 6px;
+}
+.cot-create-products-scroll::-webkit-scrollbar-thumb,
+.cot-create-items-list::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+.cot-create-products-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cot-create-product-card:hover:not(:disabled) {
+  border-color: var(--brand-500) !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+.cot-create-product-card:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.cot-create-item input[type="number"]::-webkit-outer-spin-button,
+.cot-create-item input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.cot-create-item input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+@media (max-width: 1180px) {
+  .cot-create-body {
+    grid-template-columns: minmax(0, 1fr) 330px !important;
+  }
+}
+
+/* ==========================================================================
    COTIZACIONES — FORMULARIO DE NUEVA / EDITAR COTIZACIÓN EN MÓVIL
    ========================================================================== */
 @media (max-width: 767px) {
+  .cot-create-overlay {
+    padding: 0 !important;
+  }
   .cot-create-dialog {
     margin: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
-    height: 100dvh;
-    max-height: 100dvh;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
     border-radius: 0 !important;
     box-shadow: none !important;
   }
@@ -4854,6 +4915,24 @@ button:active:not(:disabled) {
   .cot-create-product-price {
     font-size: 12.5px !important;
     margin-top: auto;
+  }
+
+  /* En móvil el tablero y el detalle fluyen con el scroll de la página */
+  .cot-create-board-card {
+    flex: none !important;
+    min-height: 0 !important;
+  }
+  .cot-create-products-scroll {
+    flex: none !important;
+    overflow: visible !important;
+    padding-right: 0 !important;
+  }
+  .cot-create-right {
+    display: block !important;
+  }
+  .cot-create-detail-card {
+    flex: none !important;
+    min-height: 0 !important;
   }
 
   /* Detalle de la cotización */

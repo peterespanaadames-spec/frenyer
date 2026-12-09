@@ -4048,6 +4048,391 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
   }
 });
 
+// Próximo correlativo y número de control al convertir una cotización.
+app.get('/api/quotes/next-document', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
+    const raw = String(req.query.docType || 'FACTURA').toUpperCase();
+    const docType: 'FACTURA' | 'NOTA' = raw === 'NOTA' ? 'NOTA' : 'FACTURA';
+    const doc = await getNextSalesDocNumber(res, orgId, docType);
+    if (!doc.ok) {
+      return res.status(200).json({ success: false, error: doc.error });
+    }
+    const control = await getNextSaleControlNumber(res, orgId);
+    return res.json({
+      success: true,
+      docType,
+      docNumber: doc.value,
+      controlNumber: control.ok ? control.value : null
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Error calculando el próximo documento.' });
+  }
+});
+
+// Conversión de una cotización en FACTURA o NOTA de entrega.
+// El servidor asigna correlativo (8 dígitos), número de control y sello de
+// integridad; registra ítems, stock, kárdex, pago o cuenta por cobrar, y deja
+// la cotización en estado Facturada (no editable).
+app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
+
+    const quoteId = req.params.id;
+    if (!isValidUuid(quoteId)) {
+      return res.status(400).json({ success: false, error: 'Cotización no válida para convertir.' });
+    }
+
+    const body = req.body || {};
+    const docType: 'FACTURA' | 'NOTA' = String(body.docType || 'FACTURA').toUpperCase() === 'NOTA' ? 'NOTA' : 'FACTURA';
+    const paymentType: 'CONTADO' | 'CREDITO' = String(body.paymentType || 'CONTADO').toUpperCase() === 'CREDITO' ? 'CREDITO' : 'CONTADO';
+    const warnings: string[] = [];
+
+    const quoteRes = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?id=eq.${encodeURIComponent(quoteId)}&organization_id=eq.${encodeURIComponent(orgId)}&doc_type=eq.COTIZACION&select=id,doc_number,customer_id,exchange_rate,subtotal_usd,discount_usd,tax_usd,igtf_usd,total_usd,total_ves,notes,quote_status,converted_to_sale_id,sale_items(id,sku,name,quantity,unit_price_usd,total_usd,total_ves)&limit=1`
+    );
+    if (quoteRes.error) {
+      return res.status(200).json({ success: false, error: quoteRes.error });
+    }
+    const quote = Array.isArray(quoteRes.data) ? quoteRes.data[0] : null;
+    if (!quote) {
+      return res.status(404).json({ success: false, error: 'No se encontró la cotización en la organización activa.' });
+    }
+
+    const quoteStatus = String(quote.quote_status || 'Creada');
+    if (quoteStatus === 'Facturada' || quoteStatus === 'Pagada' || quoteStatus === 'Rechazada' || quote.converted_to_sale_id) {
+      return res.status(409).json({
+        success: false,
+        error: `La cotización COT-${quote.doc_number} ya está ${quoteStatus === 'Rechazada' ? 'rechazada' : 'facturada'} y no admite cambios.`
+      });
+    }
+
+    const items: any[] = Array.isArray(quote.sale_items) ? quote.sale_items : [];
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, error: 'La cotización no tiene productos para convertir.' });
+    }
+
+    const exchangeRate = resolveTransactionRate(quote.exchange_rate).rate;
+
+    // Verificación de stock: no se permite convertir si falta existencia.
+    for (const item of items) {
+      if (!item.sku) continue;
+      const prodRes = await authenticatedSupabaseRestRequest(
+        res,
+        `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&organization_id=eq.${encodeURIComponent(orgId)}&sku=eq.${encodeURIComponent(item.sku)}&limit=1`
+      );
+      const product = !prodRes.error && Array.isArray(prodRes.data) ? prodRes.data[0] : null;
+      if (!product) continue;
+      const qty = Number(item.quantity) || 1;
+      const stock = Number(product.stock) || 0;
+      if (stock + 0.0001 < qty) {
+        return res.status(400).json({
+          success: false,
+          error: `Stock insuficiente para "${item.name || product.name}" (SKU ${item.sku}). Disponible: ${stock}, solicitado: ${qty}.`
+        });
+      }
+    }
+
+    const docNumberInfo = await getNextSalesDocNumber(res, orgId, docType);
+    if (!docNumberInfo.ok || !docNumberInfo.value) {
+      return res.status(200).json({ success: false, error: docNumberInfo.error || 'No se pudo calcular el correlativo del documento.' });
+    }
+    const docNumber = docNumberInfo.value;
+
+    const controlInfo = await getNextSaleControlNumber(res, orgId);
+    let controlNumber: string | null = controlInfo.ok ? controlInfo.value : null;
+    if (!controlInfo.ok && /column|does not exist|schema cache/i.test(String(controlInfo.error))) {
+      warnings.push('Migración 0047 pendiente: el documento se registró sin número de control.');
+    }
+
+    const subtotalUsd = roundMoney(Number(quote.subtotal_usd) || items.reduce((acc, it) => acc + (Number(it.total_usd) || 0), 0));
+    const totalUsd = roundMoney(Number(quote.total_usd) || subtotalUsd);
+    const totalVes = roundMoney(Number(quote.total_ves) || totalUsd * exchangeRate);
+    const createdAt = new Date().toISOString();
+
+    const baseSale: Record<string, any> = {
+      organization_id: orgId,
+      customer_id: quote.customer_id || null,
+      doc_type: docType,
+      doc_number: docNumber,
+      status: 'COMPLETADA',
+      payment_type: paymentType,
+      exchange_rate: exchangeRate,
+      subtotal_usd: subtotalUsd,
+      discount_usd: roundMoney(Number(quote.discount_usd) || 0),
+      tax_usd: roundMoney(Number(quote.tax_usd) || 0),
+      igtf_usd: roundMoney(Number(quote.igtf_usd) || 0),
+      total_usd: totalUsd,
+      total_ves: totalVes,
+      notes: `Documento generado desde Cotización COT-${quote.doc_number}.${body.creditNotes ? ' ' + String(body.creditNotes).trim() : (quote.notes ? ' ' + quote.notes : '')}`,
+      created_at: createdAt
+    };
+
+    // Sello encadenado con reintento si el número de control ya se ocupó.
+    let saleIns: { status: number; data: any; error?: string } | null = null;
+    let integrityHash: string | null = null;
+    let previousHash: string | null = null;
+    let chainSeq: number | null = null;
+
+    const chainHead = await getSaleChainHead(res, orgId);
+    if (chainHead.ok) {
+      let head = chainHead;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const seq = (Number(head.seq) || 0) + 1;
+        const prev = head.hash || null;
+        const hash = computeSaleIntegrityHash({ ...baseSale, organization_id: orgId }, prev);
+        saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
+          method: 'POST',
+          headers: { 'Prefer': 'return=representation' },
+          body: [{
+            ...baseSale,
+            ...(controlNumber ? { control_number: controlNumber } : {}),
+            hash_seq: seq,
+            previous_hash: prev,
+            integrity_hash: hash
+          }]
+        });
+        if (!saleIns.error) {
+          integrityHash = hash;
+          previousHash = prev;
+          chainSeq = seq;
+          break;
+        }
+        if (!/duplicate|unique|23505/i.test(String(saleIns.error))) break;
+        if (/control_number/i.test(String(saleIns.error))) {
+          const nextControl = await getNextSaleControlNumber(res, orgId);
+          if (nextControl.ok) controlNumber = nextControl.value;
+        }
+        head = await getSaleChainHead(res, orgId);
+        if (!head.ok) break;
+      }
+    } else {
+      saleIns = await authenticatedSupabaseRestRequest(res, 'sales', {
+        method: 'POST',
+        headers: { 'Prefer': 'return=representation' },
+        body: [{ ...baseSale, ...(controlNumber ? { control_number: controlNumber } : {}) }]
+      });
+      warnings.push('No se pudo calcular el sello de integridad del documento.');
+    }
+
+    if (!saleIns || saleIns.error || !saleIns.data) {
+      return res.status(200).json({ success: false, error: saleIns?.error || 'No se pudo registrar el documento generado.' });
+    }
+
+    const saleRow = Array.isArray(saleIns.data) ? saleIns.data[0] : saleIns.data;
+    const saleId = saleRow?.id;
+
+    const itemsPayload = items.map((it: any) => {
+      const qty = Number(it.quantity) || 1;
+      const unitPrice = roundMoney(Number(it.unit_price_usd) || 0);
+      return {
+        sale_id: saleId,
+        sku: it.sku || null,
+        name: it.name || 'Producto',
+        quantity: qty,
+        unit_price_usd: unitPrice,
+        total_usd: roundMoney(Number(it.total_usd) || qty * unitPrice),
+        total_ves: roundMoney(Number(it.total_ves) || qty * unitPrice * exchangeRate)
+      };
+    });
+    const itemsIns = await authenticatedSupabaseRestRequest(res, 'sale_items', {
+      method: 'POST',
+      headers: { 'Prefer': 'return=representation' },
+      body: itemsPayload
+    });
+    if (itemsIns.error) warnings.push(`Los productos del documento no se guardaron: ${itemsIns.error}`);
+
+    // Stock y kárdex
+    for (const item of itemsPayload) {
+      if (!item.sku) continue;
+      const prodRes = await authenticatedSupabaseRestRequest(
+        res,
+        `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&organization_id=eq.${encodeURIComponent(orgId)}&sku=eq.${encodeURIComponent(item.sku)}&limit=1`
+      );
+      const product = !prodRes.error && Array.isArray(prodRes.data) ? prodRes.data[0] : null;
+      if (!product) continue;
+      const prevStock = Number(product.stock) || 0;
+      const nextStock = Math.max(0, prevStock - item.quantity);
+      const stockUpd = await authenticatedSupabaseRestRequest(res, `products?id=eq.${encodeURIComponent(product.id)}`, {
+        method: 'PATCH',
+        body: { stock: nextStock }
+      });
+      if (stockUpd.error) warnings.push(`No se descontó el stock de ${item.sku}: ${stockUpd.error}`);
+      try {
+        await authenticatedSupabaseRestRequest(res, 'inventory_movements', {
+          method: 'POST',
+          body: [{
+            branch_id: product.branch_id && isValidUuid(product.branch_id) ? product.branch_id : null,
+            product_id: product.id || null,
+            sku: item.sku,
+            product_name: item.name || product.name,
+            movement_type: 'VENTA',
+            doc_type: docType,
+            doc_number: docNumber,
+            entity_type: 'CLIENTE',
+            entity_name: quote.customer_id ? 'Cliente' : 'Cliente Mostrador',
+            quantity: -Math.abs(item.quantity),
+            unit_cost_usd: roundMoney(product.cost_usd),
+            unit_price_usd: roundMoney(item.unit_price_usd) || roundMoney(product.price_usd),
+            exchange_rate: exchangeRate,
+            total_usd: item.total_usd,
+            total_ves: item.total_ves,
+            previous_stock: prevStock,
+            new_stock: nextStock,
+            reason: `Conversión de cotización (${docType})`,
+            created_at: createdAt
+          }]
+        });
+      } catch (movErr: any) {
+        warnings.push(`Aviso registrando el movimiento de inventario de ${item.sku}: ${movErr?.message || 'error'}`);
+      }
+    }
+
+    // Registro financiero
+    let bankAccountName = '';
+    if (paymentType === 'CONTADO') {
+      const bankAccountId = isValidUuid(body.bankAccountId) ? body.bankAccountId : null;
+      let bankAcc: any = null;
+      if (bankAccountId) {
+        const bankRes = await authenticatedSupabaseRestRequest(
+          res,
+          `bank_accounts?select=id,bank_name,account_number,currency,balance&id=eq.${encodeURIComponent(bankAccountId)}&limit=1`
+        );
+        bankAcc = !bankRes.error && Array.isArray(bankRes.data) ? bankRes.data[0] : null;
+        if (bankAcc) bankAccountName = bankAcc.bank_name || '';
+      }
+
+      const methodLabel = `${body.paymentMethod || 'Contado'}${bankAccountName ? ` (${bankAccountName})` : ''}`;
+      const payIns = await authenticatedSupabaseRestRequest(res, 'payments', {
+        method: 'POST',
+        body: [{
+          sale_id: saleId,
+          bank_account_id: bankAccountId,
+          method: methodLabel,
+          amount_usd: totalUsd,
+          amount_ves: totalVes,
+          exchange_rate: exchangeRate,
+          reference_number: String(body.paymentReference || '').trim() || docNumber
+        }]
+      });
+      if (payIns.error) warnings.push(`El pago no fue registrado en tesorería: ${payIns.error}`);
+
+      if (bankAcc) {
+        const isVes = bankAcc.currency === 'VES';
+        const depositAmount = isVes ? totalVes : totalUsd;
+        const concept = `Cobro ${docType === 'FACTURA' ? 'Factura' : 'Nota de Entrega'} ${docNumber} (Cotización COT-${quote.doc_number})`;
+
+        // El RPC atómico actualiza saldo y kárdex bancario en una sola
+        // operación. Solo si no está disponible se ajusta el saldo a mano.
+        let bankMovementOk = false;
+        try {
+          const rpcRes = await authenticatedSupabaseRestRequest(res, 'rpc/record_bank_movement', {
+            method: 'POST',
+            body: {
+              p_bank_account_id: bankAcc.id,
+              p_type: 'ENTRADA',
+              p_amount: depositAmount,
+              p_rate: exchangeRate,
+              p_concept: concept,
+              p_reference: String(body.paymentReference || '').trim() || docNumber,
+              p_commission: 0,
+              p_commission_type: 'Fija'
+            }
+          });
+          bankMovementOk = !rpcRes.error && Boolean(rpcRes.data);
+        } catch {
+          bankMovementOk = false;
+        }
+
+        if (!bankMovementOk) {
+          const currentBalance = Number(bankAcc.balance) || 0;
+          const updatedBalance = Math.round((currentBalance + depositAmount) * 100) / 100;
+          const balanceUpd = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bankAcc.id)}`, {
+            method: 'PATCH',
+            body: { balance: updatedBalance }
+          });
+          if (balanceUpd.error) warnings.push(`No se actualizó el saldo de ${bankAccountName}: ${balanceUpd.error}`);
+
+          const movementIns = await authenticatedSupabaseRestRequest(res, 'bank_movements', {
+            method: 'POST',
+            body: [{
+              bank_account_id: bankAcc.id,
+              type: 'ENTRADA',
+              concept,
+              reference: String(body.paymentReference || '').trim() || docNumber,
+              rate: exchangeRate,
+              commission: 0,
+              commission_type: 'Fija',
+              amount: depositAmount,
+              created_at: createdAt
+            }]
+          });
+          if (movementIns.error) warnings.push(`El movimiento bancario no fue registrado: ${movementIns.error}`);
+        }
+      }
+    } else {
+      const dueDate = body.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+      const cxcIns = await authenticatedSupabaseRestRequest(res, 'accounts_receivable', {
+        method: 'POST',
+        body: [{
+          organization_id: orgId,
+          customer_id: quote.customer_id || null,
+          sale_id: saleId,
+          doc_number: docNumber,
+          total_usd: totalUsd,
+          balance_usd: totalUsd,
+          status: 'PENDIENTE',
+          due_date: dueDate
+        }]
+      });
+      if (cxcIns.error) warnings.push(`La cuenta por cobrar no fue registrada: ${cxcIns.error}`);
+    }
+
+    // La cotización queda cerrada y enlazada al documento generado.
+    const quoteUpd = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?id=eq.${encodeURIComponent(quoteId)}&organization_id=eq.${encodeURIComponent(orgId)}`,
+      {
+        method: 'PATCH',
+        body: { quote_status: 'Facturada', converted_to_sale_id: saleId }
+      }
+    );
+    if (quoteUpd.error) {
+      warnings.push(`El documento se generó, pero el estado de la cotización no se actualizó: ${quoteUpd.error}`);
+    }
+
+    return res.json({
+      success: true,
+      invoiceId: saleId,
+      docType,
+      docNumber,
+      controlNumber,
+      integrityHash,
+      previousHash,
+      chainSeq,
+      totalUsd,
+      totalVes,
+      exchangeRate,
+      paymentType,
+      bankAccountName: bankAccountName || (body.paymentMethod || 'Contado'),
+      paymentMethod: body.paymentMethod || 'Contado',
+      dueDate: paymentType === 'CREDITO' ? (body.dueDate || null) : null,
+      removedItems: [],
+      warnings
+    });
+  } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
+    return res.status(500).json({ success: false, error: err?.message || 'Error en servidor convirtiendo la cotización.' });
+  }
+});
+
 // Actualizacion de una cotizacion (cabecera e items) resuelta por el servidor
 app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
   try {
@@ -4057,6 +4442,22 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, error: 'La cotización debe tener al menos un ítem.' });
+    }
+
+    // Una cotización facturada, pagada o rechazada ya no admite cambios.
+    const currentRes = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?id=eq.${encodeURIComponent(quoteId)}&organization_id=eq.${encodeURIComponent(orgId)}&select=quote_status,converted_to_sale_id&limit=1`
+    );
+    const current = !currentRes.error && Array.isArray(currentRes.data) ? currentRes.data[0] : null;
+    if (current) {
+      const currentStatus = String(current.quote_status || 'Creada');
+      if (currentStatus === 'Facturada' || currentStatus === 'Pagada' || currentStatus === 'Rechazada' || current.converted_to_sale_id) {
+        return res.status(409).json({
+          success: false,
+          error: `La cotización está ${currentStatus === 'Rechazada' ? 'rechazada' : 'facturada'} y no se puede modificar.`
+        });
+      }
     }
 
     const rate = resolveTransactionRate(exchangeRate).rate;
@@ -4134,6 +4535,23 @@ app.patch('/api/quotes/:id/status', async (req, res: AuthenticatedResponse) => {
 
     if (!status) {
       return res.status(400).json({ success: false, error: 'Debe indicar el estado de la cotización.' });
+    }
+
+    // Una cotización cerrada (facturada, pagada, rechazada o ya convertida)
+    // no admite cambios de estado.
+    const currentRes = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?id=eq.${encodeURIComponent(quoteId)}&organization_id=eq.${encodeURIComponent(orgId)}&select=quote_status,converted_to_sale_id&limit=1`
+    );
+    const current = !currentRes.error && Array.isArray(currentRes.data) ? currentRes.data[0] : null;
+    if (current) {
+      const currentStatus = String(current.quote_status || 'Creada');
+      if (currentStatus === 'Facturada' || currentStatus === 'Pagada' || currentStatus === 'Rechazada' || current.converted_to_sale_id) {
+        return res.status(409).json({
+          success: false,
+          error: `La cotización está ${currentStatus === 'Rechazada' ? 'rechazada' : 'facturada'} y no admite cambios.`
+        });
+      }
     }
 
     const updated = await authenticatedSupabaseRestRequest(
@@ -6861,6 +7279,29 @@ async function getNextSaleControlNumber(
   const match = String(row?.control_number || '').match(/^(\d{2})-(\d{7})$/);
   const last = match ? parseInt(match[2], 10) : 0;
   return { ok: true, value: `00-${String(last + 1).padStart(7, '0')}` };
+}
+
+/**
+ * Siguiente correlativo de 8 dígitos para un tipo de documento (FACTURA o
+ * NOTA). Toma el máximo numérico ya guardado en la organización; los
+ * documentos históricos con formatos viejos (FACT-2026-…, etc.) se ignoran.
+ */
+async function getNextSalesDocNumber(
+  res: AuthenticatedResponse,
+  organizationId: string,
+  docType: 'FACTURA' | 'NOTA'
+): Promise<{ ok: boolean; value: string | null; error?: string }> {
+  const result = await authenticatedSupabaseRestRequest(
+    res,
+    `sales?select=doc_number,created_at&organization_id=eq.${encodeURIComponent(organizationId)}&doc_type=eq.${docType}&order=created_at.desc`
+  );
+  if (result.error) return { ok: false, value: null, error: result.error };
+  let max = 0;
+  for (const row of Array.isArray(result.data) ? result.data : []) {
+    const match = String(row?.doc_number || '').match(/^(\d{1,8})$/);
+    if (match) max = Math.max(max, parseInt(match[1], 10));
+  }
+  return { ok: true, value: String(max + 1).padStart(8, '0') };
 }
 
 app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
