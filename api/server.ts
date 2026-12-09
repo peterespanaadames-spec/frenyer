@@ -8110,7 +8110,7 @@ const OPERATION_RECEIPT_LABELS: Record<OperationReceiptType, string> = {
   COBRO_CXC: 'Comprobante de cobro (cuenta por cobrar)',
   PAGO_CXP: 'Comprobante de pago (cuenta por pagar)',
   ANTICIPO_CLIENTE: 'Comprobante de anticipo de cliente',
-  APLICACION_ANTICIPO: 'Comprobante de aplicación de anticipo',
+  APLICACION_ANTICIPO: 'Comprobante de Anticipo Clientes',
   DEVOLUCION_ANTICIPO: 'Comprobante de devolución de anticipo',
   ANULACION_ANTICIPO: 'Comprobante de anulación de anticipo',
   GASTO: 'Comprobante de gasto',

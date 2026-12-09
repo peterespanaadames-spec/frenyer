@@ -148,6 +148,8 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **UI (`Quotes.tsx`)**: el modal de conversión permite elegir Factura o Nota de entrega; correlativo y número de control son de solo lectura y se recargan al cambiar el tipo. El resultado indica el tipo emitido y el control.
 - **Modal «Nueva cotización» compacto**: alto fijo `calc(100dvh - 24px)` (máx. 940), grid `minmax(0,1fr) 370px` (330 en ≤1180), tablero con **15 productos** en 3 columnas y scroll interno, tarjeta de cliente compacta, detalle con lista scrollable y resumen/Cotizar siempre visibles. En ≤767 px el modal ocupa `100dvh`, una columna y el scroll es de la página (tablero 2 columnas).
 - **Verificación**: build OK, lint limpio, 13/13 tests; servidor reiniciado y `/api/quotes/next-document` responde 401 sin sesión (ruta activa). Pendiente probar la emisión real con una cuenta con sesión.
+- **Comprobante de aplicación de anticipo**: se muestra como «Comprobante de Anticipo Clientes» seguido de su número (`OPERATION_RECEIPT_TITLES.APLICACION_ANTICIPO` e `OPERATION_RECEIPT_LABELS`); sin cambios en datos ni flujo.
+- **Cuentas por cobrar (`Accounts.tsx`)**: el filtro de estado queda en **Pendientes / Pagadas / Vencido** (Pendientes agrupa Pendiente y Parcial) y el botón «Colapsar» pasa a llamarse «Resumen».
 
 ## Estado (2026-12-08, migración e importación desde GitHub y rediseño operativo POS)
 - **Importación GitHub (`peterespanaadames-spec/frenyer`)**: Verificada y ejecutada conforme a `github_import_migration`.

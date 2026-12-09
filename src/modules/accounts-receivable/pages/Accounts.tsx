@@ -406,7 +406,12 @@ export function Accounts() {
         acc.concept.toLowerCase().includes(q);
 
       const matchesClient = selectedClientFilter === 'Todos' || acc.customer_name === selectedClientFilter;
-      const matchesStatus = selectedStatusFilter === 'Todos' || acc.status === selectedStatusFilter;
+      // Filtro simplificado: Pendientes (incluye abonos parciales), Pagadas y Vencido.
+      const matchesStatus =
+        selectedStatusFilter === 'Todos' ||
+        (selectedStatusFilter === 'Pendientes' && (acc.status === 'Pendiente' || acc.status === 'Parcial')) ||
+        (selectedStatusFilter === 'Pagadas' && acc.status === 'Pagada') ||
+        (selectedStatusFilter === 'Vencido' && acc.status === 'Vencida');
 
       return matchesSearch && matchesClient && matchesStatus;
     });
@@ -1327,10 +1332,9 @@ export function Accounts() {
               style={{ height: 38, fontSize: 12, width: '100%', fontWeight: 600 }}
             >
               <option value="Todos">Todos los estados</option>
-              <option value="Pendiente">Pendiente</option>
-              <option value="Parcial">Parcial</option>
-              <option value="Pagada">Pagada</option>
-              <option value="Vencida">Vencida</option>
+              <option value="Pendientes">Pendientes</option>
+              <option value="Pagadas">Pagadas</option>
+              <option value="Vencido">Vencido</option>
             </select>
           </MobileFilterSheet>
         </div>
@@ -1412,7 +1416,7 @@ export function Accounts() {
                   cursor: 'pointer'
                 }}
               >
-                Colapsar
+                Resumen
               </button>
             </div>
           )}
