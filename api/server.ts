@@ -599,7 +599,8 @@ const authRequiredPrefixes = [
   '/api/business-profile',
   '/api/users',
   '/api/backup',
-  '/api/dashboard'
+  '/api/dashboard',
+  '/api/product-images'
 ];
 
 /**
@@ -1903,6 +1904,7 @@ app.get('/api/public/products', async (_req, res) => {
 app.post('/api/products', authenticateSupabaseRequest, async (req, res) => {
   try {
     const rawProduct = req.body || {};
+    const orgId = res.locals.supabaseContext?.organizationId;
     let productPayload: Record<string, any> = { ...rawProduct };
 
     // Sanitizar branch_id si no es UUID válido
@@ -1913,14 +1915,22 @@ app.post('/api/products', authenticateSupabaseRequest, async (req, res) => {
 
     // Si ya existe un producto con el mismo SKU, actualizarlo en lugar de insertar duplicado
     if (productPayload.sku) {
-      const checkRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(productPayload.sku)}&select=*`);
+      const checkRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(productPayload.sku)}&select=id,image_url`);
       if (!checkRes.error && Array.isArray(checkRes.data) && checkRes.data.length > 0) {
-        const updateRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(productPayload.sku)}`, {
+        const existing = checkRes.data[0];
+        const previousImageUrl = existing?.image_url ? String(existing.image_url) : '';
+        // El id es del producto existente: nunca se sobrescribe desde el cuerpo.
+        delete productPayload.id;
+        const updateRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(productPayload.sku)}&organization_id=eq.${encodeURIComponent(orgId || '')}`, {
           method: 'PATCH',
           headers: { 'Prefer': 'return=representation' },
           body: productPayload
         });
         if (!updateRes.error && updateRes.data) {
+          const nextImageUrl = productPayload.image_url ? String(productPayload.image_url) : '';
+          if (previousImageUrl && previousImageUrl !== nextImageUrl) {
+            await deleteProductImageByUrl(previousImageUrl, res.locals.supabaseContext?.organizationId);
+          }
           const updated = Array.isArray(updateRes.data) ? updateRes.data[0] : updateRes.data;
           return res.json({ success: true, data: { ...rawProduct, ...updated } });
         }
@@ -1965,6 +1975,7 @@ app.post('/api/products', authenticateSupabaseRequest, async (req, res) => {
 app.put('/api/products/:sku', authenticateSupabaseRequest, async (req, res) => {
   try {
     const { sku } = req.params;
+    const orgId = res.locals.supabaseContext?.organizationId;
     const rawUpdates = req.body || {};
     let updatesPayload: Record<string, any> = { ...rawUpdates };
 
@@ -1973,18 +1984,28 @@ app.put('/api/products/:sku', authenticateSupabaseRequest, async (req, res) => {
       delete updatesPayload.branch_id;
     }
 
+    // Foto anterior: si el usuario la reemplaza o la quita, se borra del bucket
+    // después de que la actualización se guarde (nunca antes).
+    const existingRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}&select=id,image_url&limit=1`);
+    const existingProduct = Array.isArray(existingRes.data) ? existingRes.data[0] : null;
+    const previousImageUrl = existingProduct?.image_url ? String(existingProduct.image_url) : '';
+
     let attempts = 0;
     let lastError: string | null = null;
 
     while (attempts < 6) {
       attempts++;
-      const result = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}`, {
+      const result = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}&organization_id=eq.${encodeURIComponent(orgId || '')}`, {
         method: 'PATCH',
         headers: { 'Prefer': 'return=representation' },
         body: updatesPayload
       });
 
       if (!result.error) {
+        const nextImageUrl = updatesPayload.image_url ? String(updatesPayload.image_url) : '';
+        if (previousImageUrl && previousImageUrl !== nextImageUrl) {
+          await deleteProductImageByUrl(previousImageUrl, orgId);
+        }
         return res.json({ success: true });
       }
 
@@ -2010,19 +2031,27 @@ app.put('/api/products/:sku', authenticateSupabaseRequest, async (req, res) => {
 app.delete('/api/products/:sku', authenticateSupabaseRequest, async (req, res) => {
   try {
     const { sku } = req.params;
-    const result = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}`, {
+    const orgId = res.locals.supabaseContext?.organizationId;
+
+    // Se consulta la ficha antes de borrarla para poder limpiar su foto del bucket.
+    const existingRes = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}&select=id,image_url&limit=1`);
+    const existingProduct = Array.isArray(existingRes.data) ? existingRes.data[0] : null;
+
+    const result = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}&organization_id=eq.${encodeURIComponent(orgId || '')}`, {
       method: 'DELETE',
       headers: { 'Prefer': 'return=representation' }
     });
 
     if (result.error) {
-      const local = localQuotes.load(orgId);
-      return res.status(200).json({ success: true, data: local, source: 'local' });
+      return res.status(200).json({ success: false, error: result.error });
+    }
+
+    if (existingProduct?.image_url) {
+      await deleteProductImageByUrl(String(existingProduct.image_url), orgId);
     }
     return res.json({ success: true, data: result.data || [] });
   } catch (err: any) {
-    const local = localQuotes.load(res.locals.supabaseContext?.organizationId);
-    return res.status(200).json({ success: true, data: local, source: 'local' });
+    return res.status(200).json({ success: false, error: err?.message || 'Error en servidor' });
   }
 });
 
@@ -2055,6 +2084,186 @@ app.get('/api/products/:sku', async (req, res: AuthenticatedResponse) => {
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message });
   }
+});
+
+// ---------------------------------------------------------------------------
+// IMÁGENES DE PRODUCTO: el archivo va a Storage y en la BD solo la URL.
+// Ruta: tenants/{organización}/products/{producto}/{uuid}.webp
+// ---------------------------------------------------------------------------
+const PRODUCT_IMAGES_BUCKET = 'product-images';
+const PRODUCT_IMAGES_DIR = path.resolve(DATA_DIR, 'product-images');
+const PRODUCT_IMAGE_MAX_UPLOAD_BYTES = 1024 * 1024; // 1 MB (la comprimida ronda 250 KB)
+const PRODUCT_IMAGE_ALLOWED_MIME: Record<string, string> = {
+  'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg'
+};
+
+/** Convierte la URL pública (Supabase o disco local) en la ruta dentro del bucket. */
+function productImageStoragePath(url: string, orgId?: string): string | null {
+  if (!url || !orgId) return null;
+  try {
+    const clean = String(url).split('?')[0].split('#')[0];
+    const supabaseMarker = `/storage/v1/object/public/${PRODUCT_IMAGES_BUCKET}/`;
+    const localMarker = '/api/public/product-images/';
+    let raw = '';
+    if (clean.includes(supabaseMarker)) raw = clean.slice(clean.indexOf(supabaseMarker) + supabaseMarker.length);
+    else if (clean.startsWith(localMarker)) raw = clean.slice(localMarker.length);
+    else return null;
+
+    const storagePath = decodeURIComponent(raw);
+    const prefix = `tenants/${orgId}/products/`;
+    if (!storagePath.startsWith(prefix)) return null;
+    const rest = storagePath.slice(prefix.length);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9._-]{1,128}$/i.test(rest)) return null;
+    return storagePath;
+  } catch {
+    return null;
+  }
+}
+
+/** Borra una imagen de producto del bucket (o del respaldo local). Nunca lanza. */
+async function deleteProductImageByUrl(url: string, orgId?: string): Promise<boolean> {
+  const storagePath = productImageStoragePath(url, orgId);
+  if (!storagePath) return false;
+
+  if (isSupabaseConfigured && SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const removeRes = await supabaseServer.storage.from(PRODUCT_IMAGES_BUCKET).remove([storagePath]);
+      if (!removeRes.error) return true;
+    } catch {
+      // Si Storage falla se intenta el respaldo local.
+    }
+  }
+
+  try {
+    const baseDir = path.resolve(PRODUCT_IMAGES_DIR);
+    const filePath = path.resolve(baseDir, ...storagePath.split('/'));
+    if (filePath.startsWith(baseDir + path.sep) && fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+      return true;
+    }
+  } catch {
+    // Limpieza best-effort: no debe tumbar la operación principal.
+  }
+  return false;
+}
+
+app.post('/api/product-images', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(401).json({ success: false, error: 'Sesión no válida. Inicia sesión de nuevo.' });
+    }
+
+    const productId = String(req.body?.productId || '').trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId)) {
+      return res.status(400).json({ success: false, error: 'Producto inválido para guardar la imagen.' });
+    }
+
+    const mimeType = String(req.body?.mimeType || '').trim().toLowerCase();
+    const ext = PRODUCT_IMAGE_ALLOWED_MIME[mimeType];
+    if (!ext) {
+      return res.status(400).json({ success: false, error: 'Formato de imagen no válido (se espera WebP o JPEG).' });
+    }
+
+    const rawBase64 = String(req.body?.dataBase64 || '').trim();
+    const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/, '');
+    if (!cleanBase64 || !/^[A-Za-z0-9+/=\r\n]+$/.test(cleanBase64)) {
+      return res.status(400).json({ success: false, error: 'Contenido de imagen inválido.' });
+    }
+
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > PRODUCT_IMAGE_MAX_UPLOAD_BYTES) {
+      return res.status(400).json({ success: false, error: 'La imagen comprimida excede el tamaño máximo permitido (1 MB).' });
+    }
+
+    const fileName = `${crypto.randomUUID()}.${ext}`;
+    const storagePath = `tenants/${orgId}/products/${productId}/${fileName}`;
+    const contentType = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+
+    // 1) Bucket de objetos de Supabase Storage
+    if (isSupabaseConfigured && SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        let uploadRes = await supabaseServer.storage
+          .from(PRODUCT_IMAGES_BUCKET)
+          .upload(storagePath, buffer, { contentType, upsert: false });
+
+        if (uploadRes.error && /not found|bucket/i.test(uploadRes.error.message || '')) {
+          await supabaseServer.storage.createBucket(PRODUCT_IMAGES_BUCKET, {
+            public: true,
+            fileSizeLimit: PRODUCT_IMAGE_MAX_UPLOAD_BYTES,
+            allowedMimeTypes: ['image/webp', 'image/jpeg']
+          });
+          uploadRes = await supabaseServer.storage
+            .from(PRODUCT_IMAGES_BUCKET)
+            .upload(storagePath, buffer, { contentType, upsert: false });
+        }
+
+        if (!uploadRes.error) {
+          const publicUrl = supabaseServer.storage.from(PRODUCT_IMAGES_BUCKET).getPublicUrl(storagePath)?.data?.publicUrl;
+          if (publicUrl) {
+            return res.json({ success: true, data: { url: publicUrl, path: storagePath, storage: 'supabase' } });
+          }
+        }
+      } catch (storageErr) {
+        console.warn('Aviso subiendo imagen de producto a Supabase Storage, usando respaldo local:', storageErr);
+      }
+    }
+
+    // 2) Respaldo local por tenant/producto si Storage no está disponible
+    const baseDir = path.resolve(PRODUCT_IMAGES_DIR);
+    const targetDir = path.resolve(baseDir, 'tenants', orgId, 'products', productId);
+    if (!targetDir.startsWith(baseDir + path.sep)) {
+      return res.status(403).json({ success: false, error: 'Ruta de almacenamiento inválida.' });
+    }
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.resolve(targetDir, fileName), buffer);
+
+    const localUrl = `/api/public/product-images/tenants/${encodeURIComponent(orgId)}/products/${encodeURIComponent(productId)}/${encodeURIComponent(fileName)}`;
+    return res.json({ success: true, data: { url: localUrl, path: storagePath, storage: 'local' } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Error subiendo la imagen del producto.' });
+  }
+});
+
+// Limpieza explícita (p. ej. si la imagen se subió pero la ficha no se pudo guardar).
+app.delete('/api/product-images', async (req, res: AuthenticatedResponse) => {
+  const orgId = res.locals.supabaseContext?.organizationId;
+  if (!orgId) {
+    return res.status(401).json({ success: false, error: 'Sesión no válida. Inicia sesión de nuevo.' });
+  }
+  const url = String(req.body?.url || '').trim();
+  const removed = await deleteProductImageByUrl(url, orgId);
+  return res.json({ success: true, data: { removed } });
+});
+
+// Lectura pública del respaldo local de imágenes de producto.
+app.get('/api/public/product-images/tenants/:orgId/products/:productId/:fileName', (req, res) => {
+  const orgId = String(req.params.orgId || '').trim();
+  const productId = String(req.params.productId || '').trim();
+  const fileName = String(req.params.fileName || '').trim();
+  if (
+    !/^[a-zA-Z0-9_-]{2,64}$/.test(orgId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId) ||
+    !/^[A-Za-z0-9._-]{3,128}$/.test(fileName)
+  ) {
+    return res.status(400).json({ success: false, error: 'Ruta de archivo inválida.' });
+  }
+
+  const baseDir = path.resolve(PRODUCT_IMAGES_DIR);
+  const resolvedPath = path.resolve(baseDir, 'tenants', orgId, 'products', productId, fileName);
+  if (!resolvedPath.startsWith(baseDir + path.sep)) {
+    return res.status(403).json({ success: false, error: 'Acceso denegado.' });
+  }
+  if (!fs.existsSync(resolvedPath)) {
+    return res.status(404).json({ success: false, error: 'Archivo no encontrado.' });
+  }
+
+  const ext = path.extname(fileName).replace(/^\./, '').toLowerCase();
+  res.setHeader('Content-Type', ext === 'webp' ? 'image/webp' : 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  return res.sendFile(resolvedPath);
 });
 
 app.get(['/api/products/:sku/stock', '/api/stock/:sku'], async (req, res: AuthenticatedResponse) => {

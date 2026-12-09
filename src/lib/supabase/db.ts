@@ -879,6 +879,51 @@ export async function deleteProductFromSupabase(sku: string): Promise<{ success:
   }
 }
 
+/**
+ * Sube la foto ya comprimida al Storage (bucket `product-images`) a través del
+ * proxy del servidor. En la base de datos solo se guarda la URL devuelta.
+ */
+export async function uploadProductImage(params: {
+  productId: string;
+  dataUrl: string;
+  mimeType: string;
+}): Promise<{ success: boolean; url?: string; error?: string }> {
+  try {
+    const res = await authenticatedFetch('/api/product-images', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId: params.productId,
+        dataBase64: params.dataUrl,
+        mimeType: params.mimeType
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success && json.data?.url) {
+      return { success: true, url: json.data.url };
+    }
+    return { success: false, error: json?.error || `No se pudo subir la imagen (HTTP ${res.status}).` };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'No se pudo conectar con el servidor.' };
+  }
+}
+
+/** Borra una imagen de producto del Storage (limpieza si la ficha no se guardó). */
+export async function deleteProductImage(url: string): Promise<boolean> {
+  if (!url) return false;
+  try {
+    const res = await authenticatedFetch('/api/product-images', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    const json = await res.json().catch(() => null);
+    return Boolean(res.ok && json?.success && json.data?.removed);
+  } catch {
+    return false;
+  }
+}
+
 export async function updateProductStockInSupabase(sku: string, newStock: number): Promise<boolean> {
   if (!sku) return false;
 

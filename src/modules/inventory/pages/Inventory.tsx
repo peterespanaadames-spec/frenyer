@@ -36,6 +36,14 @@ import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/currency';
 import { isDecimalUnit, roundQuantity2, parseQuantityInput } from '../../../lib/inventory/units';
+import {
+  compressProductImage,
+  formatBytes,
+  normalizeProductImageMime,
+  productImageMimeFromName,
+  PRODUCT_IMAGE_MAX_INPUT_BYTES,
+  type CompressedProductImage
+} from '../../../lib/imageCompression';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
 import {
@@ -45,6 +53,8 @@ import {
   deleteProductFromSupabase,
   updateProductStockInSupabase,
   recordInventoryAdjustmentInSupabase,
+  uploadProductImage,
+  deleteProductImage,
   fetchBranchesFromSupabase,
   isValidUuid,
   DbBranch,
@@ -53,6 +63,7 @@ import {
 import { authenticatedFetch } from '../../../lib/supabase/api';
 
 interface Product {
+  id?: string;
   sku: string;
   name: string;
   barcode: string;
@@ -103,6 +114,7 @@ export function Inventory() {
     const mappedProducts = (dbProds || []).map(p => {
       const bName = p.branch_id ? (branchMap.get(p.branch_id) || p.branch_id) : 'Sede Principal';
       return {
+        id: p.id,
         sku: p.sku,
         name: p.name,
         barcode: p.barcode || '',
@@ -340,73 +352,73 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
   const [newExpiry, setNewExpiry] = useState('');
   const [newLocation, setNewLocation] = useState('—');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  /** Vista previa local de la imagen ya comprimida (aún no subida). */
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<CompressedProductImage | null>(null);
+  const [isImageProcessing, setIsImageProcessing] = useState(false);
+  const [isImageUploading, setIsImageUploading] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
 
-  // Helper to resize and compress photos before saving to avoid payload limits
-  const compressImageFile = (file: File, maxWidth = 400, quality = 0.8): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (readerEvent) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > maxWidth) {
-              height = Math.round((height * maxWidth) / width);
-              width = maxWidth;
-            }
-          } else {
-            if (height > maxWidth) {
-              width = Math.round((width * maxWidth) / height);
-              height = maxWidth;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(readerEvent.target?.result as string);
-            return;
-          }
-
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-          resolve(compressedDataUrl);
-        };
-        img.onerror = reject;
-        img.src = readerEvent.target?.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
+  /** UUID para la ficha nueva: organiza la imagen antes de insertar el producto. */
+  const newProductUuid = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
     });
   };
 
+  const resetImageField = (keepStoredUrl = false) => {
+    if (!keepStoredUrl) setImageUrl(null);
+    setImagePreview(null);
+    setPendingImage(null);
+    if (imageFileInputRef.current) imageFileInputRef.current.value = '';
+  };
+
+  /**
+   * Selección de foto: valida tipo/tamaño, comprime en el navegador (WebP/JPEG,
+   * máximo 800 px) y deja la previsualización lista. La subida ocurre al guardar.
+   */
   const handleProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      showToast('Por favor selecciona un archivo de imagen válido (PNG, JPG, WEBP).', 'info');
+    const mime = normalizeProductImageMime(file.type) || productImageMimeFromName(file.name);
+    if (!mime) {
+      showToast('Formato no válido. Usa JPG, PNG, WEBP o HEIC/HEIF.', 'info');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > PRODUCT_IMAGE_MAX_INPUT_BYTES) {
+      showToast(`La imagen pesa ${formatBytes(file.size)}; el máximo es 5 MB.`, 'info');
+      e.target.value = '';
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      showToast('La imagen original excede 10 MB.', 'info');
-      return;
-    }
-
+    setIsImageProcessing(true);
     try {
-      showToast('Optimizando imagen...');
-      const optimized = await compressImageFile(file, 400, 0.8);
-      setImageUrl(optimized);
-      showToast('Foto cargada y optimizada.');
-    } catch {
-      showToast('Error al procesar la imagen.', 'info');
+      const compressed = await compressProductImage(file);
+      setPendingImage(compressed);
+      setImagePreview(compressed.dataUrl);
+      showToast(
+        `Foto optimizada a ${compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG'} (${formatBytes(compressed.bytes)}).`
+      );
+    } catch (err: any) {
+      setPendingImage(null);
+      setImagePreview(null);
+      const isHeic = mime === 'image/heic' || mime === 'image/heif';
+      showToast(
+        isHeic
+          ? 'El navegador no puede leer HEIC/HEIF. Convierte la foto a JPG, PNG o WebP.'
+          : err?.message || 'No se pudo procesar la imagen.',
+        'info'
+      );
+    } finally {
+      setIsImageProcessing(false);
+      e.target.value = '';
     }
   };
 
@@ -481,7 +493,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewLocation('—');
     const validFirstBranch = branches.find(b => isValidUuid(b.id));
     setNewBranchId(validFirstBranch ? validFirstBranch.id! : '');
-    setImageUrl(null);
+    setEditingProductId(null);
+    resetImageField();
     setIsNewProductOpen(true);
   };
 
@@ -505,14 +518,18 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewExpiry(p.expiry === '—' ? '' : p.expiry);
     setNewLocation(p.location);
     setNewBranchId(isValidUuid(p.branchId) ? p.branchId! : '');
+    setEditingProductId(p.id || null);
+    setImagePreview(null);
+    setPendingImage(null);
+    if (imageFileInputRef.current) imageFileInputRef.current.value = '';
     setImageUrl(p.image || null);
     setIsNewProductOpen(true);
   };
 
-  // 4. Save/Update product directly to Supabase
+  // 4. Save/Update product (la foto se sube comprimida al Storage antes de guardar la ficha)
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (!newName.trim() || isImageProcessing) return;
 
     setIsSaving(true);
     let targetSku = editingSku;
@@ -535,6 +552,30 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
 
     const sanitizedBranchId = isValidUuid(newBranchId) ? newBranchId : undefined;
 
+    // Producto destino para organizar la imagen: en edición ya existe; en alta
+    // se genera el mismo UUID que se insertará en la ficha.
+    const targetProductId = editingSku
+      ? editingProductId || products.find(p => p.sku === editingSku)?.id
+      : (pendingImage ? newProductUuid() : undefined);
+
+    let finalImageUrl: string | null = imageUrl;
+    let uploadedImageUrl: string | null = null;
+    if (pendingImage && targetProductId) {
+      setIsImageUploading(true);
+      const upload = await uploadProductImage({
+        productId: targetProductId,
+        dataUrl: pendingImage.dataUrl,
+        mimeType: pendingImage.mimeType
+      });
+      setIsImageUploading(false);
+      if (upload.success && upload.url) {
+        finalImageUrl = upload.url;
+        uploadedImageUrl = upload.url;
+      } else {
+        showToast(`No se pudo subir la foto: ${upload.error || 'error de red'}. Se conserva la anterior.`, 'info');
+      }
+    }
+
     const payload: DbProduct = {
       sku: targetSku,
       name: newName.trim(),
@@ -551,29 +592,43 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       stock: isDecimalUnit(newUnit) ? parseQuantityInput(newStock) : (parseInt(newStock) || 0),
       min_stock: isDecimalUnit(newUnit) ? parseQuantityInput(newMinStock) : (parseInt(newMinStock) || 0),
       status: newStatus,
-      image_url: imageUrl || undefined
+      // null explícito = foto quitada; el servidor borra la anterior del bucket.
+      image_url: (finalImageUrl ?? null) as any
     };
+    if (!editingSku && targetProductId) {
+      payload.id = targetProductId;
+    }
 
+    let saved = false;
     if (editingSku) {
       const res = await updateProductInSupabase(editingSku, payload);
+      saved = res.success;
       if (res.success) {
         showToast(`Producto ${targetSku} actualizado correctamente.`);
-        await loadProducts();
-        setIsNewProductOpen(false);
-        setEditingSku(null);
       } else {
         showToast(`Error al actualizar: ${res.error || 'Verifica los datos'}`, 'info');
       }
     } else {
       const res = await createProductInSupabase(payload);
+      saved = res.success;
       if (res.success) {
         showToast(`Producto ${targetSku} guardado correctamente.`);
-        await loadProducts();
-        setIsNewProductOpen(false);
-        setEditingSku(null);
       } else {
         showToast(`Error al guardar: ${res.error || 'Verifica los datos'}`, 'info');
       }
+    }
+
+    if (saved) {
+      setImageUrl(finalImageUrl);
+      setImagePreview(null);
+      setPendingImage(null);
+      setEditingProductId(null);
+      await loadProducts();
+      setIsNewProductOpen(false);
+      setEditingSku(null);
+    } else if (uploadedImageUrl) {
+      // La ficha no se guardó: no dejar la imagen recién subida como huérfana.
+      await deleteProductImage(uploadedImageUrl);
     }
 
     setIsSaving(false);
@@ -1823,7 +1878,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                 <input
                   ref={imageFileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/jpg,image/webp"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/heic,image/heif,.heic,.heif"
                   onChange={handleProductImageUpload}
                   style={{ display: 'none' }}
                 />
@@ -1847,12 +1902,17 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                       flexShrink: 0
                     }}
                   >
-                    {imageUrl ? (
-                      <img src={imageUrl} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    {(imagePreview || imageUrl) ? (
+                      <img src={imagePreview || imageUrl || ''} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, color: '#94a3b8' }}>
                         <ImageIcon size={22} />
                         <span style={{ fontSize: 9, fontWeight: 600 }}>Examinar</span>
+                      </div>
+                    )}
+                    {isImageProcessing && (
+                      <div style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.55)', display: 'grid', placeItems: 'center', color: '#fff' }}>
+                        <RefreshCw size={18} className="animate-spin" />
                       </div>
                     )}
                   </div>
@@ -1861,19 +1921,21 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <Button
                         type="button"
-                        style={{ background: '#fff', color: '#1e293b', borderColor: '#d1d5db', height: 34, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 6, width: 'fit-content', fontWeight: 600 }}
+                        disabled={isImageProcessing || isImageUploading}
+                        style={{ background: '#fff', color: '#1e293b', borderColor: '#d1d5db', height: 34, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 6, width: 'fit-content', fontWeight: 600, opacity: isImageProcessing ? 0.6 : 1 }}
                         onClick={() => imageFileInputRef.current?.click()}
                       >
-                        <Upload size={13} /> {imageUrl ? 'Cambiar foto' : 'Buscar en el equipo'}
+                        {isImageProcessing
+                          ? <><RefreshCw size={13} className="animate-spin" /> Optimizando...</>
+                          : <><Upload size={13} /> {(imagePreview || imageUrl) ? 'Cambiar foto' : 'Buscar en el equipo'}</>}
                       </Button>
 
-                      {imageUrl && (
+                      {(imagePreview || imageUrl) && !isImageProcessing && (
                         <button
                           type="button"
                           onClick={() => {
-                            setImageUrl(null);
-                            if (imageFileInputRef.current) imageFileInputRef.current.value = '';
-                            showToast('Foto removida.');
+                            resetImageField();
+                            showToast('Foto removida. Se aplicará al guardar.');
                           }}
                           style={{
                             height: 34,
@@ -1895,8 +1957,15 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                       )}
                     </div>
                     <span className="muted small" style={{ fontSize: 11, color: '#94a3b8' }}>
-                      Formatos soportados: PNG, JPG, JPEG o WEBP (máx. 5 MB)
+                      {pendingImage
+                        ? `${formatBytes(pendingImage.bytes)} · ${pendingImage.width}×${pendingImage.height} px · ${pendingImage.mimeType === 'image/webp' ? 'WebP' : 'JPEG'} (se sube al guardar)`
+                        : 'JPG, PNG, WEBP o HEIC/HEIF (máx. 5 MB). Se optimiza a WebP de hasta 800 px.'}
                     </span>
+                    {isImageUploading && (
+                      <span style={{ fontSize: 11, color: '#2563eb', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <RefreshCw size={11} className="animate-spin" /> Subiendo imagen...
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1911,6 +1980,9 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   onClick={() => {
                     setIsNewProductOpen(false);
                     setEditingSku(null);
+                    setEditingProductId(null);
+                    setImagePreview(null);
+                    setPendingImage(null);
                   }}
                   style={{
                     height: 38,
@@ -1928,17 +2000,17 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                 </button>
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={isSaving || isImageProcessing}
                   style={{
                     height: 38,
                     padding: '0 20px',
                     borderRadius: 6,
                     border: 'none',
-                    background: isSaving ? '#64748b' : '#0a2540',
+                    background: (isSaving || isImageProcessing) ? '#64748b' : '#0a2540',
                     color: 'white',
                     fontSize: 13,
                     fontWeight: 600,
-                    cursor: isSaving ? 'not-allowed' : 'pointer',
+                    cursor: (isSaving || isImageProcessing) ? 'not-allowed' : 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 6
@@ -1947,7 +2019,12 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   {isSaving ? (
                     <>
                       <RefreshCw size={14} className="animate-spin" />
-                      <span>Guardando...</span>
+                      <span>{isImageUploading ? 'Subiendo imagen...' : 'Guardando...'}</span>
+                    </>
+                  ) : isImageProcessing ? (
+                    <>
+                      <RefreshCw size={14} className="animate-spin" />
+                      <span>Optimizando imagen...</span>
                     </>
                   ) : (
                     <span>{editingSku ? 'Actualizar Producto' : 'Guardar Producto'}</span>
