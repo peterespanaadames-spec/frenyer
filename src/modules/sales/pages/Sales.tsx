@@ -800,8 +800,8 @@ export function Sales() {
     setCart(prev => prev.filter(item => item.sku !== sku));
   };
 
-  const clearCart = () => {
-    setCart([]);
+  /** Limpia el formulario del cliente para iniciar una venta desde cero. */
+  const resetCustomerForm = () => {
     setClientRif('');
     setClientName('');
     setClientPhone('');
@@ -809,6 +809,11 @@ export function Sales() {
     setClientAddress('');
     setCustomerSearch('');
     setIsCustomerDropdownOpen(false);
+  };
+
+  const clearCart = () => {
+    setCart([]);
+    resetCustomerForm();
   };
 
   // Add free item
@@ -1104,6 +1109,9 @@ export function Sales() {
     setParkedInvoices([parked, ...parkedInvoices]);
     setCart([]);
     setCheckoutStep(null);
+    // Los datos del cliente ya quedaron guardados en la factura en espera;
+    // la siguiente venta debe empezar con el formulario limpio.
+    resetCustomerForm();
     showToast(`${parked.clientName} en espera con control ${parked.id}.`);
 
     // Persistencia: la factura en espera sobrevive recargas y cierres.
@@ -1422,12 +1430,7 @@ export function Sales() {
       setInitialCapitalAmountUSD('');
       setInitialCapitalAmountVES('');
       setInitialCapitalReference('');
-      setClientRif('');
-      setClientName('');
-      setClientPhone('');
-      setClientEmail('');
-      setClientAddress('');
-      setCustomerSearch('');
+      resetCustomerForm();
       showToast(
         bankMovementErrors.length > 0
           ? `La venta se registró, pero falló un movimiento bancario: ${bankMovementErrors[0]}`
@@ -1450,6 +1453,37 @@ export function Sales() {
     const matchesCategory = selectedCategory === 'Todas' || p.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
+
+  /**
+   * Coincidencias del buscador de clientes del POS.
+   * Solo se calculan cuando el usuario escribió algo: así el desplegable no
+   * lista todos los clientes registrados por el simple hecho de enfocar.
+   * La cédula/RIF se compara normalizada (sin puntos, guiones ni espacios) y
+   * con o sin el prefijo V/E, para que «V-12.345.678» encuentre «12345678».
+   */
+  const customerSearchQuery = customerSearch.trim();
+  const customerSearchMatches = customerSearchQuery === ''
+    ? []
+    : customers.filter((c) => {
+      const query = customerSearchQuery.toLowerCase();
+      const queryDoc = normalizeDocForMatch(customerSearchQuery);
+      const queryDocDigits = queryDoc.replace(/^[VEJPG]/, '');
+      const customerDoc = normalizeDocForMatch(c.rif || '');
+      const customerDocDigits = customerDoc.replace(/^[VEJPG]/, '');
+      const docMatch = Boolean(queryDoc) && (
+        customerDoc.includes(queryDoc) ||
+        (queryDocDigits.length >= 3 && customerDocDigits.includes(queryDocDigits))
+      );
+      const queryPhone = customerSearchQuery.replace(/\D/g, '');
+      const phoneMatch = queryPhone.length >= 3 &&
+        String(c.phone || '').replace(/\D/g, '').includes(queryPhone);
+      return (
+        c.name.toLowerCase().includes(query) ||
+        docMatch ||
+        phoneMatch ||
+        Boolean(c.email && c.email.toLowerCase().includes(query))
+      );
+    });
 
   // Vista compacta móvil: catálogo destacado = top 7 por rotación real de ventas (4 filas de 2 con Venta Libre)
   const [isCompactViewport, setIsCompactViewport] = useState(
@@ -2308,10 +2342,15 @@ export function Sales() {
                     placeholder="Buscar por Cédula, RIF, Nombre o Teléfono..."
                     value={customerSearch}
                     onChange={(e) => {
-                      setCustomerSearch(e.target.value);
-                      setIsCustomerDropdownOpen(true);
+                      const value = e.target.value;
+                      setCustomerSearch(value);
+                      // El listado solo aparece cuando hay texto para buscar.
+                      setIsCustomerDropdownOpen(value.trim().length > 0);
                     }}
-                    onFocus={() => setIsCustomerDropdownOpen(true)}
+                    onFocus={() => {
+                      // Al enfocar sin texto no se muestra la lista de clientes.
+                      if (customerSearch.trim().length > 0) setIsCustomerDropdownOpen(true);
+                    }}
                     style={{ flex: '1 1 200px', minWidth: 0, fontWeight: 700, fontSize: 13, color: '#111827' }}
                   />
                   <button
@@ -2333,15 +2372,18 @@ export function Sales() {
                 </div>
               </div>
 
-              {/* Suggestions Dropdown */}
-              {isCustomerDropdownOpen && (
+              {/* Suggestions Dropdown: solo con texto escrito */}
+              {isCustomerDropdownOpen && customerSearchQuery !== '' && (
                 <div style={{ border: `1px solid ${PAYMENT_PALETTE.border}`, borderRadius: 8, background: PAYMENT_PALETTE.canvas, padding: 8, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
                   <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', padding: '2px 6px', textTransform: 'uppercase' }}>
-                    Clientes registrados (haz clic para seleccionar):
+                    Clientes que coinciden con «{customerSearchQuery}» (haz clic para seleccionar):
                   </div>
-                  {customers
-                    .filter(c => customerSearch.trim() === '' || c.name.toLowerCase().includes(customerSearch.toLowerCase()) || c.rif.toLowerCase().includes(customerSearch.toLowerCase()) || (c.phone && c.phone.includes(customerSearch)))
-                    .map((c, index) => (
+                  {customerSearchMatches.length === 0 ? (
+                    <div style={{ padding: '10px 8px', fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+                      Sin coincidencias. Usa «+ Nuevo Cliente» para registrarlo.
+                    </div>
+                  ) : (
+                    customerSearchMatches.map((c, index) => (
                       <div
                         key={c.id || c.rif || index}
                         onClick={() => {
@@ -2359,7 +2401,8 @@ export function Sales() {
                         <b>{c.name}</b>
                         <span className="muted small">{c.rif}</span>
                       </div>
-                    ))}
+                    ))
+                  )}
                 </div>
               )}
 
