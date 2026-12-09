@@ -81,7 +81,7 @@ const usd = (value: number): string => `$${(Number(value) || 0).toFixed(2)}`;
 const ves = (value: number): string => `Bs. ${(Number(value) || 0).toFixed(2)}`;
 
 /** Etiqueta del documento según su tipo (factura, nota de entrega…). */
-const receiptDocLabel = (docType: string): string =>
+export const receiptDocLabel = (docType: string): string =>
   docType === 'NOTA'
     ? 'Nota de Entrega'
     : docType === 'COTIZACION'
@@ -90,14 +90,14 @@ const receiptDocLabel = (docType: string): string =>
         ? 'Comprobante'
         : 'Factura';
 
-const receiptDateLabel = (value?: string | null): string => {
+export const receiptDateLabel = (value?: string | null): string => {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
-const receiptTimeLabel = (value?: string | null): string => {
+export const receiptTimeLabel = (value?: string | null): string => {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';

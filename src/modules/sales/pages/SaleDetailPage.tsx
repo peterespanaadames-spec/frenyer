@@ -534,7 +534,14 @@ export function SaleDetailPage({ saleId: propSaleId, onBack }: SaleDetailPagePro
             <ReceiptIntegrityBadge
               saleId={data.id}
               integrityHash={data.integrity_hash}
-              chainSeq={data.hash_seq}
+              docType={data.doc_type}
+              docNumber={displayDocNum}
+              controlNumber={data.control_number}
+              issuedAt={data.created_at}
+              assignedAt={data.created_at}
+              paymentCondition={data.payment_type}
+              currencyLabel="Bs. / USD"
+              issuedDateText={new Date(data.created_at).toLocaleString('es-VE')}
               qrSize={72}
             />
           </div>

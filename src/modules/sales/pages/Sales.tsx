@@ -4167,7 +4167,14 @@ export function Sales() {
                 <ReceiptIntegrityBadge
                   saleId={printDocument.saleId}
                   integrityHash={printDocument.integrityHash}
-                  chainSeq={printDocument.chainSeq}
+                  docType={printDocument.docType}
+                  docNumber={printDocument.correlative}
+                  controlNumber={printDocument.controlNumber}
+                  issuedAt={printDocument.issuedAt}
+                  assignedAt={printDocument.assignedAt}
+                  paymentCondition={printDocument.paymentCondition}
+                  currencyLabel={printDocument.currencyLabel}
+                  issuedDateText={printDocument.date}
                 />
               </div>
             )}
