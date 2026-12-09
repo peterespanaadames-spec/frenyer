@@ -6712,4 +6712,50 @@ button:active:not(:disabled) {
   }
 }
 
+/* =====================================================================
+   Cuentas por cobrar — filtro principal de cartera
+   Escritorio: botonera segmentada con las cinco opciones.
+   Movil (<=767px): la botonera se oculta y aparece un selector a ancho
+   completo para no desbordar en pantallas de 320-430 px.
+   ===================================================================== */
+.ar-view-controls {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1060px) {
+  .ar-view-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 767px) {
+  .ar-view-controls {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .ar-view-controls .ar-view-seg {
+    display: none !important;
+  }
+
+  .ar-view-controls .ar-view-select {
+    display: block !important;
+    width: 100%;
+  }
+
+  .ar-view-controls > div {
+    width: 100%;
+  }
+
+  .ar-view-controls > div > button {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 32px !important;
+    padding: 0 6px !important;
+    font-size: 11px !important;
+  }
+}
+
 

@@ -94,6 +94,29 @@ interface ClientGroup {
   advanceAvailable: number;
 }
 
+/**
+ * Filtro principal de cartera: una sola lista decide qué cuentas se muestran.
+ * «Resumen de Clientes» agrupa por cliente; el resto lista las órdenes.
+ */
+const ACCOUNT_FILTER_OPTIONS = [
+  { value: 'resumen', label: 'Resumen de Clientes' },
+  { value: 'todas', label: 'Todas' },
+  { value: 'pendientes', label: 'Pendientes' },
+  { value: 'pagadas', label: 'Pagadas' },
+  { value: 'vencidas', label: 'Vencidas' }
+] as const;
+
+type AccountFilterValue = (typeof ACCOUNT_FILTER_OPTIONS)[number]['value'];
+
+/** Traduce la opción elegida al estado interno de vista y de estado de cuenta. */
+function resolveAccountFilter(value: AccountFilterValue): { viewMode: 'grouped' | 'flat'; status: string } {
+  if (value === 'resumen') return { viewMode: 'grouped', status: 'Todos' };
+  if (value === 'todas') return { viewMode: 'flat', status: 'Todos' };
+  if (value === 'pendientes') return { viewMode: 'flat', status: 'Pendientes' };
+  if (value === 'pagadas') return { viewMode: 'flat', status: 'Pagadas' };
+  return { viewMode: 'flat', status: 'Vencida' };
+}
+
 interface AdvanceBalances {
   byId: Record<string, number>;
   byName: Record<string, number>;
@@ -149,6 +172,24 @@ export function Accounts() {
   // Grouped vs Flat view toggle
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set());
+
+  // Opción activa del filtro principal (derivada de la vista y del estado elegido).
+  const activeAccountFilter: AccountFilterValue =
+    selectedStatusFilter === 'Pendientes'
+      ? 'pendientes'
+      : selectedStatusFilter === 'Pagadas'
+        ? 'pagadas'
+        : selectedStatusFilter === 'Vencida'
+          ? 'vencidas'
+          : viewMode === 'grouped'
+            ? 'resumen'
+            : 'todas';
+
+  const applyAccountFilter = (value: AccountFilterValue) => {
+    const next = resolveAccountFilter(value);
+    setViewMode(next.viewMode);
+    setSelectedStatusFilter(next.status);
+  };
 
   // Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
@@ -1310,7 +1351,7 @@ export function Accounts() {
 
           <MobileFilterTrigger
             onClick={() => setIsFilterOpen(true)}
-            activeCount={(selectedClientFilter !== 'Todos' ? 1 : 0) + (selectedStatusFilter !== 'Todos' ? 1 : 0)}
+            activeCount={selectedClientFilter !== 'Todos' ? 1 : 0}
           />
 
           <MobileFilterSheet open={isFilterOpen} onClose={() => setIsFilterOpen(false)}>
@@ -1325,64 +1366,61 @@ export function Accounts() {
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select
-              value={selectedStatusFilter}
-              onChange={(e) => setSelectedStatusFilter(e.target.value)}
-              className="input"
-              style={{ height: 38, fontSize: 12, width: '100%', fontWeight: 600 }}
-            >
-              <option value="Todos">Todos los estados</option>
-              <option value="Pendientes">Pendientes</option>
-              <option value="Pagadas">Pagadas</option>
-              <option value="Vencido">Vencido</option>
-            </select>
           </MobileFilterSheet>
         </div>
 
-        {/* View Mode Switcher and Controls */}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: 3, borderRadius: 10, border: '1px solid var(--border)' }}>
-            <button
-              onClick={() => setViewMode('grouped')}
-              style={{
-                height: 32,
-                padding: '0 12px',
-                borderRadius: 8,
-                border: 'none',
-                background: viewMode === 'grouped' ? '#2D2E32' : 'transparent',
-                color: viewMode === 'grouped' ? '#fff' : '#64748b',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                transition: 'all 0.15s ease'
-              }}
-            >
-              <Layers size={14} /> Resumen por cliente
-            </button>
-            <button
-              onClick={() => setViewMode('flat')}
-              style={{
-                height: 32,
-                padding: '0 12px',
-                borderRadius: 8,
-                border: 'none',
-                background: viewMode === 'flat' ? '#2D2E32' : 'transparent',
-                color: viewMode === 'flat' ? '#fff' : '#64748b',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                transition: 'all 0.15s ease'
-              }}
-            >
-              <FileText size={14} /> Todas las órdenes
-            </button>
+        {/* Filtro principal: decide qué cuentas se muestran */}
+        <div className="ar-view-controls" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div
+            className="ar-view-seg"
+            role="group"
+            aria-label="Filtrar cuentas por cobrar"
+            style={{ display: 'inline-flex', background: '#f1f5f9', padding: 3, borderRadius: 10, border: '1px solid var(--border)', flexWrap: 'wrap' }}
+          >
+            {ACCOUNT_FILTER_OPTIONS.map((option) => {
+              const isActive = activeAccountFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => applyAccountFilter(option.value)}
+                  aria-pressed={isActive}
+                  style={{
+                    height: 32,
+                    padding: '0 12px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: isActive ? '#2D2E32' : 'transparent',
+                    color: isActive ? '#fff' : '#64748b',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    whiteSpace: 'nowrap',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {option.value === 'resumen' && <Layers size={14} />}
+                  {option.value === 'todas' && <FileText size={14} />}
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
+
+          <select
+            className="ar-view-select input"
+            value={activeAccountFilter}
+            onChange={(e) => applyAccountFilter(e.target.value as AccountFilterValue)}
+            aria-label="Filtrar cuentas por cobrar"
+            style={{ height: 36, fontSize: 12, fontWeight: 600, display: 'none' }}
+          >
+            {ACCOUNT_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
 
           {viewMode === 'grouped' && (
             <div style={{ display: 'flex', gap: 6 }}>
