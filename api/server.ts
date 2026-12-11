@@ -10,6 +10,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import type { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
+import { bcvTrustedCas } from './bcvCa';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -590,7 +591,9 @@ const tenantScopedTables = new Set([
   'inventory_movements',
   'customer_advances',
   'customer_advance_movements',
-  'operation_receipts'
+  'operation_receipts',
+  'parked_invoices',
+  'print_settings'
 ]);
 
 // ---------------------------------------------------------------------------
@@ -626,6 +629,7 @@ const authRequiredPrefixes = [
   '/api/backup',
   '/api/dashboard',
   '/api/inventory',
+  '/api/parked-invoices',
   '/api/product-images'
 ];
 
@@ -969,9 +973,11 @@ app.use('/api/orders', (req: Request, res: AuthenticatedResponse, next: NextFunc
 });
 app.use('/api/inventory-movements', requireAuthForMethods(['GET', 'PUT', 'PATCH', 'DELETE']));
 
-// HTTPS Agent for BCV (con validación de certificado por defecto)
+// HTTPS Agent for BCV: verifica el certificado y confía además en el
+// intermedio de Sectigo que el servidor del BCV no envía en la cadena.
 const bcvHttpsAgent = new https.Agent({
-  keepAlive: true
+  keepAlive: true,
+  ca: bcvTrustedCas()
 });
 
 // State in memory for current rate & manual override.
@@ -1829,7 +1835,8 @@ async function authenticatedSupabaseRestRequest(
     'exchange_rates', 'bank_movements', 'payment_methods', 'suppliers',
     'accounts_payable', 'purchases', 'branches', 'expenses', 'expense_categories',
     'expense_payments', 'inventory_movements', 'customer_advances',
-    'customer_advance_movements', 'operation_receipts'
+    'customer_advance_movements', 'operation_receipts', 'orders',
+    'parked_invoices', 'print_settings'
   ]);
 
   const method = options.method || 'GET';
@@ -4034,6 +4041,82 @@ app.post('/api/customer/wishlist', async (req, res: AuthenticatedResponse) => {
   }
 });
 
+
+// ---------------------------------------------------------------------------
+// FACTURAS / PEDIDOS EN ESPERA DEL POS (parked_invoices)
+// El navegador ya no escribe directo en Supabase: estas rutas exigen sesión
+// de personal y acotan cada fila a la organización de la sesión.
+// ---------------------------------------------------------------------------
+app.get('/api/parked-invoices', async (_req, res: AuthenticatedResponse) => {
+  try {
+    const result = await authenticatedSupabaseRestRequest(
+      res,
+      'parked_invoices?select=*&order=created_at.desc&limit=100'
+    );
+    if (result.error) {
+      return res.status(200).json({ success: true, data: [], source: 'unavailable' });
+    }
+    return res.json({ success: true, data: Array.isArray(result.data) ? result.data : [] });
+  } catch (err: any) {
+    return res.status(200).json({ success: true, data: [], source: 'unavailable' });
+  }
+});
+
+app.post('/api/parked-invoices', async (req, res: AuthenticatedResponse) => {
+  try {
+    const body = req.body || {};
+    const controlNumber = String(body.control_number || '').trim();
+    if (!controlNumber) {
+      return res.status(400).json({ success: false, error: 'El número de control es obligatorio.' });
+    }
+
+    const items = Array.isArray(body.items) ? body.items : [];
+    const row = {
+      organization_id: res.locals.supabaseContext!.organizationId,
+      control_number: controlNumber.slice(0, 60),
+      client_name: String(body.client_name || 'Cliente sin registrar').trim().slice(0, 200),
+      client_rif: body.client_rif ? String(body.client_rif).trim().slice(0, 40) : null,
+      client_phone: body.client_phone ? String(body.client_phone).trim().slice(0, 40) : null,
+      client_address: body.client_address ? String(body.client_address).trim().slice(0, 300) : null,
+      items,
+      total_usd: roundMoney(Number(body.total_usd) || 0),
+      created_by: res.locals.supabaseContext!.role || null
+    };
+
+    const result = await authenticatedSupabaseRestRequest(res, 'parked_invoices', {
+      method: 'POST',
+      headers: { 'Prefer': 'return=representation' },
+      body: row
+    });
+    if (result.error) {
+      return res.status(200).json({ success: false, error: result.error });
+    }
+    const saved = Array.isArray(result.data) ? result.data[0] : result.data;
+    return res.json({ success: true, data: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'No se pudo guardar la factura en espera.' });
+  }
+});
+
+app.delete('/api/parked-invoices/:controlNumber', async (req, res: AuthenticatedResponse) => {
+  try {
+    const controlNumber = String(req.params.controlNumber || '').trim();
+    if (!controlNumber) {
+      return res.status(400).json({ success: false, error: 'El número de control es obligatorio.' });
+    }
+    const result = await authenticatedSupabaseRestRequest(
+      res,
+      `parked_invoices?control_number=eq.${encodeURIComponent(controlNumber)}`,
+      { method: 'DELETE' }
+    );
+    if (result.error) {
+      return res.status(200).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'No se pudo descartar la factura en espera.' });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 5. CUSTOMERS BACKEND PROXY

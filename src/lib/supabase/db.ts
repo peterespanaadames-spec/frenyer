@@ -3515,69 +3515,54 @@ export interface DbParkedInvoice {
 
 export async function fetchParkedInvoicesFromSupabase(): Promise<DbParkedInvoice[]> {
   try {
-    const orgId = await getActiveOrgId();
-    let query = supabase
-      .from('parked_invoices')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(100);
-    if (orgId) query = query.eq('organization_id', orgId);
-
-    const { data, error } = await query;
-    if (error) {
-      console.error('Error fetching parked invoices from Supabase:', error.message);
-      return [];
+    const res = await authenticatedFetch('/api/parked-invoices');
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.data)) {
+        return json.data as DbParkedInvoice[];
+      }
     }
-    return (data || []) as DbParkedInvoice[];
   } catch (err) {
-    console.error('Network error fetching parked invoices from Supabase:', err);
-    return [];
+    console.warn('Aviso cargando facturas en espera:', err);
   }
+  return [];
 }
 
 export async function createParkedInvoiceInSupabase(
   payload: Omit<DbParkedInvoice, 'id' | 'created_at'>
 ): Promise<DbParkedInvoice | null> {
   try {
-    const orgId = await getActiveOrgId();
-    const row: any = { ...payload };
-    if (orgId) row.organization_id = orgId;
-
-    const { data, error } = await supabase
-      .from('parked_invoices')
-      .insert([row])
-      .select();
-
-    if (error) {
-      console.error('Error creating parked invoice in Supabase:', error.message);
-      return null;
+    const res = await authenticatedFetch('/api/parked-invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.success && json.data) {
+        return json.data as DbParkedInvoice;
+      }
+      if (json?.error) console.warn('No se pudo guardar la factura en espera:', json.error);
     }
-    return Array.isArray(data) ? data[0] : null;
   } catch (err) {
-    console.error('Network error creating parked invoice in Supabase:', err);
-    return null;
+    console.warn('Aviso guardando factura en espera:', err);
   }
+  return null;
 }
 
 export async function deleteParkedInvoiceFromSupabase(controlNumber: string): Promise<boolean> {
   try {
-    const orgId = await getActiveOrgId();
-    let query = supabase
-      .from('parked_invoices')
-      .delete()
-      .eq('control_number', controlNumber);
-    if (orgId) query = query.eq('organization_id', orgId);
-
-    const { error } = await query;
-    if (error) {
-      console.error('Error deleting parked invoice from Supabase:', error.message);
-      return false;
+    const res = await authenticatedFetch(`/api/parked-invoices/${encodeURIComponent(controlNumber)}`, {
+      method: 'DELETE'
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return Boolean(json?.success);
     }
-    return true;
   } catch (err) {
-    console.error('Network error deleting parked invoice from Supabase:', err);
-    return false;
+    console.warn('Aviso descartando factura en espera:', err);
   }
+  return false;
 }
 
 
