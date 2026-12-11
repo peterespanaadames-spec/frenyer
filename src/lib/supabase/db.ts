@@ -2292,9 +2292,77 @@ function filterOutLegacyMockBranches(branches: DbBranch[]): DbBranch[] {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Caché local POR INQUILINO: las claves globales antiguas se migran filtrando
+// por organization_id y nunca se sirven a otra organización.
+// ---------------------------------------------------------------------------
+const ORG_CACHE_PREFIXES = ['frenyer_local_branches', 'frenyer_local_orders'];
+
+function currentOrgIdForCache(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const orgId = localStorage.getItem('frenyer_org_id');
+    return orgId && isValidUuid(orgId) ? orgId : null;
+  } catch {
+    return null;
+  }
+}
+
+function orgCacheKey(base: string, orgId: string | null): string {
+  return `${base}_${orgId || 'sin-org'}`;
+}
+
+/** Lee la caché del inquilino actual y migra la clave global antigua solo con sus filas. */
+function readOrgCache(base: string): any[] {
+  if (typeof window === 'undefined') return [];
+  const orgId = currentOrgIdForCache();
+  const key = orgCacheKey(base, orgId);
+  const scoped = localStorage.getItem(key);
+  if (scoped) {
+    try { return JSON.parse(scoped) || []; } catch { return []; }
+  }
+  if (!orgId) return [];
+  try {
+    const legacy = JSON.parse(localStorage.getItem(base) || '[]');
+    if (!Array.isArray(legacy)) return [];
+    const owned = legacy.filter((row: any) => row && row.organization_id === orgId);
+    if (owned.length > 0) localStorage.setItem(key, JSON.stringify(owned));
+    localStorage.removeItem(base);
+    return owned;
+  } catch {
+    return [];
+  }
+}
+
+function writeOrgCache(base: string, rows: any[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(orgCacheKey(base, currentOrgIdForCache()), JSON.stringify(rows));
+  } catch {
+    // Sin espacio o sin localStorage: la caché es opcional.
+  }
+}
+
+/** Borra todas las cachés locales de inquilino (al cerrar sesión). */
+export function clearOrgLocalCaches(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && ORG_CACHE_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}_`))) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // ignore
+  }
+}
+
 function syncBranchToLocalStorage(branch: DbBranch) {
   if (typeof window === 'undefined') return;
-  const rawList: DbBranch[] = JSON.parse(localStorage.getItem('frenyer_local_branches') || 'null') || [];
+  const rawList: DbBranch[] = readOrgCache('frenyer_local_branches') as DbBranch[];
   const list = filterOutLegacyMockBranches(rawList);
   const idx = list.findIndex(b => b.id === branch.id || (b.code && b.code === branch.code));
   if (idx >= 0) {
@@ -2302,40 +2370,30 @@ function syncBranchToLocalStorage(branch: DbBranch) {
   } else {
     list.push(branch);
   }
-  localStorage.setItem('frenyer_local_branches', JSON.stringify(list));
+  writeOrgCache('frenyer_local_branches', list);
 }
 
 function updateBranchInLocalStorage(id: string, updates: Partial<DbBranch>) {
   if (typeof window === 'undefined') return;
-  const rawList: DbBranch[] = JSON.parse(localStorage.getItem('frenyer_local_branches') || 'null') || [];
+  const rawList: DbBranch[] = readOrgCache('frenyer_local_branches') as DbBranch[];
   const list = filterOutLegacyMockBranches(rawList);
   const updated = list.map(b => b.id === id ? { ...b, ...updates } : b);
-  localStorage.setItem('frenyer_local_branches', JSON.stringify(updated));
+  writeOrgCache('frenyer_local_branches', updated);
 }
 
 function deleteBranchFromLocalStorage(id: string) {
   if (typeof window === 'undefined') return;
-  const rawList: DbBranch[] = JSON.parse(localStorage.getItem('frenyer_local_branches') || 'null') || [];
+  const rawList: DbBranch[] = readOrgCache('frenyer_local_branches') as DbBranch[];
   const list = filterOutLegacyMockBranches(rawList);
   const updated = list.filter(b => b.id !== id);
-  localStorage.setItem('frenyer_local_branches', JSON.stringify(updated));
+  writeOrgCache('frenyer_local_branches', updated);
 }
 
 export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
-  // 1. Limpiar sedes mock heredadas de localStorage si existían
+  // 1. Limpiar sedes mock heredadas de la caché del inquilino si existían
   if (typeof window !== 'undefined') {
-    const rawLocal = localStorage.getItem('frenyer_local_branches');
-    if (rawLocal) {
-      try {
-        const parsed = JSON.parse(rawLocal);
-        const filtered = filterOutLegacyMockBranches(parsed);
-        if (filtered.length !== parsed.length) {
-          localStorage.setItem('frenyer_local_branches', JSON.stringify(filtered));
-        }
-      } catch {
-        localStorage.removeItem('frenyer_local_branches');
-      }
-    }
+    const filtered = filterOutLegacyMockBranches(readOrgCache('frenyer_local_branches') as DbBranch[]);
+    writeOrgCache('frenyer_local_branches', filtered);
   }
 
   // 2. Intentar consultar endpoint API del servidor (consulta Supabase en tiempo real)
@@ -2346,7 +2404,7 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
       if (json.success && Array.isArray(json.data)) {
         const cleanData = filterOutLegacyMockBranches(json.data);
         if (typeof window !== 'undefined') {
-          localStorage.setItem('frenyer_local_branches', JSON.stringify(cleanData));
+          writeOrgCache('frenyer_local_branches', cleanData);
         }
         return cleanData;
       }
@@ -2365,7 +2423,7 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
       if (!error && Array.isArray(data)) {
         const cleanData = filterOutLegacyMockBranches(data);
         if (typeof window !== 'undefined') {
-          localStorage.setItem('frenyer_local_branches', JSON.stringify(cleanData));
+          writeOrgCache('frenyer_local_branches', cleanData);
         }
         return cleanData;
       }
@@ -2376,14 +2434,7 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
 
   // 4. Si la red no responde, retornar únicamente sedes creadas localmente por el usuario (cero mocks predeterminados)
   if (typeof window !== 'undefined') {
-    const stored = localStorage.getItem('frenyer_local_branches');
-    if (stored) {
-      try {
-        return filterOutLegacyMockBranches(JSON.parse(stored));
-      } catch {
-        return [];
-      }
-    }
+    return filterOutLegacyMockBranches(readOrgCache('frenyer_local_branches') as DbBranch[]);
   }
 
   return [];
@@ -3326,14 +3377,7 @@ export async function fetchOrdersFromApi(): Promise<any[]> {
   }
 
   if (typeof window !== 'undefined') {
-    const stored = localStorage.getItem('frenyer_local_orders');
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch {
-        // ignore
-      }
-    }
+    return readOrgCache('frenyer_local_orders');
   }
   return [];
 }
@@ -3351,9 +3395,9 @@ export async function createOrderInApi(payload: any): Promise<{ success: boolean
     const json = await res.json();
     if (res.ok && json.success) {
       if (typeof window !== 'undefined') {
-        const stored = JSON.parse(localStorage.getItem('frenyer_local_orders') || '[]');
+        const stored = readOrgCache('frenyer_local_orders');
         stored.unshift(json.data);
-        localStorage.setItem('frenyer_local_orders', JSON.stringify(stored.slice(0, 100)));
+        writeOrgCache('frenyer_local_orders', stored.slice(0, 100));
       }
       return { success: true, data: json.data };
     }

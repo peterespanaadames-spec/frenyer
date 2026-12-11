@@ -969,9 +969,9 @@ app.use('/api/orders', (req: Request, res: AuthenticatedResponse, next: NextFunc
 });
 app.use('/api/inventory-movements', requireAuthForMethods(['GET', 'PUT', 'PATCH', 'DELETE']));
 
-// HTTPS Agent for BCV
+// HTTPS Agent for BCV (con validación de certificado por defecto)
 const bcvHttpsAgent = new https.Agent({
-  rejectUnauthorized: false
+  keepAlive: true
 });
 
 // State in memory for current rate & manual override.
@@ -5381,8 +5381,7 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
 
     const resolvedAccountId = targetAccount.id;
     const delta = type === 'ENTRADA' ? numAmount : -(numAmount + effectiveCommission);
-    const currentBalance = Number(targetAccount.balance) || 0;
-    const newBalance = Math.round((currentBalance + delta) * 100) / 100;
+    let newBalance = Math.round(((Number(targetAccount.balance) || 0) + delta) * 100) / 100;
 
     let rpcSuccess = false;
     let createdMovement: any = null;
@@ -5408,16 +5407,39 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
       }
     } catch {}
 
-    // 2. Si la RPC no existe en la base de datos de Supabase, actualizar directamente el balance con PATCH
+    // 2. Si la RPC no existe: actualización con bloqueo optimista (compare-and-set).
+    // Nunca se escribe un saldo calculado sobre una lectura vieja.
     if (!rpcSuccess) {
-      try {
-        await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(resolvedAccountId)}`, {
-          method: 'PATCH',
-          headers: { 'Prefer': 'return=representation' },
-          body: { balance: newBalance }
+      let updated = false;
+      for (let attempt = 0; attempt < 3 && !updated; attempt++) {
+        const freshRes = await authenticatedSupabaseRestRequest(
+          res,
+          `bank_accounts?id=eq.${encodeURIComponent(resolvedAccountId)}&select=id,balance&limit=1`
+        );
+        const freshRow = !freshRes.error && Array.isArray(freshRes.data) ? freshRes.data[0] : null;
+        if (!freshRow) break;
+        const freshBalance = Number(freshRow.balance) || 0;
+        const nextBalance = Math.round((freshBalance + delta) * 100) / 100;
+        const patchRes = await authenticatedSupabaseRestRequest(
+          res,
+          `bank_accounts?id=eq.${encodeURIComponent(resolvedAccountId)}&balance=eq.${freshBalance}`,
+          {
+            method: 'PATCH',
+            headers: { 'Prefer': 'return=representation' },
+            body: { balance: nextBalance }
+          }
+        );
+        if (!patchRes.error && Array.isArray(patchRes.data) && patchRes.data.length > 0) {
+          newBalance = nextBalance;
+          updated = true;
+        }
+      }
+
+      if (!updated) {
+        return res.status(409).json({
+          success: false,
+          error: 'No se pudo actualizar el saldo: hubo otro movimiento simultáneo. Intenta de nuevo.'
         });
-      } catch (patchErr) {
-        console.warn('Aviso actualizando balance de cuenta bancaria:', patchErr);
       }
 
       createdMovement = {

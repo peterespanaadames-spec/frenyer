@@ -217,12 +217,28 @@ export function Inventory() {
 
   const handleExecuteModalImport = async () => {
     if (!selectedImportFile) return;
+    // Límites de entrada antes de parsear: el parser xlsx@0.18.5 tiene ReDoS
+    // y prototype pollution conocidos (ver auditoría de seguridad).
+    const maxImportBytes = 5 * 1024 * 1024;
+    const maxImportRows = 5000;
+    if (selectedImportFile.size > maxImportBytes) {
+      showToast('El archivo supera 5 MB. Divide la importación en partes más pequeñas.', 'info');
+      return;
+    }
     setIsSubmittingImport(true);
     try {
       const data = await selectedImportFile.arrayBuffer();
       const workbook = XLSX.read(data);
       const firstSheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[firstSheetName];
+      if (!worksheet || !worksheet['!ref']) {
+        throw new Error('La hoja del archivo está vacía.');
+      }
+      const range = XLSX.utils.decode_range(worksheet['!ref']);
+      const rowCount = range.e.r - range.s.r + 1;
+      if (rowCount > maxImportRows) {
+        throw new Error(`El archivo tiene ${rowCount} filas y el máximo es ${maxImportRows}. Divídelo en partes.`);
+      }
       const json: any[] = XLSX.utils.sheet_to_json(worksheet);
 
       let count = 0;

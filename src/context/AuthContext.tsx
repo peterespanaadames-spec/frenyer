@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { refreshSupabaseStatus } from '../lib/supabase/client';
+import { clearOrgLocalCaches } from '../lib/supabase/db';
 import { defaultPermissionsForRole } from '../lib/auth/roles';
 import { setSessionHandle, withSessionInit } from '../lib/supabase/api';
 
@@ -75,6 +76,8 @@ function clearLocalIdentity(): void {
   localStorage.removeItem('frenyer_user_role');
   localStorage.removeItem('frenyer_user_permissions');
   localStorage.removeItem('frenyer_org_id');
+  // La caché de datos por inquilino no debe quedar en un equipo compartido.
+  clearOrgLocalCaches();
   window.dispatchEvent(new CustomEvent('frenyer:active-user-changed', { detail: null }));
 }
 
