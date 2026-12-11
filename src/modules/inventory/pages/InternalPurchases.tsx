@@ -29,6 +29,7 @@ import {
 } from '../../../lib/supabase/db';
 import { getActiveExchangeRate, formatUSD, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import { escapeHtml } from '../../../lib/escapeHtml';
 
 export function InternalPurchasesPage() {
   const [purchases, setPurchases] = useState<DbPurchase[]>([]);
@@ -113,8 +114,8 @@ export function InternalPurchasesPage() {
 
     const itemsRows = (purchase.purchase_items || []).map(it => `
       <tr>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${it.sku}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${it.name}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${escapeHtml(it.sku)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(it.name)}</td>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">${it.quantity}</td>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: right;">$${Number(it.unit_cost_usd).toFixed(2)}</td>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: right;">$${Number(it.total_usd).toFixed(2)}</td>
@@ -126,7 +127,7 @@ export function InternalPurchasesPage() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Comprobante de Compra - ${purchase.doc_number} - ${business.businessName}</title>
+        <title>Comprobante de Compra - ${escapeHtml(purchase.doc_number)} - ${escapeHtml(business.businessName)}</title>
         <style>
           body { font-family: Inter, system-ui, sans-serif; padding: 30px; color: #0f172a; margin: 0; }
           .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
@@ -143,28 +144,28 @@ export function InternalPurchasesPage() {
       <body>
         <div class="header">
           <div>
-            <h1 class="title">${business.businessName}</h1>
-            <p style="margin: 4px 0 0; color: #64748b; font-size: 12px;">RIF: ${business.rif} | Tel: ${business.phone}${business.address ? ` | Dirección: ${business.address}` : ''}</p>
+            <h1 class="title">${escapeHtml(business.businessName)}</h1>
+            <p style="margin: 4px 0 0; color: #64748b; font-size: 12px;">RIF: ${escapeHtml(business.rif)} | Tel: ${escapeHtml(business.phone)}${business.address ? ` | Dirección: ${escapeHtml(business.address)}` : ''}</p>
             <div style="font-weight: 700; color: #111827; font-size: 13px; margin-top: 6px;">COMPROBANTE DE COMPRA E INGRESO</div>
           </div>
           <div style="text-align: right;">
-            <div style="font-size: 18px; font-weight: 800; color: #111827;">${purchase.doc_number}</div>
-            <div style="font-size: 12px; color: #64748b;">Factura N°: ${purchase.invoice_number}</div>
+            <div style="font-size: 18px; font-weight: 800; color: #111827;">${escapeHtml(purchase.doc_number)}</div>
+            <div style="font-size: 12px; color: #64748b;">Factura N°: ${escapeHtml(purchase.invoice_number)}</div>
           </div>
         </div>
 
         <div class="grid">
           <div style="background: #f8fafc; padding: 14px; border-radius: 8px;">
             <strong style="color: #475569; display: block; margin-bottom: 6px; font-size: 11px; text-transform: uppercase;">Datos del Proveedor</strong>
-            <div style="font-weight: 700; font-size: 15px;">${purchase.suppliers?.name || 'Proveedor General'}</div>
-            <div>RIF / Documento: ${purchase.suppliers?.doc_number || purchase.suppliers?.rif || 'N/A'}</div>
-            <div>Teléfono: ${purchase.suppliers?.phone || 'N/A'}</div>
+            <div style="font-weight: 700; font-size: 15px;">${escapeHtml(purchase.suppliers?.name || 'Proveedor General')}</div>
+            <div>RIF / Documento: ${escapeHtml(purchase.suppliers?.doc_number || purchase.suppliers?.rif || 'N/A')}</div>
+            <div>Teléfono: ${escapeHtml(purchase.suppliers?.phone || 'N/A')}</div>
           </div>
           <div style="background: #f8fafc; padding: 14px; border-radius: 8px;">
             <strong style="color: #475569; display: block; margin-bottom: 6px; font-size: 11px; text-transform: uppercase;">Detalles de la Operación</strong>
-            <div>Fecha de emisión: <b>${purchase.purchase_date}</b></div>
-            <div>Modalidad de pago: <span class="badge">${purchase.payment_type}</span></div>
-            <div>Almacén destino: <b>${purchase.warehouse || 'Tienda Bella Vista'}</b></div>
+            <div>Fecha de emisión: <b>${escapeHtml(purchase.purchase_date)}</b></div>
+            <div>Modalidad de pago: <span class="badge">${escapeHtml(purchase.payment_type)}</span></div>
+            <div>Almacén destino: <b>${escapeHtml(purchase.warehouse || 'Tienda Bella Vista')}</b></div>
             <div>Tasa de cambio: <b>Bs. ${Number(purchase.exchange_rate).toFixed(2)}/USD</b></div>
           </div>
         </div>
@@ -202,12 +203,12 @@ export function InternalPurchasesPage() {
 
         ${purchase.notes ? `
           <div style="margin-top: 30px; padding: 12px; background: #fffbeb; border-radius: 8px; font-size: 12px; color: #92400e;">
-            <strong>Observaciones:</strong> ${purchase.notes}
+            <strong>Observaciones:</strong> ${escapeHtml(purchase.notes)}
           </div>
         ` : ''}
 
         <div style="margin-top: 50px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px dashed #cbd5e1; padding-top: 16px;">
-          Documento emitido por ${business.businessName} • RIF: ${business.rif} • Operación ingresada con incremento directo de stock.
+          Documento emitido por ${escapeHtml(business.businessName)} • RIF: ${escapeHtml(business.rif)} • Operación ingresada con incremento directo de stock.
         </div>
       </body>
       </html>

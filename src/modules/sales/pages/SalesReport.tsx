@@ -738,8 +738,8 @@ export const SalesReportPage = () => {
             ${topProductsList.map((p, idx) => `
               <tr>
                 <td>#${idx + 1}</td>
-                <td><b>${p.name}</b></td>
-                <td>${p.sku}</td>
+                <td><b>${escapeReportHtml(p.name)}</b></td>
+                <td>${escapeReportHtml(p.sku)}</td>
                 <td style="text-align: center;">${p.totalQuantity}</td>
                 <td style="text-align: right;">$${p.totalQuantity > 0 ? (p.totalUsd / p.totalQuantity).toFixed(2) : '0.00'}</td>
                 <td style="text-align: right;">$${p.totalUsd.toFixed(2)}</td>
@@ -767,7 +767,7 @@ export const SalesReportPage = () => {
           <tbody>
             ${paymentMethodsList.map(m => `
               <tr>
-                <td><b>${m.method}</b></td>
+                <td><b>${escapeReportHtml(m.method)}</b></td>
                 <td style="text-align: center;">${m.transactionsCount}</td>
                 <td style="text-align: right;">$${m.totalUsd.toFixed(2)}</td>
                 <td style="text-align: right;">Bs. ${m.totalVes.toFixed(2)}</td>
@@ -801,11 +801,11 @@ export const SalesReportPage = () => {
             ${filteredSales.map(s => `
               <tr>
                 <td>${new Date(s.created_at).toLocaleDateString()}</td>
-                <td><b>${s.display_number}</b></td>
-                <td>${s.doc_type}</td>
-                <td>${s.customer_name}</td>
-                <td>${s.customer_doc || 'N/A'}</td>
-                <td>${s.payment_method}</td>
+                <td><b>${escapeReportHtml(s.display_number)}</b></td>
+                <td>${escapeReportHtml(s.doc_type)}</td>
+                <td>${escapeReportHtml(s.customer_name)}</td>
+                <td>${escapeReportHtml(s.customer_doc || 'N/A')}</td>
+                <td>${escapeReportHtml(s.payment_method)}</td>
                 <td style="text-align: right;">$${Number(s.total_usd).toFixed(2)}</td>
                 <td style="text-align: right;">
                   ${(Number(s.discount_usd) || 0) > 0
@@ -814,11 +814,11 @@ export const SalesReportPage = () => {
                 </td>
                 <td style="text-align: right;">
                   ${(Number(s.surcharge_usd) || 0) > 0
-                    ? `+$${Number(s.surcharge_usd).toFixed(2)}${s.surcharge_reason ? `<br><span style="font-size:10px;color:#64748b;">${s.surcharge_reason}</span>` : ''}`
+                    ? `+$${Number(s.surcharge_usd).toFixed(2)}${s.surcharge_reason ? `<br><span style="font-size:10px;color:#64748b;">${escapeReportHtml(s.surcharge_reason)}</span>` : ''}`
                     : '—'}
                 </td>
                 <td style="text-align: right;">Bs. ${vesFor(s).toFixed(2)}</td>
-                <td>${s.status}</td>
+                <td>${escapeReportHtml(s.status)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -830,7 +830,7 @@ export const SalesReportPage = () => {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>${title} - ${business.businessName}</title>
+        <title>${escapeReportHtml(title)} - ${escapeReportHtml(business.businessName)}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 25px; margin: 0; background: #ffffff; }
           .header-banner { background-color: #4b5563; color: #ffffff; padding: 16px; border-radius: 6px; margin-bottom: 20px; }
@@ -894,7 +894,7 @@ export const SalesReportPage = () => {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Ventas del producto ${escapeReportHtml(productName)} - ${business.businessName}</title>
+        <title>Ventas del producto ${escapeReportHtml(productName)} - ${escapeReportHtml(business.businessName)}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 25px; margin: 0; background: #ffffff; }
           h1 { font-size: 18px; margin: 0 0 4px; }

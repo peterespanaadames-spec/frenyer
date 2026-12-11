@@ -630,6 +630,7 @@ const authRequiredPrefixes = [
   '/api/dashboard',
   '/api/inventory',
   '/api/parked-invoices',
+  '/api/print-settings',
   '/api/product-images'
 ];
 
@@ -1568,7 +1569,7 @@ app.get('/api/cedula-lookup', async (req, res) => {
     });
   }
 
-  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'anon').split(',')[0].trim();
+  const ip = getClientIp(req);
   if (isCedulaRateLimited(ip)) {
     return res.status(429).json({
       found: false,
@@ -1895,6 +1896,34 @@ async function authenticatedSupabaseRestRequest(
  */
 const DEMO_ORGANIZATION_ID = '00000000-0000-0000-0000-000000000001';
 
+/**
+ * La tienda pública no debe ver el costo, el stock mínimo ni los precios
+ * mayorista/personalizado: son datos internos del negocio. Se eliminan por
+ * lista negra para no romper cuando se agreguen columnas públicas nuevas.
+ */
+const PUBLIC_PRODUCT_HIDDEN_FIELDS = new Set([
+  'cost_usd',
+  'cost',
+  'min_stock',
+  'price_wholesale_usd',
+  'price_custom_usd',
+  'organization_id',
+  'branch_id',
+  'supplier_id',
+  'supplier',
+  'notes',
+  'internal_notes'
+]);
+
+function sanitizePublicProduct(row: any): any {
+  if (!row || typeof row !== 'object') return row;
+  const clean: Record<string, any> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (!PUBLIC_PRODUCT_HIDDEN_FIELDS.has(key)) clean[key] = value;
+  }
+  return clean;
+}
+
 app.get('/api/products', async (req, res: AuthenticatedResponse) => {
   try {
     // Resolver la sesion si viene cookie (para filtrar por tenant en el dashboard).
@@ -1917,10 +1946,11 @@ app.get('/api/products', async (req, res: AuthenticatedResponse) => {
     }
 
     if (!result.error && Array.isArray(result.data)) {
+      const isPublic = !res.locals?.supabaseContext;
       const map = new Map<string, any>();
       result.data.forEach((p: any) => {
         if (p.sku && !map.has(p.sku)) {
-          map.set(p.sku, p);
+          map.set(p.sku, isPublic ? sanitizePublicProduct(p) : p);
         }
       });
       return res.json({ success: true, data: Array.from(map.values()) });
@@ -1941,7 +1971,7 @@ app.get('/api/public/products', async (_req, res) => {
       const map = new Map<string, any>();
       result.data.forEach((p: any) => {
         if (p.sku && !map.has(p.sku)) {
-          map.set(p.sku, p);
+          map.set(p.sku, sanitizePublicProduct(p));
         }
       });
       return res.json({ success: true, data: Array.from(map.values()) });
@@ -3493,7 +3523,7 @@ app.get('/api/public/products/:slug', async (_req, res) => {
       const map = new Map<string, any>();
       result.data.forEach((p: any) => {
         if (p.sku && !map.has(p.sku)) {
-          map.set(p.sku, p);
+          map.set(p.sku, sanitizePublicProduct(p));
         }
       });
       return res.json({ success: true, data: Array.from(map.values()), organizationId: orgId });
@@ -3943,6 +3973,56 @@ app.post('/api/customer/change-password', async (req, res: AuthenticatedResponse
   }
 });
 
+// ---------------------------------------------------------------------------
+// RASTREO PÚBLICO DE PEDIDOS
+// El número de pedido es secuencial y adivinable: nunca puede ser la única
+// prueba para ver los datos de un cliente. Se exige un dato de contacto
+// (teléfono, cédula/RIF o correo) para mostrar la ficha completa; sin él, la
+// respuesta solo trae el estado y los datos personales enmascarados.
+// ---------------------------------------------------------------------------
+function maskName(value?: string): string {
+  const parts = String(value || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  return parts.map((p) => `${p.charAt(0).toUpperCase()}***`).join(' ');
+}
+
+function maskEmail(value?: string): string {
+  const raw = String(value || '').trim();
+  const at = raw.indexOf('@');
+  if (at <= 0) return raw ? '***' : '';
+  const user = raw.slice(0, at);
+  return `${user.slice(0, 2)}***${raw.slice(at)}`;
+}
+
+function maskPhone(value?: string): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length <= 2) return '***';
+  return `***${digits.slice(-2)}`;
+}
+
+function maskDoc(value?: string): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const compact = raw.replace(/\s+/g, '');
+  if (compact.length <= 4) return '****';
+  return `${compact.slice(0, 2)}***${compact.slice(-2)}`;
+}
+
+function maskAddress(value?: string): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return raw.length <= 6 ? '***' : `${raw.slice(0, 6)}***`;
+}
+
+/** Normaliza un dato de contacto para compararlo (dígitos o correo en minúsculas). */
+function normalizeContact(value: string): string {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw.includes('@')) return raw;
+  return raw.replace(/\D/g, '');
+}
+
 app.get('/api/orders/track/:query', async (req, res) => {
   try {
     const rawQuery = String(req.params.query || '').trim();
@@ -3950,30 +4030,41 @@ app.get('/api/orders/track/:query', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Especifica un número de pedido o documento.' });
     }
 
+    const trackLimit = checkRateLimit(`orders-track:${getClientIp(req)}`, 20, 60 * 60_000);
+    if (!trackLimit.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: `Demasiadas consultas de seguimiento. Espera ${trackLimit.retryAfterSeconds} segundos.`
+      });
+    }
+
     const cleanNum = rawQuery.replace(/^#/, '').replace(/^FAC-/, '').replace(/^PED-/, '').trim();
     const cleanDigits = rawQuery.replace(/\D/g, '');
     const cleanNumInt = cleanDigits ? parseInt(cleanDigits, 10) : NaN;
-    const orgId = '00000000-0000-0000-0000-000000000001';
+    const requestedOrg = String(req.query.org || '').trim();
+    const orgId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedOrg)
+      ? requestedOrg
+      : '00000000-0000-0000-0000-000000000001';
+    const contact = normalizeContact(String(req.query.contact || ''));
 
-    // 1. Buscar en pedidos locales
+    // 1. Buscar en pedidos locales (coincidencia exacta: número o id; nada de
+    //    prefijos ni teléfonos, que permitirían enumerar pedidos ajenos).
     const allOrders = loadPersistedOrders(orgId);
-    let matched = allOrders.find((o: any) => {
-      const oNum = String(o.order_number || '').trim();
-      const oDigits = oNum.replace(/\D/g, '');
-      const oNumInt = oDigits ? parseInt(oDigits, 10) : NaN;
+    const matchesQuery = (o: any): boolean => {
+      const orderNumber = String(o.order_number || '').trim();
+      const orderDigits = orderNumber.replace(/\D/g, '');
+      const orderInt = orderDigits ? parseInt(orderDigits, 10) : NaN;
+      if (o.id === rawQuery || orderNumber === rawQuery || orderNumber === cleanNum) return true;
+      return !isNaN(cleanNumInt) && !isNaN(orderInt) && cleanNumInt === orderInt;
+    };
 
-      if (o.id === rawQuery || oNum === rawQuery || oNum === cleanNum) return true;
-      if (!isNaN(cleanNumInt) && !isNaN(oNumInt) && cleanNumInt === oNumInt) return true;
-      if (cleanDigits && oDigits && (cleanDigits === oDigits || oDigits.endsWith(cleanDigits))) return true;
-      if (o.customer_phone && cleanDigits.length >= 7 && o.customer_phone.replace(/\D/g, '').endsWith(cleanDigits)) return true;
-      return false;
-    });
+    let matched: any = allOrders.find(matchesQuery);
 
     // 2. Si no esta en local y Supabase esta configurado, consultar Supabase
     if (!matched) {
       try {
         const queryRes = await supabaseRestRequest(
-          `orders?select=*,order_items(*)&or=(order_number.eq.${encodeURIComponent(cleanNum)},id.eq.${encodeURIComponent(rawQuery)})&limit=1`
+          `orders?select=*,order_items(*)&or=(order_number.eq.${encodeURIComponent(cleanNum)},id.eq.${encodeURIComponent(rawQuery)})&organization_id=eq.${encodeURIComponent(orgId)}&limit=1`
         );
         if (!queryRes.error && Array.isArray(queryRes.data) && queryRes.data[0]) {
           const o = queryRes.data[0];
@@ -3991,7 +4082,28 @@ app.get('/api/orders/track/:query', async (req, res) => {
       return res.status(404).json({ success: false, error: `No se encontró ningún pedido con el número "${rawQuery}".` });
     }
 
-    return res.json({ success: true, data: matched });
+    // 3. Solo se muestran los datos personales completos si quien consulta
+    //    acredita el teléfono, la cédula/RIF o el correo de la compra.
+    const contactMatches = Boolean(contact) && [
+      matched.customer_phone,
+      matched.customer_doc,
+      matched.customer_email
+    ].some((value) => value && normalizeContact(String(value)) === contact);
+
+    if (!contactMatches) {
+      matched = {
+        ...matched,
+        customer_name: maskName(matched.customer_name),
+        customer_phone: maskPhone(matched.customer_phone),
+        customer_email: maskEmail(matched.customer_email),
+        customer_doc: maskDoc(matched.customer_doc),
+        delivery_address: maskAddress(matched.delivery_address),
+        notes: '',
+        payment_reference: matched.payment_reference ? '***' : null
+      };
+    }
+
+    return res.json({ success: true, data: matched, contactVerified: contactMatches });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'Error rastreando pedido.' });
   }
@@ -5095,7 +5207,7 @@ app.patch('/api/bank-accounts/:id', async (req, res) => {
     } catch {}
 
     try {
-      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${id}`, {
+      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Prefer': 'return=representation' },
         body: updates
@@ -5121,7 +5233,7 @@ app.delete('/api/bank-accounts/:id', async (req, res) => {
       } catch {}
 
       try {
-        await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${id}`, {
+        await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(id)}`, {
           method: 'DELETE'
         });
       } catch {}
@@ -5138,7 +5250,7 @@ app.delete('/api/bank-accounts/:id', async (req, res) => {
     }
 
     try {
-      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${id}`, {
+      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Prefer': 'return=representation' },
         body: { status: 'Inactivo' }
@@ -5283,7 +5395,7 @@ app.patch('/api/payment-methods/:id', async (req, res) => {
     }
 
     try {
-      await authenticatedSupabaseRestRequest(res, `payment_methods?id=eq.${id}`, {
+      await authenticatedSupabaseRestRequest(res, `payment_methods?id=eq.${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Prefer': 'return=representation' },
         body: updates
@@ -5308,7 +5420,7 @@ app.delete('/api/payment-methods/:id', async (req, res) => {
     } catch {}
 
     try {
-      await authenticatedSupabaseRestRequest(res, `payment_methods?id=eq.${id}`, {
+      await authenticatedSupabaseRestRequest(res, `payment_methods?id=eq.${encodeURIComponent(id)}`, {
         method: 'DELETE'
       });
     } catch {}
@@ -5719,7 +5831,7 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
         let sourceCurrency = 'USD';
         let srcBankName = 'Cuenta Origen';
         try {
-          const accRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${sourceAccountId}&select=currency,bank_name`);
+          const accRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(sourceAccountId)}&select=currency,bank_name`);
           if (!accRes.error && Array.isArray(accRes.data) && accRes.data.length > 0) {
             sourceCurrency = accRes.data[0].currency || 'USD';
             srcBankName = accRes.data[0].bank_name || 'Cuenta Origen';
@@ -8878,6 +8990,8 @@ app.get('/api/receipts/:id', async (req, res: AuthenticatedResponse) => {
 /**
  * Vista pública del comprobante para compartir con el cliente o proveedor.
  * El UUID es el token de acceso y no requiere sesión.
+ * Se devuelve solo lo que el comprobante necesita: nunca el snapshot interno
+ * completo (que en gastos incluye la fila entera del gasto y del pago).
  */
 app.get('/api/public/receipt/:id', async (req, res) => {
   try {
@@ -8885,8 +8999,17 @@ app.get('/api/public/receipt/:id', async (req, res) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
     }
+
+    const receiptLimit = checkRateLimit(`public-receipt:${getClientIp(req)}`, 60, 60 * 60_000);
+    if (!receiptLimit.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: `Demasiadas consultas de comprobantes. Espera ${receiptLimit.retryAfterSeconds} segundos.`
+      });
+    }
+
     const result = await supabaseServiceRestRequest(
-      `operation_receipts?id=eq.${encodeURIComponent(id)}&select=receipt_number,receipt_type,issued_at,issued_by,party_type,party_name,party_doc,doc_number,concept,amount_usd,amount_ves,exchange_rate,currency,payment_method,reference,balance_before_usd,balance_after_usd,status,snapshot&limit=1`
+      `operation_receipts?id=eq.${encodeURIComponent(id)}&select=id,receipt_number,receipt_type,issued_at,issued_by,party_type,party_name,party_doc,doc_number,concept,amount_usd,amount_ves,exchange_rate,currency,payment_method,reference,balance_before_usd,balance_after_usd,status,snapshot&limit=1`
     );
     if (result.error) {
       if (isMissingOperationReceiptsSchema(result.error)) {
@@ -8896,7 +9019,50 @@ app.get('/api/public/receipt/:id', async (req, res) => {
     }
     const row = Array.isArray(result.data) ? result.data[0] : null;
     if (!row) return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
-    return res.json({ success: true, data: row });
+
+    // Datos mínimos del snapshot que el comprobante realmente pinta.
+    const rawSnapshot = row.snapshot && typeof row.snapshot === 'object' ? row.snapshot : {};
+    const snapshot = {
+      receiptType: rawSnapshot.receiptType ?? row.receipt_type ?? null,
+      receiptTypeLabel: rawSnapshot.receiptTypeLabel ?? null,
+      issuedAt: rawSnapshot.issuedAt ?? row.issued_at ?? null,
+      business: rawSnapshot.business ?? null,
+      party: rawSnapshot.party
+        ? {
+            type: rawSnapshot.party.type ?? row.party_type ?? null,
+            name: rawSnapshot.party.name ?? row.party_name ?? null,
+            doc: rawSnapshot.party.doc ?? row.party_doc ?? null,
+            phone: rawSnapshot.party.phone ?? null,
+            email: rawSnapshot.party.email ?? null
+          }
+        : null
+    };
+
+    return res.json({
+      success: true,
+      data: {
+        id: row.id,
+        receipt_number: row.receipt_number,
+        receipt_type: row.receipt_type,
+        issued_at: row.issued_at,
+        issued_by: row.issued_by,
+        party_type: row.party_type,
+        party_name: row.party_name,
+        party_doc: row.party_doc,
+        doc_number: row.doc_number,
+        concept: row.concept,
+        amount_usd: row.amount_usd,
+        amount_ves: row.amount_ves,
+        exchange_rate: row.exchange_rate,
+        currency: row.currency,
+        payment_method: row.payment_method,
+        reference: row.reference,
+        balance_before_usd: row.balance_before_usd,
+        balance_after_usd: row.balance_after_usd,
+        status: row.status,
+        snapshot
+      }
+    });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message || 'Error consultando el comprobante.' });
   }
@@ -10966,8 +11132,12 @@ app.get('/api/supabase/status', async (_req, res) => {
   }
 });
 
-app.get('/api/supabase/migrations-bundle', (_req, res) => {
+app.get('/api/supabase/migrations-bundle', authenticateSupabaseRequest, (_req, res: AuthenticatedResponse) => {
   try {
+    const roleVal = String(res.locals.supabaseContext?.role || '').toLowerCase();
+    if (!adminFamilyRoles.has(roleVal)) {
+      return res.status(403).json({ success: false, error: 'No autorizado' });
+    }
     const migrationsDir = path.resolve(process.cwd(), 'supabase', 'migrations');
     if (!fs.existsSync(migrationsDir)) {
       return res.status(404).json({ success: false, error: 'Directorio de migraciones no encontrado.' });

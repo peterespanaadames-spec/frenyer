@@ -1,5 +1,6 @@
 import { formatUSD, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import { escapeHtml } from '../../../lib/escapeHtml';
 
 export interface QuoteDocumentData {
   docNumber: string;
@@ -42,8 +43,8 @@ function buildQuoteHTML(data: QuoteDocumentData): string {
   const itemsRows = data.items.map((it, idx) => `
     <tr>
       <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: center; color: #64748b; font-size: 12px;">${idx + 1}</td>
-      <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; color: #475569; font-size: 12px;">${it.sku || '—'}</td>
-      <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 600; color: #1e293b; font-size: 13px;">${it.name}</td>
+      <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; color: #475569; font-size: 12px;">${escapeHtml(it.sku || '—')}</td>
+      <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 600; color: #1e293b; font-size: 13px;">${escapeHtml(it.name)}</td>
       <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: 600; font-size: 13px;">${it.quantity}</td>
       <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-size: 13px;">${formatUSD(it.unitPriceUSD, '$ ')}</td>
       <td style="padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 700; color: #0f172a; font-size: 13px;">${formatUSD(it.totalUSD, '$ ')}</td>
@@ -250,23 +251,23 @@ function buildQuoteHTML(data: QuoteDocumentData): string {
   <div class="quote-container">
     <div class="header">
       <div class="brand">
-        <h1>${business.businessName}</h1>
-        <p>RIF: ${business.rif} &bull; Tel: ${business.phone}${business.address ? ` &bull; Dirección: ${business.address}` : ''}</p>
+        <h1>${escapeHtml(business.businessName)}</h1>
+        <p>RIF: ${escapeHtml(business.rif)} &bull; Tel: ${escapeHtml(business.phone)}${business.address ? ` &bull; Dirección: ${escapeHtml(business.address)}` : ''}</p>
       </div>
       <div class="doc-badge">
         <div class="tag">Presupuesto Proforma</div>
-        <h2>N° COT-${data.docNumber}</h2>
+        <h2>N° COT-${escapeHtml(data.docNumber)}</h2>
       </div>
     </div>
 
     <div class="info-grid">
       <div class="info-block">
         <h3>Datos del Cliente</h3>
-        <p><b>Nombre / Razón Social:</b> ${data.customerName}</p>
-        <p><b>C.I. / R.I.F.:</b> ${data.customerDoc || 'No especificado'}</p>
-        ${data.customerPhone ? `<p><b>Teléfono:</b> ${data.customerPhone}</p>` : ''}
-        ${data.customerEmail ? `<p><b>Correo:</b> ${data.customerEmail}</p>` : ''}
-        ${data.customerAddress ? `<p><b>Dirección:</b> ${data.customerAddress}</p>` : ''}
+        <p><b>Nombre / Razón Social:</b> ${escapeHtml(data.customerName)}</p>
+        <p><b>C.I. / R.I.F.:</b> ${escapeHtml(data.customerDoc || 'No especificado')}</p>
+        ${data.customerPhone ? `<p><b>Teléfono:</b> ${escapeHtml(data.customerPhone)}</p>` : ''}
+        ${data.customerEmail ? `<p><b>Correo:</b> ${escapeHtml(data.customerEmail)}</p>` : ''}
+        ${data.customerAddress ? `<p><b>Dirección:</b> ${escapeHtml(data.customerAddress)}</p>` : ''}
       </div>
 
       <div class="info-block">
@@ -329,7 +330,7 @@ function buildQuoteHTML(data: QuoteDocumentData): string {
     ${data.notes ? `
     <div style="background: #f1f5f9; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 12px; color: #334155;">
       <b>Observaciones y condiciones:</b><br/>
-      ${data.notes.replace(/\n/g, '<br/>')}
+      ${escapeHtml(data.notes).replace(/\n/g, '<br/>')}
     </div>` : ''}
 
     <div class="legal-notice">
@@ -341,11 +342,11 @@ function buildQuoteHTML(data: QuoteDocumentData): string {
 
     <div class="signatures">
       <div class="sign-box">
-        <b>${business.businessName} — Departamento de Ventas</b><br/>
+        <b>${escapeHtml(business.businessName)} — Departamento de Ventas</b><br/>
         Firma autorizada
       </div>
       <div class="sign-box">
-        <b>${data.customerName}</b><br/>
+        <b>${escapeHtml(data.customerName)}</b><br/>
         Aceptación conforme del cliente
       </div>
     </div>

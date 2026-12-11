@@ -48,6 +48,7 @@ interface OrderTrackerModalProps {
   orderIdOrNumber?: string;
   initialOrder?: TrackerOrderData | null;
   businessProfile?: Partial<Pick<BusinessProfile, 'whatsapp' | 'phone' | 'businessName'>>;
+  organizationId?: string;
   onClose: () => void;
 }
 
@@ -83,24 +84,33 @@ export function OrderTrackerModal({
   orderIdOrNumber,
   initialOrder,
   businessProfile,
+  organizationId,
   onClose
 }: OrderTrackerModalProps) {
   const [order, setOrder] = useState<TrackerOrderData | null>(initialOrder || null);
   const [searchQuery, setSearchQuery] = useState(orderIdOrNumber || '');
+  const [contactQuery, setContactQuery] = useState('');
+  const [contactVerified, setContactVerified] = useState(Boolean(initialOrder));
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [notificationsActive, setNotificationsActive] = useState(false);
   const [notificationToast, setNotificationToast] = useState('');
 
-  const fetchOrder = useCallback(async (query: string) => {
+  const fetchOrder = useCallback(async (query: string, contact?: string) => {
     if (!query.trim()) return;
     setIsLoading(true);
     setErrorMessage('');
     try {
-      const res = await fetch(`/api/orders/track/${encodeURIComponent(query.trim())}`);
+      const typedContact = (contact ?? '').trim();
+      const params = new URLSearchParams();
+      if (typedContact) params.set('contact', typedContact);
+      if (organizationId) params.set('org', organizationId);
+      const queryString = params.toString();
+      const res = await fetch(`/api/orders/track/${encodeURIComponent(query.trim())}${queryString ? `?${queryString}` : ''}`);
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success && json?.data) {
         setOrder(json.data);
+        setContactVerified(Boolean(json.contactVerified));
       } else {
         setErrorMessage(json?.error || `No se encontró ningún pedido con el número "${query}".`);
       }
@@ -109,7 +119,7 @@ export function OrderTrackerModal({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     if (isOpen) {
@@ -213,7 +223,7 @@ export function OrderTrackerModal({
             <button
               type="button"
               className="tracker-icon-btn"
-              onClick={() => fetchOrder(searchQuery)}
+              onClick={() => fetchOrder(searchQuery, contactQuery)}
               title="Actualizar estatus"
               aria-label="Actualizar estatus"
             >
@@ -234,25 +244,48 @@ export function OrderTrackerModal({
         {/* Content body */}
         <div className="tracker-body">
           {/* Search bar if no order selected or user wants to lookup another */}
-          <form
-            className="tracker-search-bar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              fetchOrder(searchQuery);
-            }}
-          >
-            <Search size={16} className="tracker-search-icon" />
-            <input
-              type="text"
-              className="tracker-search-input"
-              placeholder="Ingresa número de orden (#54 o #0000054)..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <button type="submit" className="tracker-search-btn" disabled={isLoading}>
-              Buscar
-            </button>
-          </form>
+          <div className="tracker-search-stack">
+            <form
+              className="tracker-search-bar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                fetchOrder(searchQuery, contactQuery);
+              }}
+            >
+              <Search size={16} className="tracker-search-icon" />
+              <input
+                type="text"
+                className="tracker-search-input"
+                placeholder="Ingresa número de orden (#54 o #0000054)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </form>
+            <form
+              className="tracker-search-bar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                fetchOrder(searchQuery, contactQuery);
+              }}
+            >
+              <Search size={16} className="tracker-search-icon" />
+              <input
+                type="text"
+                className="tracker-search-input"
+                placeholder="Teléfono, cédula o correo de la compra"
+                value={contactQuery}
+                onChange={(e) => setContactQuery(e.target.value)}
+              />
+              <button type="submit" className="tracker-search-btn" disabled={isLoading}>
+                Buscar
+              </button>
+            </form>
+            {order && !contactVerified && (
+              <p className="tracker-contact-hint">
+                Por seguridad mostramos los datos personales enmascarados. Escribe el teléfono, la cédula o el correo con el que compraste para ver la ficha completa.
+              </p>
+            )}
+          </div>
 
           {errorMessage && (
             <div className="tracker-error-alert">
@@ -539,6 +572,21 @@ export function OrderTrackerModal({
           border: 1px solid #cbd5e1;
           border-radius: 12px;
           padding: 6px 10px;
+        }
+        .tracker-search-stack {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .tracker-contact-hint {
+          margin: 0;
+          font-size: 12.5px;
+          line-height: 1.45;
+          color: #475569;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          border-radius: 10px;
+          padding: 8px 12px;
         }
         .tracker-search-icon {
           color: #94a3b8;

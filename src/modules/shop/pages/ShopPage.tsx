@@ -4978,6 +4978,7 @@ export function ShopPage() {
         }
         initialOrder={typeof selectedTrackingOrder === 'object' ? selectedTrackingOrder : null}
         businessProfile={businessConfig}
+        organizationId={businessConfig.organizationId}
         onClose={() => {
           setIsOrderTrackerOpen(false);
           setSelectedTrackingOrder(null);

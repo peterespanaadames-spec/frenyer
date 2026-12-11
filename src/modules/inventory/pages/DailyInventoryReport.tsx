@@ -36,6 +36,7 @@ import {
   formatUSD
 } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import { escapeHtml } from '../../../lib/escapeHtml';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
 import {
   fetchInventoryMovementsFromSupabase,
@@ -499,13 +500,13 @@ export function DailyInventoryReportPage() {
         <tr>
           <td style="text-align: center; color: #64748b;">${idx + 1}</td>
           <td style="white-space: nowrap; color: #475569;">${dateStr}</td>
-          <td style="font-family: monospace; font-weight: 600;">${m.doc_number || '—'}</td>
+          <td style="font-family: monospace; font-weight: 600;">${escapeHtml(m.doc_number || '—')}</td>
           <td><span class="badge ${badgeClass}">${typeLabel}</span></td>
           <td>
-            <div style="font-weight: 600;">${m.product_name || 'Producto'}</div>
-            <div style="color: #64748b; font-size: 9px; font-family: monospace;">SKU: ${m.sku || '—'}</div>
+            <div style="font-weight: 600;">${escapeHtml(m.product_name || 'Producto')}</div>
+            <div style="color: #64748b; font-size: 9px; font-family: monospace;">SKU: ${escapeHtml(m.sku || '—')}</div>
           </td>
-          <td style="color: #475569;">${(m as any).warehouseName || 'Almacén Principal'}</td>
+          <td style="color: #475569;">${escapeHtml((m as any).warehouseName || 'Almacén Principal')}</td>
           <td class="num" style="font-weight: 700; color: ${qty > 0 ? '#166534' : '#991b1b'};">
             ${qty > 0 ? `+${qty}` : qty}
           </td>
@@ -514,7 +515,7 @@ export function DailyInventoryReportPage() {
             <div style="font-weight: 700; font-family: monospace;">$${totalUsd.toFixed(2)}</div>
             <div style="color: #64748b; font-size: 9px;">≈ Bs. ${totalVes.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
           </td>
-          <td style="color: #475569;">${(m as any).responsable || 'Sistema'}</td>
+          <td style="color: #475569;">${escapeHtml((m as any).responsable || 'Sistema')}</td>
         </tr>
       `;
     }).join('');
@@ -523,7 +524,7 @@ export function DailyInventoryReportPage() {
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <title>Reporte Diario de Inventario - ${business.businessName}</title>
+  <title>Reporte Diario de Inventario - ${escapeHtml(business.businessName)}</title>
   <style>
     @page { size: letter landscape; margin: 12mm; }
     * { box-sizing: border-box; }
@@ -613,8 +614,8 @@ export function DailyInventoryReportPage() {
 <body>
   <div class="header">
     <div class="brand">
-      <h1>${business.businessName}</h1>
-      <p>RIF: ${business.rif} &bull; Tel: ${business.phone}${business.address ? ` &bull; Dirección: ${business.address}` : ''}</p>
+      <h1>${escapeHtml(business.businessName)}</h1>
+      <p>RIF: ${escapeHtml(business.rif)} &bull; Tel: ${escapeHtml(business.phone)}${business.address ? ` &bull; Dirección: ${escapeHtml(business.address)}` : ''}</p>
     </div>
     <div class="meta">
       <div><b>Fecha de Emisión:</b> ${issueDate}</div>
@@ -670,7 +671,7 @@ export function DailyInventoryReportPage() {
   </table>
 
   <div class="footer">
-    <div>${business.businessName} · RIF: ${business.rif} · Tel: ${business.phone}${business.address ? ` · ${business.address}` : ''}</div>
+    <div>${escapeHtml(business.businessName)} · RIF: ${escapeHtml(business.rif)} · Tel: ${escapeHtml(business.phone)}${business.address ? ` · ${escapeHtml(business.address)}` : ''}</div>
     <div>Documento oficial generado para auditoría y control de existencias</div>
   </div>
 </body>

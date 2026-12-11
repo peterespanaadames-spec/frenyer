@@ -34,6 +34,7 @@ import {
   Tag
 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
+import { escapeHtml } from '../../../lib/escapeHtml';
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { MobileFilterSheet, MobileFilterTrigger } from '../../../components/mobile/MobileFilterSheet';
 import { MobilePagination } from '../../../components/mobile/MobilePagination';
@@ -750,16 +751,16 @@ export function MovementsPage() {
         <tr>
           <td style="text-align: center;">${index + 1}</td>
           <td>${fecha} ${hora}</td>
-          <td><b>${m.doc_number || '—'}</b></td>
-          <td>${m.movement_type || '—'}</td>
-          <td>${m.sku || '—'}</td>
-          <td>${m.product_name || '—'}</td>
+          <td><b>${escapeHtml(m.doc_number || '—')}</b></td>
+          <td>${escapeHtml(m.movement_type || '—')}</td>
+          <td>${escapeHtml(m.sku || '—')}</td>
+          <td>${escapeHtml(m.product_name || '—')}</td>
           <td style="text-align: center; font-weight: bold;">${m.quantity}</td>
           <td style="text-align: right;">$${Number(unitVal || 0).toFixed(2)}</td>
           <td style="text-align: right; font-weight: bold;">$${totalUsd.toFixed(2)}</td>
           <td style="text-align: right;">Bs. ${totalVes.toFixed(2)}</td>
-          <td>${m.warehouseName || 'Almacén Principal'}</td>
-          <td>${m.responsable || 'Sistema'}</td>
+          <td>${escapeHtml(m.warehouseName || 'Almacén Principal')}</td>
+          <td>${escapeHtml(m.responsable || 'Sistema')}</td>
         </tr>
       `;
     }).join('');
