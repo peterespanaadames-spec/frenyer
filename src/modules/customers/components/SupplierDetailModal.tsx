@@ -29,6 +29,15 @@ import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate, convertUSDtoVES, formatUSD, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 
+/** Escapa texto antes de interpolarlo en el HTML del documento de impresión. */
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export interface SupplierDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -283,16 +292,16 @@ export function SupplierDetailModal({
 
     const rowsHtml = payables.map((p) => `
       <tr>
-        <td><b>${p.doc_number}</b></td>
-        <td>${p.concept}</td>
-        <td>${p.issue_date}</td>
-        <td style="color: ${p.status === 'Vencida' ? '#dc2626' : '#1e293b'}; font-weight: 600;">${p.due_date}</td>
+        <td><b>${escapeHtml(p.doc_number)}</b></td>
+        <td>${escapeHtml(p.concept)}</td>
+        <td>${escapeHtml(p.issue_date)}</td>
+        <td style="color: ${p.status === 'Vencida' ? '#dc2626' : '#1e293b'}; font-weight: 600;">${escapeHtml(p.due_date)}</td>
         <td style="text-align: right;">$ ${p.total_amount.toFixed(2)}</td>
         <td style="text-align: right; color: #15803D;">$ ${p.paid_amount.toFixed(2)}</td>
         <td style="text-align: right; font-weight: bold; color: ${p.remaining_amount > 0 ? '#dc2626' : '#15803D'};">
           $ ${p.remaining_amount.toFixed(2)}
         </td>
-        <td style="text-align: center;"><span class="badge ${p.status.toLowerCase()}">${p.status}</span></td>
+        <td style="text-align: center;"><span class="badge ${escapeHtml(String(p.status || '').toLowerCase().replace(/[^a-z]/g, ''))}">${escapeHtml(p.status)}</span></td>
       </tr>
     `).join('');
 
@@ -300,7 +309,7 @@ export function SupplierDetailModal({
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Ficha y Estado de Cuenta — ${nameInput || supplier?.name || 'Proveedor'}</title>
+        <title>Ficha y Estado de Cuenta — ${escapeHtml(nameInput || supplier?.name || 'Proveedor')}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 25px; color: #0f172a; margin: 0; }
           .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2D2E32; padding-bottom: 14px; margin-bottom: 20px; }
@@ -325,8 +334,8 @@ export function SupplierDetailModal({
       <body>
         <div class="header">
           <div>
-            <div class="title">${business.businessName.toUpperCase()} — FICHA Y ESTADO DE CUENTA DE PROVEEDOR</div>
-            <div class="subtitle">RIF: ${business.rif} &bull; Tel: ${business.phone}${business.address ? ` &bull; Dirección: ${business.address}` : ''}</div>
+            <div class="title">${escapeHtml(business.businessName.toUpperCase())} — FICHA Y ESTADO DE CUENTA DE PROVEEDOR</div>
+            <div class="subtitle">RIF: ${escapeHtml(business.rif)} &bull; Tel: ${escapeHtml(business.phone)}${business.address ? ` &bull; Dirección: ${escapeHtml(business.address)}` : ''}</div>
           </div>
           <div style="text-align: right; font-size: 12px; color: #475569;">
             <div><b>Fecha de Emisión:</b> ${new Date().toLocaleDateString('es-VE')}</div>
@@ -335,13 +344,13 @@ export function SupplierDetailModal({
         </div>
 
         <div class="info-grid">
-          <div><b>Razón Social:</b> ${nameInput || '-'}</div>
-          <div><b>Documento / RIF:</b> ${docTypeInput}: ${docNumberInput || '-'}</div>
-          <div><b>Persona de Contacto:</b> ${contactInput || 'No asignada'}</div>
-          <div><b>Rubro / Categoría:</b> ${categoryInput || 'General'}</div>
-          <div><b>Teléfono:</b> ${phoneInput || 'No registrado'}</div>
-          <div><b>Correo Electrónico:</b> ${emailInput || 'No registrado'}</div>
-          <div style="grid-column: 1 / -1;"><b>Dirección Fiscal:</b> ${addressInput || 'No registrada'}</div>
+          <div><b>Razón Social:</b> ${escapeHtml(nameInput || '-')}</div>
+          <div><b>Documento / RIF:</b> ${escapeHtml(docTypeInput)}: ${escapeHtml(docNumberInput || '-')}</div>
+          <div><b>Persona de Contacto:</b> ${escapeHtml(contactInput || 'No asignada')}</div>
+          <div><b>Rubro / Categoría:</b> ${escapeHtml(categoryInput || 'General')}</div>
+          <div><b>Teléfono:</b> ${escapeHtml(phoneInput || 'No registrado')}</div>
+          <div><b>Correo Electrónico:</b> ${escapeHtml(emailInput || 'No registrado')}</div>
+          <div style="grid-column: 1 / -1;"><b>Dirección Fiscal:</b> ${escapeHtml(addressInput || 'No registrada')}</div>
         </div>
 
         <div class="kpi-row">
@@ -384,7 +393,7 @@ export function SupplierDetailModal({
         </table>
 
         <div class="footer">
-          <span>Documento emitido por ${business.businessName} &bull; RIF: ${business.rif} &bull; Tel: ${business.phone}</span>
+          <span>Documento emitido por ${escapeHtml(business.businessName)} &bull; RIF: ${escapeHtml(business.rif)} &bull; Tel: ${escapeHtml(business.phone)}</span>
           <span>Página 1 de 1</span>
         </div>
 

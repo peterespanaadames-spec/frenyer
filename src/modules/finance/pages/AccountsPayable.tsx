@@ -42,6 +42,15 @@ import {
 } from '../../../lib/supabase/db';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 
+/** Escapa texto antes de interpolarlo en el HTML de una exportación. */
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export interface PayablePayment {
   id: string;
   payable_id?: string;
@@ -802,7 +811,7 @@ export function AccountsPayable() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Reporte de Cuentas por Pagar - ${business.businessName}</title>
+        <title>Reporte de Cuentas por Pagar - ${escapeHtml(business.businessName)}</title>
         <style>
           body { font-family: Arial, sans-serif; margin: 20px; background: #ffffff; color: #111827; }
           .header-banner { background-color: #4b5563; color: #ffffff; padding: 16px; border-radius: 6px; margin-bottom: 20px; }
@@ -838,16 +847,16 @@ export function AccountsPayable() {
           <tbody>
             ${filteredPayables.map(p => `
               <tr>
-                <td>${p.doc_number}</td>
-                <td>${p.supplier_name}</td>
-                <td>${p.supplier_doc || ''}</td>
-                <td>${p.concept}</td>
-                <td>${p.issue_date}</td>
-                <td>${p.due_date}</td>
+                <td>${escapeHtml(p.doc_number)}</td>
+                <td>${escapeHtml(p.supplier_name)}</td>
+                <td>${escapeHtml(p.supplier_doc || '')}</td>
+                <td>${escapeHtml(p.concept)}</td>
+                <td>${escapeHtml(p.issue_date)}</td>
+                <td>${escapeHtml(p.due_date)}</td>
                 <td>$${p.total_amount.toFixed(2)}</td>
                 <td>$${p.paid_amount.toFixed(2)}</td>
                 <td>$${p.remaining_amount.toFixed(2)}</td>
-                <td>${p.status}</td>
+                <td>${escapeHtml(p.status)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -907,17 +916,17 @@ export function AccountsPayable() {
           <tbody>
             ${filteredPayables.map(p => `
               <tr>
-                <td>${p.doc_number}</td>
-                <td>${p.supplier_name}</td>
-                <td>${p.supplier_doc || ''}</td>
-                <td>${p.concept}</td>
-                <td>${p.origin}</td>
-                <td>${p.issue_date}</td>
-                <td>${p.due_date}</td>
+                <td>${escapeHtml(p.doc_number)}</td>
+                <td>${escapeHtml(p.supplier_name)}</td>
+                <td>${escapeHtml(p.supplier_doc || '')}</td>
+                <td>${escapeHtml(p.concept)}</td>
+                <td>${escapeHtml(p.origin)}</td>
+                <td>${escapeHtml(p.issue_date)}</td>
+                <td>${escapeHtml(p.due_date)}</td>
                 <td>$${p.total_amount.toFixed(2)}</td>
                 <td>$${p.paid_amount.toFixed(2)}</td>
                 <td>$${p.remaining_amount.toFixed(2)}</td>
-                <td>${p.status}</td>
+                <td>${escapeHtml(p.status)}</td>
               </tr>
             `).join('')}
           </tbody>

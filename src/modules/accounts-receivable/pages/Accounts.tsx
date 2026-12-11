@@ -900,15 +900,15 @@ export function Accounts() {
           <tbody>
             ${filteredAccounts.map(acc => `
               <tr>
-                <td>${acc.customer_name}</td>
-                <td>${acc.doc_number}</td>
-                <td>${acc.concept}</td>
+                <td>${escapePrintHtml(acc.customer_name)}</td>
+                <td>${escapePrintHtml(acc.doc_number)}</td>
+                <td>${escapePrintHtml(acc.concept)}</td>
                 <td>$${acc.total_amount.toFixed(2)}</td>
                 <td>$${acc.paid_amount.toFixed(2)}</td>
                 <td>$${acc.remaining_amount.toFixed(2)}</td>
-                <td>${acc.issue_date}</td>
-                <td>${acc.due_date}</td>
-                <td>${acc.status}</td>
+                <td>${escapePrintHtml(acc.issue_date)}</td>
+                <td>${escapePrintHtml(acc.due_date)}</td>
+                <td>${escapePrintHtml(acc.status)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -979,14 +979,14 @@ export function Accounts() {
           <tbody>
             ${filteredAccounts.map(acc => `
               <tr>
-                <td><strong>${acc.customer_name}</strong></td>
-                <td>${acc.doc_number}</td>
-                <td>${acc.concept}</td>
+                <td><strong>${escapePrintHtml(acc.customer_name)}</strong></td>
+                <td>${escapePrintHtml(acc.doc_number)}</td>
+                <td>${escapePrintHtml(acc.concept)}</td>
                 <td>$${acc.total_amount.toFixed(2)}</td>
                 <td>$${acc.paid_amount.toFixed(2)}</td>
                 <td>$${acc.remaining_amount.toFixed(2)}</td>
-                <td>${acc.due_date || 'N/A'}</td>
-                <td>${acc.status}</td>
+                <td>${escapePrintHtml(acc.due_date || 'N/A')}</td>
+                <td>${escapePrintHtml(acc.status)}</td>
               </tr>
             `).join('')}
           </tbody>

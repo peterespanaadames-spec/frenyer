@@ -2752,9 +2752,11 @@ app.get('/api/orders', async (req, res) => {
     let dbOrders: any[] = [];
     try {
       const token = (res as AuthenticatedResponse).locals?.supabaseContext?.accessToken;
+      // El pedido pertenece al inquilino: nunca se lista la tabla completa.
+      const ordersEndpoint = `orders?select=*,order_items(*)&organization_id=eq.${encodeURIComponent(orgId)}&order=created_at.desc`;
       const queryRes = token
-        ? await supabaseRestRequest('orders?select=*,order_items(*)&order=created_at.desc', {}, token)
-        : await supabaseRestRequest('orders?select=*,order_items(*)&order=created_at.desc');
+        ? await supabaseRestRequest(ordersEndpoint, {}, token)
+        : await supabaseRestRequest(ordersEndpoint);
       if (!queryRes.error && Array.isArray(queryRes.data)) {
         dbOrders = queryRes.data.map((o: any) => ({
           ...o,
