@@ -626,6 +626,12 @@ const clienteReadableApi: Array<{ prefix: string; methods: string[] }> = [
 const adminOnlyPrefixes = new Set(['/api/users', '/api/backup']);
 const adminFamilyRoles = new Set(['admin', 'administrador', 'superadmin', 'propietario', 'gerente', 'director']);
 
+/** Correos de administración interna del sistema (acceso global legado). */
+const INTERNAL_ADMIN_EMAILS = ['sharkvenimport@gmail.com', 'fotocopiasfyp@gmail.com'];
+function isInternalAdminEmail(email?: string | null): boolean {
+  return INTERNAL_ADMIN_EMAILS.includes(String(email || '').trim().toLowerCase());
+}
+
 function isStaffOnlyApiPath(originalPath: string, method: string): boolean {
   const pathOnly = originalPath.split('?')[0] || originalPath;
   for (const prefix of staffRestrictedPrefixes) {
@@ -675,8 +681,7 @@ async function resolveSessionUser(accessToken: string): Promise<{
   if (userError || !userData?.user) return null;
 
   const email = (userData.user.email || '').trim().toLowerCase();
-  const internalAdminEmails = ['sharkvenimport@gmail.com', 'fotocopiasfyp@gmail.com'];
-  const isInternalAdminEmail = internalAdminEmails.includes(email);
+  const isInternalAdmin = isInternalAdminEmail(email);
 
   // Consultar perfil y todas las membresias en paralelo.
   const [profileQueryResult, membershipsQueryResult] = await Promise.all([
@@ -725,7 +730,7 @@ async function resolveSessionUser(accessToken: string): Promise<{
     membershipRole = allMemberships[0].role;
   } else if (!membershipOrgId && userData.user?.id) {
     try {
-      if (isInternalAdminEmail) {
+      if (isInternalAdmin) {
         // Backfill legacy exclusivo para administradores internos del sistema.
         const { data: created } = await supabaseServer
           .from('organization_members')
@@ -809,7 +814,7 @@ async function resolveSessionUser(accessToken: string): Promise<{
     metadataRole ||
     localMatch?.role;
 
-  if (isInternalAdminEmail) {
+  if (isInternalAdmin) {
     resolvedRole = 'gerente';
   } else if (!resolvedRole) {
     resolvedRole = 'cliente';
@@ -1814,16 +1819,30 @@ async function authenticatedSupabaseRestRequest(
       if (rowOrgId && rowOrgId !== context.organizationId) {
         return Promise.resolve({ status: 403, data: null, error: 'No puede modificar datos de otra organización.' });
       }
-      (row as { organization_id?: string }).organization_id = context.organizationId;
+      // En POST la fila nace en el inquilino de la sesión. En PATCH no se
+      // reescribe organization_id: el filtro de la URL ya limita el cambio.
+      if (method === 'POST') (row as { organization_id?: string }).organization_id = context.organizationId;
     }
     body = Array.isArray(body) ? rows : rows[0];
   }
 
-  // Aislamiento multi-tenant en GET: toda tabla con organization_id se filtra
-  // automaticamente por el tenant de la sesion, sin depender de que cada
-  // endpoint recuerde anadir el filtro (evita fugas cross-tenant).
-  if (method === 'GET' && TENANT_TABLES_WITH_ORG_COLUMN.has(table) && context.organizationId) {
-    if (!/[?&]organization_id=/.test(endpoint)) {
+  // Aislamiento multi-tenant en GET, PATCH y DELETE: toda tabla con
+  // organization_id se filtra automaticamente por el tenant de la sesion, sin
+  // depender de que cada endpoint recuerde anadir el filtro (evita fugas y
+  // escrituras cross-tenant). Un filtro de otra organizacion se rechaza.
+  if (
+    (method === 'GET' || method === 'PATCH' || method === 'DELETE') &&
+    TENANT_TABLES_WITH_ORG_COLUMN.has(table) &&
+    context.organizationId
+  ) {
+    const existing = endpoint.match(/[?&]organization_id=([^&]+)/);
+    if (existing) {
+      const rawValue = decodeURIComponent(existing[1] || '');
+      const value = rawValue.startsWith('eq.') ? rawValue.slice(3) : rawValue;
+      if (value !== context.organizationId) {
+        return Promise.resolve({ status: 403, data: null, error: 'No puede acceder a datos de otra organización.' });
+      }
+    } else {
       const sep = endpoint.includes('?') ? '&' : '?';
       endpoint = `${endpoint}${sep}organization_id=eq.${encodeURIComponent(context.organizationId)}`;
     }
@@ -11449,9 +11468,8 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(503).json({ success: false, error: 'Supabase no está configurado en el servidor.' });
   }
 
-  const internalAdminEmails = ['sharkvenimport@gmail.com', 'fotocopiasfyp@gmail.com'];
-  const isInternalAdminEmail = internalAdminEmails.includes(cleanEmail);
-  const targetRole = isInternalAdminEmail || requestedRole === 'gerente' || requestedRole === 'administrador' || requestedRole === 'admin'
+  const isInternalAdmin = isInternalAdminEmail(cleanEmail);
+  const targetRole = isInternalAdmin || requestedRole === 'gerente' || requestedRole === 'administrador' || requestedRole === 'admin'
     ? 'gerente'
     : 'cliente';
 
@@ -12060,9 +12078,10 @@ app.post('/api/auth/customer/register', async (req, res) => {
 // Admin: Add User (Internal)
 app.post('/api/admin/users/add', authenticateSupabaseRequest, async (req, res) => {
   const { email, password, full_name, role } = req.body;
-  
-  const roleVal = (res.locals.supabaseContext?.role || 'admin').toLowerCase();
-  if (roleVal === 'customer' || roleVal === 'cliente') {
+
+  const roleVal = String(res.locals.supabaseContext?.role || '').toLowerCase();
+  // Solo la familia administrativa puede crear usuarios internos.
+  if (!adminFamilyRoles.has(roleVal)) {
     return res.status(403).json({ success: false, error: 'No autorizado' });
   }
 
@@ -12084,10 +12103,25 @@ app.post('/api/admin/users/add', authenticateSupabaseRequest, async (req, res) =
 app.patch('/api/admin/users/:id', authenticateSupabaseRequest, async (req, res) => {
   const { id } = req.params;
   const { password, full_name, role } = req.body;
-  
-  const roleVal = (res.locals.supabaseContext?.role || 'admin').toLowerCase();
-  if (roleVal === 'customer' || roleVal === 'cliente') {
+
+  const ctx = res.locals.supabaseContext;
+  const roleVal = String(ctx?.role || '').toLowerCase();
+  if (!adminFamilyRoles.has(roleVal)) {
     return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
+
+  // Fuera de la administración interna, solo se gestionan usuarios de la
+  // propia organización: nunca se toca la cuenta de otro inquilino.
+  if (!isInternalAdminEmail(ctx?.userEmail)) {
+    const { data: membership, error: membershipError } = await supabaseServer
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', id)
+      .eq('organization_id', ctx?.organizationId || '')
+      .maybeSingle();
+    if (membershipError || !membership) {
+      return res.status(404).json({ success: false, error: 'Usuario no encontrado en tu organización.' });
+    }
   }
 
   try {
@@ -12119,14 +12153,21 @@ function readLocalBackupJson(fileName: string): any[] {
   return [];
 }
 
-/** Consulta una tabla: sesión autenticada → respaldo service role → archivo local. */
+/**
+ * Consulta una tabla del respaldo SIEMPRE acotada al inquilino de la sesión.
+ * `scope.filter` es el filtro PostgREST (organización o fila padre del
+ * inquilino) y `scope.belongs` decide qué filas del respaldo local pertenecen
+ * a ese inquilino. Nunca se consulta con la clave de servicio sin ese filtro.
+ */
 async function backupTable(
   res: AuthenticatedResponse,
   table: string,
   localFile: string,
+  scope: { filter: string; belongs: (row: any) => boolean } | null,
   order: string = 'created_at.desc'
 ): Promise<{ rows: any[]; origen: string }> {
-  const endpoint = `${table}?select=*&order=${encodeURIComponent(order)}&limit=10000`;
+  if (!scope) return { rows: [], origen: 'sin-filas-del-inquilino' };
+  const endpoint = `${table}?select=*&order=${encodeURIComponent(order)}&limit=10000&${scope.filter}`;
   try {
     const auth = await authenticatedSupabaseRestRequest(res, endpoint);
     if (!auth.error && Array.isArray(auth.data) && auth.data.length > 0) {
@@ -12134,6 +12175,8 @@ async function backupTable(
     }
   } catch {}
 
+  // Respaldo con clave de servicio: el MISMO endpoint filtrado. Si la lectura
+  // con sesión falla, se reintenta, pero nunca sin el filtro del inquilino.
   try {
     const backup = await supabaseServiceRestRequest(endpoint);
     if (!backup.error && Array.isArray(backup.data) && backup.data.length > 0) {
@@ -12141,7 +12184,7 @@ async function backupTable(
     }
   } catch {}
 
-  return { rows: readLocalBackupJson(localFile), origen: 'local' };
+  return { rows: readLocalBackupJson(localFile).filter(scope.belongs), origen: 'local' };
 }
 
 const XML_SAFE: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
@@ -12186,6 +12229,10 @@ function backupSheet(name: string, rows: any[]): string {
 app.get('/api/backup', async (req, res: AuthenticatedResponse) => {
   try {
     const format = String((req.query as any).format || 'json').toLowerCase();
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
 
     const secciones: Array<{ titulo: string; tabla: string; archivo: string; hoja: string }> = [
       { titulo: 'Ventas (facturas y notas)', tabla: 'sales', archivo: 'sales.json', hoja: 'Ventas' },
@@ -12207,6 +12254,50 @@ app.get('/api/backup', async (req, res: AuthenticatedResponse) => {
       { titulo: 'Categorías de gasto', tabla: 'expense_categories', archivo: 'expense_categories.json', hoja: 'Categorias Gasto' }
     ];
 
+    // Ids de las filas padre del inquilino, para acotar las tablas hijas
+    // (sale_items, payments, abonos) que no tienen organization_id propio.
+    const tenantIds = async (table: string): Promise<string[]> => {
+      const r = await authenticatedSupabaseRestRequest(res, `${table}?select=id&limit=10000`);
+      return !r.error && Array.isArray(r.data) ? r.data.map((row: any) => row.id).filter(Boolean) : [];
+    };
+    const [saleIds, receivableIds, payableIds] = await Promise.all([
+      tenantIds('sales'),
+      tenantIds('accounts_receivable'),
+      tenantIds('accounts_payable')
+    ]);
+
+    const orgScope = () => ({
+      filter: `organization_id=eq.${encodeURIComponent(orgId)}`,
+      belongs: (row: any) => !!row && row.organization_id === orgId
+    });
+    const childScope = (column: string, ids: string[]) =>
+      ids.length === 0
+        ? null
+        : {
+            filter: `${column}=in.(${ids.map((id) => encodeURIComponent(id)).join(',')})`,
+            belongs: (row: any) => !!row && ids.includes(String(row[column]))
+          };
+
+    const scopes: Record<string, { filter: string; belongs: (row: any) => boolean } | null> = {
+      sales: orgScope(),
+      sale_items: childScope('sale_id', saleIds),
+      payments: childScope('sale_id', saleIds),
+      orders: orgScope(),
+      quotes: orgScope(),
+      bank_movements: orgScope(),
+      bank_accounts: orgScope(),
+      accounts_receivable: orgScope(),
+      receivable_payments: childScope('receivable_id', receivableIds),
+      accounts_payable: orgScope(),
+      payable_payments: childScope('payable_id', payableIds),
+      customers: orgScope(),
+      suppliers: orgScope(),
+      products: orgScope(),
+      inventory_movements: orgScope(),
+      expenses: orgScope(),
+      expense_categories: orgScope()
+    };
+
     const stamps = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     const filenameBase = `frenyer-respaldo-${stamps}`;
 
@@ -12214,7 +12305,7 @@ app.get('/api/backup', async (req, res: AuthenticatedResponse) => {
       const sheets: string[] = [];
       const resumen: Array<{ seccion: string; filas: number; origen: string }> = [];
       for (const s of secciones) {
-        const { rows, origen } = await backupTable(res, s.tabla, s.archivo);
+        const { rows, origen } = await backupTable(res, s.tabla, s.archivo, scopes[s.tabla] ?? null);
         sheets.push(backupSheet(s.hoja, rows));
         resumen.push({ seccion: s.titulo, filas: rows.length, origen });
       }
@@ -12241,7 +12332,7 @@ ${sheets.join('\n')}
     const data: Record<string, any[]> = {};
     const resumen: Array<{ seccion: string; filas: number; origen: string }> = [];
     for (const s of secciones) {
-      const { rows, origen } = await backupTable(res, s.tabla, s.archivo);
+      const { rows, origen } = await backupTable(res, s.tabla, s.archivo, scopes[s.tabla] ?? null);
       data[s.hoja] = rows;
       resumen.push({ seccion: s.titulo, filas: rows.length, origen });
     }

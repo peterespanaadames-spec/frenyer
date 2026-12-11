@@ -169,6 +169,16 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
   5. Paso 2 de pago: eliminado el recuadro informativo «Sistema Multi-Abonos».
 - **Verificación**: `npm run build` y `npm run lint` completados con éxito.
 
+## Estado (2026-12-11, auditoría de seguridad con la skill security-audit)
+- **Alcance**: 42 unidades, 165 archivos; informe en `C:\Users\usuario\security-audit-skill\frenyer\run-1\FINAL-REPORT.md` (fuera del repo).
+- **Resultado parcial (INCOMPLETE)**: 15 de 42 unidades revisadas; 22 hallazgos (3 críticos, 5 altos, 10 medios, 4 bajos; ninguno con segundo chequeo). Las 27 unidades restantes no se revisaron porque el modelo gratuito agotó su cuota (`Free usage limit reached` en `opencode/deepseek-v4.1-flash-free`), no porque no tengan defectos.
+- **Hallazgos críticos (a verificar en código antes de actuar)**: PATCH por SKU sin filtro de organización; rutas admin de usuarios permiten cambiar contraseña/rol de cualquier usuario a sesiones que no sean «cliente»; exportación de respaldo mezcla inquilinos con service_role sin filtro.
+- **Dependencias (OSV)**: 11 avisos en 5 paquetes bloqueados (cross-spawn, dompurify, minimatch, react-router, xlsx); `xlsx@0.18.5` sin versión corregida.
+- **Lección**: el runner `delegate/run-agents.cjs` de la skill no arranca en Windows (invoca `opencode` sin `.cmd`); se usó un ejecutor propio que llama al `.exe` real con la misma configuración restringida de solo lectura.
+- **Pendiente**: retomar con un modelo de mayor cuota para completar las 27 unidades y pasar el segundo chequeo y el cross-unit pass.
+- **Verificación de los 3 críticos (2026-12-11)**: los tres se confirmaron leyendo el código en las líneas citadas. Precondición común: `SUPABASE_SERVICE_ROLE_KEY` configurada (el despliegue la usa). No se reprodujo en ejecución (sin sandbox OS en Windows nativo).
+- **Corregidos los 3 críticos (2026-12-11)**: `authenticatedSupabaseRestRequest` ahora exige filtro de organización también en PATCH y DELETE (antes solo GET) y rechaza un filtro de otra organización; en PATCH ya no reescribe `organization_id` en el cuerpo. `/api/admin/users/add|:id` exigen familia admin y, salvo admin interno, que el usuario objetivo pertenezca a la organización del llamante. `/api/backup` consulta cada tabla con filtro de inquilino (filas hijas por id del padre) y su respaldo con clave de servicio usa el mismo endpoint filtrado, nunca uno sin filtro. Los correos de admin interno quedaron en una constante `INTERNAL_ADMIN_EMAILS`.
+
 
 
 
