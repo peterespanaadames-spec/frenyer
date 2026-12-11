@@ -16,7 +16,29 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(cors({ origin: true, credentials: true }));
+// CORS: solo orígenes conocidos de la app (antes se reflejaba cualquiera con
+// credenciales). La app se sirve del mismo origen, así que la lista solo cubre
+// desarrollo y despliegues separados: FRENYER_ALLOWED_ORIGINS (separados por coma).
+const allowedCorsOrigins = new Set(
+  [
+    ...String(process.env.FRENYER_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173'
+  ]
+);
+app.use(cors({
+  origin: (origin, callback) => {
+    // Sin cabecera Origin (mismo origen, curl, apps nativas) no hay decisión CORS.
+    if (!origin) return callback(null, false);
+    callback(null, allowedCorsOrigins.has(origin));
+  },
+  credentials: true
+}));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
@@ -237,7 +259,10 @@ function resetRateLimit(key: string): void {
 function getClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
+    // La ÚLTIMA entrada la añade el proxy más cercano; la primera la puede
+    // falsificar el cliente para saltarse los límites por IP.
+    const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
   return req.ip || req.socket?.remoteAddress || 'desconocido';
 }
@@ -600,6 +625,7 @@ const authRequiredPrefixes = [
   '/api/users',
   '/api/backup',
   '/api/dashboard',
+  '/api/inventory',
   '/api/product-images'
 ];
 
@@ -2805,7 +2831,6 @@ app.post('/api/orders', async (req, res) => {
       delivery_address = '',
       delivery_instructions = '',
       payment_method = 'PAGO_MOVIL',
-      payment_status = 'PENDIENTE',
       payment_reference = null,
       currency = 'USD',
       exchange_rate,
@@ -2861,24 +2886,33 @@ app.post('/api/orders', async (req, res) => {
     }
 
     // 0. Validación previa de existencia en inventario (bloquear stock insuficiente o negativo)
+    // El precio de cada línea sale del catálogo del servidor, nunca del navegador.
+    const catalogBySku = new Map<string, any>();
     for (const rawItem of items) {
-      const itemSku = rawItem.sku;
+      const itemSku = String(rawItem?.sku || '').trim();
+      if (!itemSku) {
+        return res.status(400).json({ success: false, error: 'Cada producto del pedido debe tener un código (SKU).' });
+      }
       const reqQty = Math.max(1, Number(rawItem.quantity) || 1);
-      if (!itemSku) continue;
 
       const prodRes = await supabaseServiceRestRequest(
         `products?sku=eq.${encodeURIComponent(itemSku)}&organization_id=eq.${encodeURIComponent(orderOrgId)}&limit=1`
       );
-      if (!prodRes.error && Array.isArray(prodRes.data) && prodRes.data[0]) {
-        const prod = prodRes.data[0];
-        const currentStock = Number(prod.stock) || 0;
-        if (currentStock < reqQty) {
-          return res.status(400).json({
-            success: false,
-            error: `Stock insuficiente para "${prod.name || rawItem.name}" (SKU: ${itemSku}). Disponible: ${currentStock}, Cantidad solicitada: ${reqQty}. El sistema no permite ventas sin stock o en negativo.`
-          });
-        }
+      const prod = !prodRes.error && Array.isArray(prodRes.data) ? prodRes.data[0] : null;
+      if (!prod) {
+        return res.status(400).json({
+          success: false,
+          error: `El producto con código ${itemSku} no está disponible en la tienda.`
+        });
       }
+      const currentStock = Number(prod.stock) || 0;
+      if (currentStock < reqQty) {
+        return res.status(400).json({
+          success: false,
+          error: `Stock insuficiente para "${prod.name || rawItem.name}" (SKU: ${itemSku}). Disponible: ${currentStock}, Cantidad solicitada: ${reqQty}. El sistema no permite ventas sin stock o en negativo.`
+        });
+      }
+      catalogBySku.set(itemSku, prod);
     }
 
     const currentOrders = loadPersistedOrders();
@@ -2889,17 +2923,19 @@ app.post('/api/orders', async (req, res) => {
     let subtotalUSD = 0;
     const processedItems = items.map((item: any, idx: number) => {
       const qty = Math.max(1, Number(item.quantity) || 1);
-      const unitPrice = Number(item.unit_price_usd) || 0;
-      const lineTotalUSD = Math.round(qty * unitPrice * 100) / 100;
+      const catalogProduct = catalogBySku.get(String(item.sku || '').trim());
+      // Precio y nombre del catálogo del servidor: el navegador no los decide.
+      const unitPrice = roundMoney(Number(catalogProduct?.price_usd) || 0);
+      const lineTotalUSD = roundMoney(qty * unitPrice);
       const { vesAmount: lineTotalVES } = calculateTransactionVES(lineTotalUSD, effectiveRate);
       subtotalUSD += lineTotalUSD;
 
       return {
         id: `item-${orderId}-${idx + 1}`,
         order_id: orderId,
-        product_id: item.product_id || null,
-        sku: item.sku || `SKU-${idx + 1}`,
-        name: item.name || 'Producto',
+        product_id: catalogProduct?.id || item.product_id || null,
+        sku: String(item.sku || '').trim(),
+        name: catalogProduct?.name || item.name || 'Producto',
         quantity: qty,
         unit_price_usd: unitPrice,
         total_usd: lineTotalUSD,
@@ -2926,7 +2962,9 @@ app.post('/api/orders', async (req, res) => {
       delivery_instructions: delivery_instructions ? String(delivery_instructions).trim() : '',
       delivery_status: 'RECIBIDO',
       payment_method,
-      payment_status,
+      // El estado de pago lo fija el servidor: una referencia escrita por el
+      // comprador no es un pago verificado. El personal lo confirma después.
+      payment_status: 'PENDIENTE',
       payment_reference: payment_reference ? String(payment_reference).trim() : null,
       currency: currency === 'VES' ? 'VES' : 'USD',
       exchange_rate: effectiveRate,
@@ -5234,18 +5272,23 @@ app.get('/api/bank-movements', async (req, res) => {
   }
 });
 
-app.get('/api/debug/bank-movements-check', async (req, res) => {
+app.get('/api/debug/bank-movements-check', authenticateSupabaseRequest, async (_req, res: AuthenticatedResponse) => {
+  const ctx = res.locals.supabaseContext;
+  if (!ctx?.organizationId || !adminFamilyRoles.has(String(ctx.role || '').toLowerCase())) {
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
   try {
-    const result = await supabaseRestRequest('bank_movements?select=*&organization_id=eq.00000000-0000-0000-0000-000000000001');
-    const accountsRes = await supabaseRestRequest('bank_accounts?select=id,bank_name&organization_id=eq.00000000-0000-0000-0000-000000000001');
-    
+    const orgFilter = `organization_id=eq.${encodeURIComponent(ctx.organizationId)}`;
+    const result = await supabaseRestRequest(`bank_movements?select=*&${orgFilter}`);
+    const accountsRes = await supabaseRestRequest(`bank_accounts?select=id,bank_name&${orgFilter}`);
+
     if (result.error || accountsRes.error) {
       return res.json({ success: false, error: result.error || accountsRes.error });
     }
 
     const accounts = accountsRes.data;
     const movements = result.data;
-    
+
     const validIds = new Set(accounts.map((a: any) => a.id));
     const orphans = movements.filter((m: any) => !validIds.has(m.bank_account_id));
 
@@ -5260,15 +5303,19 @@ app.get('/api/debug/bank-movements-check', async (req, res) => {
   }
 });
 
-app.get('/api/debug/accounts-list', async (req, res) => {
+app.get('/api/debug/accounts-list', authenticateSupabaseRequest, async (_req, res: AuthenticatedResponse) => {
+  const ctx = res.locals.supabaseContext;
+  if (!ctx?.organizationId || !adminFamilyRoles.has(String(ctx.role || '').toLowerCase())) {
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
   try {
-    const result = await supabaseRestRequest('bank_accounts?select=id,bank_name&organization_id=eq.00000000-0000-0000-0000-000000000001');
+    const result = await supabaseRestRequest(`bank_accounts?select=id,bank_name&organization_id=eq.${encodeURIComponent(ctx.organizationId)}`);
     if (result.error) {
-      return res.status(200).json({ success: true, data: localExpenses.load(orgId), source: 'local' });
+      return res.status(200).json({ success: false, error: result.error });
     }
     return res.json({ success: true, data: result.data || [] });
   } catch (err: any) {
-    return res.status(200).json({ success: true, data: localExpenses.load(res.locals.supabaseContext?.organizationId), source: 'local' });
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -7605,6 +7652,52 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     const surchargeReasonValue = typeof saleInput.surcharge_reason === 'string'
       ? saleInput.surcharge_reason.trim().slice(0, 300)
       : '';
+
+    // 1.1 Consistencia de importes: el total debe salir de las líneas y de los
+    // descuentos/impuestos declarados, no de un número libre del navegador.
+    let computedSubtotal = 0;
+    for (const it of itemInputs) {
+      const qty = Number(it.quantity) || 0;
+      const unit = Number(it.unit_price_usd) || 0;
+      if (!(qty > 0) || !Number.isFinite(unit) || unit < 0) {
+        return res.status(400).json({ success: false, error: 'Hay una línea de venta con cantidad o precio inválido.' });
+      }
+      const lineTotal = roundMoney(qty * unit);
+      // El total de la línea se recalcula en el servidor (nunca se confía en él).
+      it.total_usd = lineTotal;
+      it.total_ves = roundMoney(lineTotal * saleRateInfo.rate);
+      // Se acumula sin redondear, como lo hace caja, y se redondea al final.
+      computedSubtotal += qty * unit;
+    }
+    computedSubtotal = roundMoney(computedSubtotal);
+
+    const declaredSubtotal = roundMoney(saleInput.subtotal_usd);
+    if (Math.abs(computedSubtotal - declaredSubtotal) > 0.01) {
+      return res.status(400).json({ success: false, error: 'El subtotal de la venta no coincide con la suma de sus líneas.' });
+    }
+    const declaredDiscount = roundMoney(saleInput.discount_usd);
+    if (Math.abs(roundMoney(declaredSubtotal * (discountPercentValue / 100)) - declaredDiscount) > 0.01) {
+      return res.status(400).json({ success: false, error: 'El descuento de la venta no coincide con el porcentaje aplicado.' });
+    }
+    const taxableBase = Math.max(0, roundMoney(declaredSubtotal - declaredDiscount));
+    const declaredTax = roundMoney(saleInput.tax_usd);
+    const declaredIgtf = roundMoney(saleInput.igtf_usd);
+    if (
+      declaredTax < -0.01 ||
+      declaredIgtf < -0.01 ||
+      declaredTax > roundMoney(taxableBase * 0.16) + 0.01 ||
+      declaredIgtf > roundMoney(taxableBase * 0.03) + 0.01
+    ) {
+      return res.status(400).json({ success: false, error: 'Los impuestos de la venta no corresponden a la base imponible.' });
+    }
+    const expectedTotal = roundMoney(taxableBase + declaredTax + declaredIgtf + surchargeUsdValue);
+    if (Math.abs(expectedTotal - roundMoney(saleInput.total_usd)) > 0.01) {
+      return res.status(400).json({
+        success: false,
+        error: 'El total de la venta no coincide con subtotal − descuento + impuestos + recargo.'
+      });
+    }
+
     const cleanSale: Record<string, any> = {
       branch_id: saleInput.branch_id && isValidUuid(saleInput.branch_id) ? saleInput.branch_id : null,
       customer_id: saleInput.customer_id && isValidUuid(saleInput.customer_id) ? saleInput.customer_id : null,

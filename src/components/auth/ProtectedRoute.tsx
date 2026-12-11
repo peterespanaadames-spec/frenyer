@@ -48,38 +48,11 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
     );
   }
 
-  // Verificar si hay sesión activa en contexto o en almacenamiento local
-  let hasActiveUser = Boolean(user);
-  let effectiveRole = (role || user?.user_metadata?.role || '').toLowerCase();
+  // Solo la sesión verificada por el servidor (AuthContext) decide el acceso:
+  // nunca un valor de localStorage, que el usuario puede editar.
+  const effectiveRole = (role || user?.user_metadata?.role || '').toLowerCase();
 
-  try {
-    const storedUser = localStorage.getItem('frenyer_active_user');
-    let parsedStoredRole = '';
-    if (storedUser) {
-      const parsed = JSON.parse(storedUser);
-      if (parsed?.email || parsed?.id) {
-        hasActiveUser = true;
-      }
-      if (parsed?.role) {
-        parsedStoredRole = String(parsed.role).toLowerCase();
-      }
-    }
-
-    const storedRole = (localStorage.getItem('frenyer_user_role') || '').toLowerCase();
-
-    // Prioridad: si el rol en contexto ya es un rol interno, prevalece siempre sobre un valor residual en localStorage
-    if (!isInternalRole(effectiveRole)) {
-      if (isInternalRole(parsedStoredRole)) {
-        effectiveRole = parsedStoredRole;
-      } else if (storedRole) {
-        effectiveRole = storedRole;
-      }
-    }
-  } catch {
-    // Continuar con los datos de memoria
-  }
-
-  if (!hasActiveUser) {
+  if (!user) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

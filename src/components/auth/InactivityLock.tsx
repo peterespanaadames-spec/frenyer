@@ -7,6 +7,25 @@ import { setInactivityLocked } from '../../lib/supabase/api';
 const IDLE_LOCK_MS = 8 * 60_000;
 const IDLE_LOGOUT_MS = 15 * 60_000;
 const ACTIVITY_THROTTLE_MS = 1_000;
+/** Última actividad en sessionStorage: una recarga no debe quitar el bloqueo. */
+const LAST_ACTIVITY_KEY = 'frenyer_last_activity';
+
+const readStoredActivity = (): number | null => {
+  try {
+    const value = Number(sessionStorage.getItem(LAST_ACTIVITY_KEY));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+const storeActivity = (timestamp: number) => {
+  try {
+    sessionStorage.setItem(LAST_ACTIVITY_KEY, String(timestamp));
+  } catch {
+    // Sin sessionStorage el bloqueo sigue funcionando solo en memoria.
+  }
+};
 
 export function InactivityLock() {
   const { user, session, signOut } = useAuth();
@@ -32,13 +51,15 @@ export function InactivityLock() {
 
   const scheduleTimers = useCallback(() => {
     clearTimers();
-    idleTimerRef.current = setTimeout(() => { if (!lockedRef.current) setLocked(true); }, IDLE_LOCK_MS);
+    // Se descuenta el tiempo ya inactivo (por ejemplo, antes de una recarga).
+    const elapsed = Math.max(0, Date.now() - lastActivityRef.current);
+    idleTimerRef.current = setTimeout(() => { if (!lockedRef.current) setLocked(true); }, Math.max(0, IDLE_LOCK_MS - elapsed));
     logoutTimerRef.current = setTimeout(() => {
       void (async () => {
         try { await signOut(); } catch { /* noop */ }
         navigate('/login', { replace: true });
       })();
-    }, IDLE_LOGOUT_MS);
+    }, Math.max(0, IDLE_LOGOUT_MS - elapsed));
   }, [clearTimers, signOut, navigate]);
 
   const handleActivity = useCallback(() => {
@@ -46,12 +67,25 @@ export function InactivityLock() {
     const now = Date.now();
     if (now - lastActivityRef.current < ACTIVITY_THROTTLE_MS) return;
     lastActivityRef.current = now;
+    storeActivity(now);
     scheduleTimers();
   }, [scheduleTimers]);
 
   useEffect(() => {
-    if (!user) { clearTimers(); setLocked(false); return; }
-    lastActivityRef.current = Date.now();
+    if (!user) {
+      clearTimers();
+      setLocked(false);
+      try { sessionStorage.removeItem(LAST_ACTIVITY_KEY); } catch { /* noop */ }
+      return;
+    }
+    // Restaurar la última actividad: si ya pasó el tiempo de bloqueo, se
+    // bloquea de inmediato aunque la página se haya recargado.
+    const stored = readStoredActivity();
+    lastActivityRef.current = stored && stored <= Date.now() ? stored : Date.now();
+    storeActivity(lastActivityRef.current);
+    if (Date.now() - lastActivityRef.current >= IDLE_LOCK_MS) {
+      setLocked(true);
+    }
     scheduleTimers();
     const events: Array<keyof WindowEventMap> = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
     const listener = () => handleActivity();
@@ -150,6 +184,7 @@ export function InactivityLock() {
       setLocked(false);
       setPassword('');
       lastActivityRef.current = Date.now();
+      storeActivity(lastActivityRef.current);
     } catch (err: any) {
       setError(err?.message || 'No se pudo verificar la contraseña.');
     } finally {
