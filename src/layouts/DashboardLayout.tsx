@@ -261,7 +261,7 @@ export function DashboardLayout() {
 
 
           {/* Right Header Area with BCV Pill & Actions */}
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginLeft: 'auto' }}>
 
             {/* Live BCV Exchange Rate Pill (Cashea Yellow Highlight Pill) */}
             <div
@@ -334,27 +334,30 @@ export function DashboardLayout() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                width: 36,
-                height: 36,
+                gap: 6,
+                height: 34,
+                padding: '0 14px',
                 borderRadius: 9999,
-                border: '1px solid #E2E8F0',
-                background: '#FFFFFF',
-                color: '#4B5563',
+                border: '1px solid var(--danger)',
+                background: 'var(--danger)',
+                color: '#FFFFFF',
+                fontSize: 12.5,
+                fontWeight: 800,
                 cursor: 'pointer',
+                boxShadow: '0 2px 6px rgba(220, 38, 38, 0.28)',
                 transition: 'all 0.15s ease'
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.color = '#DC2626';
-                e.currentTarget.style.borderColor = '#FCA5A5';
-                e.currentTarget.style.background = '#FEF2F2';
+                e.currentTarget.style.background = '#B91C1C';
+                e.currentTarget.style.borderColor = '#B91C1C';
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.color = '#4B5563';
-                e.currentTarget.style.borderColor = '#E2E8F0';
-                e.currentTarget.style.background = '#FFFFFF';
+                e.currentTarget.style.background = 'var(--danger)';
+                e.currentTarget.style.borderColor = 'var(--danger)';
               }}
             >
-              <LogOut size={15} />
+              <LogOut size={15} strokeWidth={2.4} />
+              <span>Salir</span>
             </button>
           </div>
         </header>

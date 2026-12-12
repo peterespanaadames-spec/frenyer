@@ -225,6 +225,11 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Trampa**: en React, un `style` con `"#2D2E32 !important"` no se aplica (el navegador descarta el valor). El botón «+ Abonar a cuenta» quedaba blanco; ahora usa `background: '#111827'` con texto blanco.
 - Verificado con la CSS real a 1400/430/320 px: fondo `rgb(17,24,39)`, borde y texto correctos, alto 34 px.
 
+## Estado (2026-12-12, cabecera del panel administrativo)
+- El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
+- «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.
+- Verificado con la CSS real a 1400/1024/768 px: grupo pegado al borde derecho (28 px de padding) y botón con fondo `rgb(220,38,38)` y texto blanco. A ≤767 px la topbar no se muestra (manda `MobileHeader`) y no hay desbordes.
+
 
 
 
