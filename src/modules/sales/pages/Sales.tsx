@@ -2230,7 +2230,7 @@ export function Sales() {
 
       {/* VIEW B: 3-STEP CHECKOUT (Paso 1, Paso 2, Paso 3) */}
       {checkoutStep !== null && (
-        <div className={`pos-checkout${checkoutStep >= 2 ? ' pos-checkout--wide' : ''}`}>
+        <div className="pos-checkout pos-checkout--wide">
           
           {/* Checkout Header Navigation */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
@@ -2330,7 +2330,10 @@ export function Sales() {
 
           {/* STEP 1: Datos del Cliente */}
           {checkoutStep === 1 && (
-            <div className="card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="card pos-client-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="pos-client-layout">
+
+              <div className="pos-client-col pos-client-search">
               {/* Quick Customer Search Bar & Action Button */}
               <div className="field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -2408,6 +2411,9 @@ export function Sales() {
                 </div>
               )}
 
+              </div>
+
+              <div className="pos-client-col pos-client-form">
               {/* Customer Form Header */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: 14 }}>
                 <span style={{ fontSize: 12, fontWeight: 800, color: PAYMENT_PALETTE.ink, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
@@ -2506,6 +2512,8 @@ export function Sales() {
                 >
                   Confirmar Datos &gt;
                 </Button>
+              </div>
+              </div>
               </div>
             </div>
           )}

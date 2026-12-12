@@ -6697,6 +6697,26 @@ button:active:not(:disabled) {
   align-items: start;
 }
 
+/* Paso 1: búsqueda y datos del cliente. En móvil sigue siendo una sola
+   tarjeta en columna; en escritorio se abren dos columnas con divisor. */
+.pos-client-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pos-client-col {
+  min-width: 0;
+}
+
+/* Cada columna conserva el espaciado vertical que antes daba la tarjeta. */
+.pos-client-search,
+.pos-client-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 @media (min-width: 768px) {
   .pos-checkout--wide {
     max-width: 1400px;
@@ -6710,6 +6730,29 @@ button:active:not(:disabled) {
 
   .pos-checkout-grid > .card {
     min-width: 0;
+  }
+
+  .pos-client-card {
+    padding: 24px 28px !important;
+  }
+
+  .pos-client-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(320px, 3fr);
+    gap: 28px;
+    align-items: start;
+  }
+
+  .pos-client-form {
+    border-left: 1px solid var(--border);
+    padding-left: 28px;
+  }
+
+  /* En escritorio el título de la sección ya no necesita la línea superior:
+     el divisor vertical separa búsqueda y formulario. */
+  .pos-client-form > div:first-child {
+    border-top: none !important;
+    padding-top: 0 !important;
   }
 
   .pos-summary-card {

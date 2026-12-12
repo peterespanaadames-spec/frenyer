@@ -198,10 +198,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación**: `npm run build` OK, `npm run lint` limpio, 27/27 tests, `npm run dev` levanta en :3000 y la simulación de la función (`VERCEL=1` + archivos compilados) carga el handler. No se pudo ejecutar `vercel build`: la CLI no tiene credenciales en esta máquina.
 
 ## Estado (2026-12-12, checkout del POS a todo el ancho)
-- Pasos 2 («Métodos de Pago») y 3 («Resumen y Emisión») usan `.pos-checkout--wide` (máx. 1400px) y `.pos-checkout-grid` (≈40/60, mínimo 280px para el resumen, gap 20px) desde 768px; el paso 1 sigue con 960px.
+- Los tres pasos usan `.pos-checkout--wide` (máx. 1400px). Pasos 2 y 3 usan `.pos-checkout-grid` (≈40/60, mínimo 280px para el resumen, gap 20px) desde 768px.
+- Paso 1 («Datos del Cliente») también a todo el ancho: una sola tarjeta `.pos-client-card` con `.pos-client-layout` en dos columnas 40/60 desde 768px, divisor vertical y búsqueda a la izquierda; cada columna lleva su propio `gap: 16px` para conservar el espaciado que antes daba la tarjeta. En móvil sigue en columna con el mismo orden.
 - Tarjetas con padding 22/24, sombra uniforme y jerarquía de totales (USD 24px / Bs. 13px; total de emisión 16px) solo en escritorio. El panel de pago pasa de 600px fijos a 100% de su columna.
 - Móvil (≤767px) intacto: apilado, padding compacto y tipografías actuales.
-- Verificado con un harness temporal en iframe a 1000/768/430/375/320 px: a 768 las columnas quedan 254/382, todas las tarjetas con `scrollWidth = clientWidth` (sin desbordes) y en móvil se mantiene una columna con los tamaños compactos.
+- Verificado con harness temporal en iframe a 1400/1000/768/430/375/320 px: a 768 las columnas quedan 228/342 (paso 1) y 254/382 (pasos 2-3), todas las tarjetas con `scrollWidth = clientWidth` y en móvil una columna con los tamaños compactos.
+- **Trampa**: al envolver hijos en un contenedor se pierde el `gap` del padre; hay que repetir el espaciado en la columna nueva.
 
 
 
