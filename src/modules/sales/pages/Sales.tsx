@@ -272,6 +272,15 @@ export function Sales() {
   } | null>(null);
   const [isSavingSuggestedCustomer, setIsSavingSuggestedCustomer] = useState(false);
 
+  // Sugerencia de guardado que se ofrece al confirmar los datos del cliente
+  // (después de la dirección), no apenas se consulta la cédula.
+  const [customerSaveSuggestion, setCustomerSaveSuggestion] = useState<{
+    doc: string;
+    name: string;
+    address: string;
+    phone: string;
+  } | null>(null);
+
   /** Normaliza documentos (quita espacios, puntos y guiones) para comparar. */
   const normalizeDocForMatch = (value: string) => value.trim().toUpperCase().replace(/[\s.\-–]/g, '');
   /** ¿Existe ya un cliente registrado con este documento? */
@@ -289,6 +298,7 @@ export function Sales() {
   /** Después de autocompletar por cédula: revisa la base de clientes y,
    * si la persona no está registrada, pregunta si desea guardarla. */
   const checkCustomerAfterCedulaLookup = (doc: string, name: string, address: string) => {
+    setCustomerSaveSuggestion(null);
     const existing = findCustomerByDoc(doc);
     if (existing) {
       // La cédula ya es un cliente registrado: el nombre y los datos de la
@@ -300,12 +310,33 @@ export function Sales() {
       showToast(`Cliente registrado: ${existing.name}.`);
       return;
     }
-    setPendingCustomerSuggestion({
+    // No se muestra todavía: se ofrece guardar al confirmar los datos,
+    // cuando el usuario ya revisó o cargó la dirección.
+    setCustomerSaveSuggestion({
       doc: doc.trim(),
       name: name.trim(),
       address: address.trim(),
       phone: clientPhone.trim()
     });
+  };
+
+  /** Al pulsar «Confirmar Datos»: ofrece guardar al cliente (si aplica) y avanza. */
+  const handleConfirmClientData = () => {
+    const suggestion = customerSaveSuggestion;
+    if (
+      suggestion &&
+      clientName.trim() &&
+      normalizeDocForMatch(clientRif) === normalizeDocForMatch(suggestion.doc)
+    ) {
+      setPendingCustomerSuggestion({
+        doc: clientRif.trim() || suggestion.doc,
+        name: clientName.trim() || suggestion.name,
+        address: clientAddress.trim() || suggestion.address,
+        phone: clientPhone.trim() || suggestion.phone
+      });
+    }
+    setCustomerSaveSuggestion(null);
+    setCheckoutStep(2);
   };
 
   const handleSaveSuggestedCustomer = async () => {
@@ -393,6 +424,8 @@ export function Sales() {
         if (created.phone) setClientPhone(created.phone);
         if (created.email) setClientEmail(created.email);
         if (created.address) setClientAddress(created.address);
+        // Ya quedó registrado: no hace falta ofrecer guardarlo otra vez.
+        setCustomerSaveSuggestion(null);
 
         showToast(`Cliente ${created.name} registrado y seleccionado.`);
         setIsNewCustomerModalOpen(false);
@@ -2367,6 +2400,7 @@ export function Sales() {
                       setClientEmail('');
                       setClientAddress('');
                       setCustomerSearch('');
+                      setCustomerSaveSuggestion(null);
                       setIsCustomerDropdownOpen(false);
                       showToast('Cliente asignado: Consumidor Final');
                     }}
@@ -2398,6 +2432,7 @@ export function Sales() {
                           if (c.email) setClientEmail(c.email);
                           if (c.address) setClientAddress(c.address);
                           setCustomerSearch('');
+                          setCustomerSaveSuggestion(null);
                           setIsCustomerDropdownOpen(false);
                           showToast(`Cliente seleccionado: ${c.name}`);
                         }}
@@ -2507,7 +2542,7 @@ export function Sales() {
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
                 <Button
                   variant="primary"
-                  onClick={() => setCheckoutStep(2)}
+                  onClick={handleConfirmClientData}
                   style={{ fontWeight: 700, padding: '10px 24px', borderRadius: PAYMENT_PALETTE.pill, background: PAYMENT_PALETTE.anthracite, color: '#fff', border: `1px solid ${PAYMENT_PALETTE.ink}` }}
                 >
                   Confirmar Datos &gt;
@@ -2904,7 +2939,7 @@ export function Sales() {
                         })()}
                         <Button
                           onClick={handleAddPayment}
-                          style={{ background: `${PAYMENT_PALETTE.anthracite} !important`, fontSize: 11, fontWeight: 800, borderRadius: `${PAYMENT_PALETTE.pill}px !important`, border: `1px solid ${PAYMENT_PALETTE.ink} !important`, color: '#fff !important', padding: '0 18px', height: 34, boxShadow: 'none' }}
+                          style={{ background: '#111827', fontSize: 11, fontWeight: 800, borderRadius: PAYMENT_PALETTE.pill, border: '1px solid #111827', color: '#fff', padding: '0 18px', height: 34, boxShadow: 'none' }}
                         >
                           + Abonar a cuenta
                         </Button>
