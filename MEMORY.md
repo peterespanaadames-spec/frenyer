@@ -212,6 +212,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Trampa**: no poner `max-height: none` a la lista dentro de una tarjeta con `min-height`; crece con el contenido y arrastra toda la fila del grid. Hay que acotarla para que el scroll ocurra dentro.
 - Verificado en iframe a 1400/1200/1000/768/430/375/320 px: escritorio 614px en ambas tarjetas (702 con bloque de crédito, 558 en ESPERA), sin desbordes; móvil idéntico (519/483, lista 380px, gap 8px).
 
+## Estado (2026-12-12, pantalla principal de Ventas con altura compartida)
+- `.pos-main-grid` usa `align-items: stretch` desde 768px: el catálogo se estira hasta la altura del carrito.
+- El carrito (`#pos-cart-panel`, sticky) toma `height: clamp(520px, calc(100vh - 180px), 760px)`; la lista de ítems es `flex: 1` con scroll interno y el pie (`pos-cart-footer`) queda anclado abajo con `margin-top: auto`.
+- La parrilla de productos es `flex: 1` con `align-content: start` para ocupar el alto sin deformar las tarjetas.
+- Si el catálogo tiene más alto que la referencia (p. ej. una sola columna de productos entre 768 y 1359 px), el carrito se mantiene visible con `position: sticky`; no se fuerza igualdad a costa de empujar «COBRAR VENTA» fuera de pantalla.
+- Móvil ≤767 px sin cambios (carrito de alto automático, lista con sus topes actuales).
+
 
 
 

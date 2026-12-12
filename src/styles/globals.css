@@ -4226,6 +4226,31 @@ button:active:not(:disabled) {
     max-height: calc(100vh - 340px) !important;
     overflow-y: auto !important;
   }
+
+  /* --- Altura compartida: catálogo y carrito en la misma fila ---
+     El carrito toma el alto de la vista (acotado) y el catálogo se estira
+     a esa misma altura. En móvil (≤767px) no aplica: cada bloque mantiene
+     su alto natural. */
+  .pos-root .pos-main-grid {
+    align-items: stretch !important;
+  }
+  .pos-root .pos-catalog-col {
+    min-width: 0;
+  }
+  .pos-root .pos-products-grid {
+    flex: 1 1 auto;
+    align-content: start;
+  }
+  .pos-root #pos-cart-panel {
+    height: clamp(520px, calc(100vh - 180px), 760px);
+  }
+  .pos-root .pos-cart-items {
+    flex: 1 1 auto;
+    max-height: none !important;
+  }
+  .pos-root .pos-cart-footer {
+    margin-top: auto;
+  }
 }
 
 /* =====================================================================
