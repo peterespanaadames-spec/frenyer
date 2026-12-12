@@ -219,6 +219,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - Si el catálogo tiene más alto que la referencia (p. ej. una sola columna de productos entre 768 y 1359 px), el carrito se mantiene visible con `position: sticky`; no se fuerza igualdad a costa de empujar «COBRAR VENTA» fuera de pantalla.
 - Móvil ≤767 px sin cambios (carrito de alto automático, lista con sus topes actuales).
 
+## Estado (2026-12-12, guardado del cliente y botón de abono)
+- El aviso «¿Deseas guardarlo?» ya no salta al consultar la cédula: queda en `customerSaveSuggestion` y se ofrece al pulsar «Confirmar Datos» (después de la dirección), con los valores actuales del formulario (nombre, RIF, teléfono y dirección).
+- Solo se ofrece si el RIF del formulario sigue coincidiendo con el de la consulta y hay nombre. Se limpia al elegir «Consumidor Final», al seleccionar otro cliente del buscador y al registrar el cliente en el modal «Nuevo Cliente».
+- **Trampa**: en React, un `style` con `"#2D2E32 !important"` no se aplica (el navegador descarta el valor). El botón «+ Abonar a cuenta» quedaba blanco; ahora usa `background: '#111827'` con texto blanco.
+- Verificado con la CSS real a 1400/430/320 px: fondo `rgb(17,24,39)`, borde y texto correctos, alto 34 px.
+
 
 
 
