@@ -10,7 +10,9 @@ import https from 'node:https';
 import fs from 'node:fs';
 import type { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
-import { bcvTrustedCas } from './bcvCa';
+// Extensión explícita: en Vercel el builder compila cada .ts a .js sin
+// reescribir los specifiers relativos y Node ESM exige la extensión real.
+import { bcvTrustedCas } from './bcvCa.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
