@@ -6813,6 +6813,68 @@ button:active:not(:disabled) {
   .pos-issue-total {
     font-size: 16px !important;
   }
+
+  /* --- Paso 3: altura compartida y aire vertical --- */
+  .pos-checkout-grid--issue {
+    align-items: stretch;
+  }
+
+  .pos-purchase-summary,
+  .pos-issue-box {
+    min-height: clamp(540px, 62vh, 640px);
+  }
+
+  /* La lista de ítems absorbe el alto sobrante y el cliente queda anclado abajo. */
+  .pos-purchase-list {
+    flex: 1 1 auto;
+    max-height: clamp(320px, 46vh, 470px) !important;
+    min-height: 0;
+    gap: 12px !important;
+    padding-right: 4px;
+    scrollbar-gutter: stable;
+  }
+
+  .pos-purchase-client {
+    margin-top: auto;
+    padding-top: 14px !important;
+    font-size: 12px !important;
+  }
+
+  .pos-issue-box {
+    gap: 22px !important;
+  }
+
+  .pos-doctype-grid {
+    gap: 10px !important;
+  }
+
+  .pos-doctype-btn {
+    min-height: 52px;
+    padding: 12px 10px !important;
+    border-radius: 10px !important;
+  }
+
+  .pos-doc-fields {
+    gap: 12px !important;
+  }
+
+  .pos-doc-fields .input {
+    font-size: 13.5px !important;
+    padding: 10px 12px !important;
+  }
+
+  .pos-issue-breakdown {
+    gap: 10px !important;
+    padding-top: 16px !important;
+    font-size: 12.5px !important;
+    line-height: 1.45;
+  }
+
+  .pos-issue-actions {
+    margin-top: auto !important;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
 }
 
 @media (min-width: 1024px) {

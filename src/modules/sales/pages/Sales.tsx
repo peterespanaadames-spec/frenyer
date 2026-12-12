@@ -3470,7 +3470,7 @@ export function Sales() {
                   RESUMEN DE COMPRA
                 </b>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 380, overflowY: 'auto' }}>
+                <div className="pos-purchase-list" style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 380, overflowY: 'auto' }}>
                   {cart.map(item => {
                     const itemTotalVES = convertUSDtoVES(item.priceUSD * item.quantity, activeRate);
                     return (
@@ -3515,7 +3515,7 @@ export function Sales() {
                   })}
                 </div>
 
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, fontSize: 11, color: '#64748b' }}>
+                <div className="pos-purchase-client" style={{ borderTop: '1px solid var(--border)', paddingTop: 10, fontSize: 11, color: '#64748b' }}>
                   <span><b>Cliente:</b> {clientName} ({clientRif})</span>
                 </div>
               </div>
@@ -3625,7 +3625,7 @@ export function Sales() {
                 )}
 
                 {/* Detailed financial breakdown as in Image 6 */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                <div className="pos-issue-breakdown" style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span className="muted">Subtotal:</span>
                     <b>{formatUSD(rawSubtotalUSD)} <span className="muted small">({formatVES(convertUSDtoVES(rawSubtotalUSD, activeRate))})</span></b>
@@ -3731,7 +3731,7 @@ export function Sales() {
                 </div>
 
                 {/* Actions */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+                <div className="pos-issue-actions" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
                   <Button
                     style={{ background: '#fff' }}
                     onClick={() => setCheckoutStep(2)}

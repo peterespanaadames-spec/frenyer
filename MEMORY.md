@@ -205,6 +205,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - Verificado con harness temporal en iframe a 1400/1000/768/430/375/320 px: a 768 las columnas quedan 228/342 (paso 1) y 254/382 (pasos 2-3), todas las tarjetas con `scrollWidth = clientWidth` y en móvil una columna con los tamaños compactos.
 - **Trampa**: al envolver hijos en un contenedor se pierde el `gap` del padre; hay que repetir el espaciado en la columna nueva.
 
+## Estado (2026-12-12, paso 3 del checkout con más altura en escritorio)
+- `.pos-checkout-grid--issue` pasa a `align-items: stretch` y ambas tarjetas comparten `min-height: clamp(540px, 62vh, 640px)` desde 768px.
+- `.pos-purchase-list` (lista de ítems) crece con `flex: 1`, tope `max-height: clamp(320px, 46vh, 470px)` y scroll interno; «Cliente:» queda anclado abajo con `margin-top: auto`.
+- `.pos-issue-box` con `gap: 22px`, selectores de documento de 52px de alto, campos más cómodos, desglose con `gap: 10px` y acciones ancladas al fondo con `margin-top: auto` y borde superior.
+- **Trampa**: no poner `max-height: none` a la lista dentro de una tarjeta con `min-height`; crece con el contenido y arrastra toda la fila del grid. Hay que acotarla para que el scroll ocurra dentro.
+- Verificado en iframe a 1400/1200/1000/768/430/375/320 px: escritorio 614px en ambas tarjetas (702 con bloque de crédito, 558 en ESPERA), sin desbordes; móvil idéntico (519/483, lista 380px, gap 8px).
+
 
 
 
