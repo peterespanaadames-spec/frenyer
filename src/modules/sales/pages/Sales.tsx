@@ -2230,7 +2230,7 @@ export function Sales() {
 
       {/* VIEW B: 3-STEP CHECKOUT (Paso 1, Paso 2, Paso 3) */}
       {checkoutStep !== null && (
-        <div style={{ maxWidth: 960, margin: '0 auto' }}>
+        <div className={`pos-checkout${checkoutStep >= 2 ? ' pos-checkout--wide' : ''}`}>
           
           {/* Checkout Header Navigation */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
@@ -2512,11 +2512,11 @@ export function Sales() {
 
           {/* STEP 2: Métodos de Pago & Bimonetariedad */}
           {checkoutStep === 2 && (
-            <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 16 }}>
+            <div className="pos-checkout-grid">
               
               {/* Summary Left Box */}
-              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <b style={{ fontSize: 12, textTransform: 'uppercase', color: PAYMENT_PALETTE.ink, fontWeight: 800 }}>
+              <div className="card pos-summary-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <b className="pos-summary-title" style={{ fontSize: 12, textTransform: 'uppercase', color: PAYMENT_PALETTE.ink, fontWeight: 800 }}>
                   Resumen de la Venta
                 </b>
 
@@ -2659,13 +2659,13 @@ export function Sales() {
                   </div>
                 </div>
 
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <b style={{ fontSize: 14 }}>Total a pagar:</b>
+                <div className="pos-summary-total" style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <b className="pos-summary-total-label" style={{ fontSize: 14 }}>Total a pagar:</b>
                   <div style={{ textAlign: 'right' }}>
-                    <b style={{ fontSize: 18, color: PAYMENT_PALETTE.success, display: 'block' }}>
+                    <b className="pos-summary-total-usd" style={{ fontSize: 18, color: PAYMENT_PALETTE.success, display: 'block' }}>
                       {formatUSD(grandTotalUSD)}
                     </b>
-                    <span className="muted small" style={{ fontSize: 12, fontWeight: 700, color: PAYMENT_PALETTE.success }}>
+                    <span className="muted small pos-summary-total-ves" style={{ fontSize: 12, fontWeight: 700, color: PAYMENT_PALETTE.success }}>
                       {formatVES(grandTotalVES)}
                     </span>
                   </div>
@@ -2880,12 +2880,12 @@ export function Sales() {
                         })()}
                       </div>
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className="pos-method-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         {(() => {
                           const currentAcc = dbAccounts.find(a => a.id === currentPaymentMethod);
                           const isVES = currentAcc?.currency === 'VES';
                           return (
-                            <span style={{ background: PAYMENT_PALETTE.yellow, color: PAYMENT_PALETTE.inkBody, fontSize: 11, fontWeight: 700, padding: '6px 12px', borderRadius: PAYMENT_PALETTE.pill, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className="pos-rate-pill" style={{ background: PAYMENT_PALETTE.yellow, color: PAYMENT_PALETTE.inkBody, fontSize: 11, fontWeight: 700, padding: '6px 12px', borderRadius: PAYMENT_PALETTE.pill, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                               {isVES ? (
                                 <>Equivale a: <b>{formatUSD(parseFloat(currentPaymentAmountUSD) || 0, '$')}</b> (Tasa oficial BCV: Bs. {activeRate.toFixed(2)})</>
                               ) : (
@@ -2957,6 +2957,7 @@ export function Sales() {
 
                     {/* Distribution Badge */}
                     <div
+                      className="pos-remaining-badge"
                       style={{
                         padding: 10,
                         borderRadius: 8,
@@ -3453,11 +3454,11 @@ export function Sales() {
 
           {/* STEP 3: Resumen y Emisión del Documento (Matching Image 6 layout) */}
           {checkoutStep === 3 && (
-            <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 16, alignItems: 'start' }}>
+            <div className="pos-checkout-grid pos-checkout-grid--issue">
               
               {/* LEFT COLUMN: RESUMEN DE COMPRA (List of items in the sale) */}
-              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <b style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.05em' }}>
+              <div className="card pos-summary-card pos-purchase-summary" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <b className="pos-summary-title" style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.05em' }}>
                   RESUMEN DE COMPRA
                 </b>
 
@@ -3650,7 +3651,7 @@ export function Sales() {
                     <b>$0.00 (Bs. 0,00)</b>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15, fontWeight: 900, borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 4 }}>
+                  <div className="pos-issue-total" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15, fontWeight: 900, borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 4 }}>
                     <span style={{ color: 'var(--brand-700)' }}>Total a pagar:</span>
                     <span style={{ color: 'var(--brand-700)' }}>
                       {formatUSD(grandTotalUSD)} <span style={{ fontSize: 13 }}>({formatVES(grandTotalVES)})</span>

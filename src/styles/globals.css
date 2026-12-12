@@ -6676,6 +6676,102 @@ button:active:not(:disabled) {
   background: #fef2f2 !important;
 }
 
+/* =====================================================================
+   POS — CHECKOUT DE COBRO (escritorio / tablet)
+   Pasos 2 («Métodos de Pago») y 3 («Resumen y Emisión»): ocupan el ancho
+   disponible junto al sidebar con una cuadrícula 40/60. En móvil (≤767px)
+   se mantiene el apilado y los tamaños compactos ya existentes.
+   ===================================================================== */
+.pos-checkout {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.pos-checkout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.pos-checkout-grid--issue {
+  align-items: start;
+}
+
+@media (min-width: 768px) {
+  .pos-checkout--wide {
+    max-width: 1400px;
+  }
+
+  .pos-checkout-grid {
+    /* ~40 % resumen / ~60 % acción, con mínimo legible para el resumen. */
+    grid-template-columns: minmax(0, 2fr) minmax(280px, 3fr);
+    gap: 20px;
+  }
+
+  .pos-checkout-grid > .card {
+    min-width: 0;
+  }
+
+  .pos-summary-card {
+    padding: 22px 24px !important;
+    gap: 14px !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 32px -26px rgba(15, 23, 42, 0.45);
+  }
+
+  .pos-payment-box,
+  .pos-issue-box {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 22px 24px !important;
+    gap: 18px !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 32px -26px rgba(15, 23, 42, 0.45);
+  }
+
+  .pos-summary-title {
+    font-size: 12.5px !important;
+    letter-spacing: 0.04em;
+  }
+
+  .pos-summary-total {
+    padding-top: 14px !important;
+  }
+
+  .pos-summary-total-label {
+    font-size: 15px !important;
+  }
+
+  .pos-summary-total-usd {
+    font-size: 24px !important;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  .pos-summary-total-ves {
+    font-size: 13px !important;
+  }
+
+  .pos-rate-pill {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 12px !important;
+    padding: 7px 14px !important;
+    overflow-wrap: anywhere;
+  }
+
+  .pos-method-actions {
+    gap: 12px;
+  }
+
+  .pos-remaining-badge {
+    padding: 12px 14px !important;
+    font-size: 12.5px !important;
+  }
+
+  .pos-issue-total {
+    font-size: 16px !important;
+  }
+}
+
 @media (min-width: 1024px) {
   .content.pos-root {
     padding: 16px 20px 32px;
