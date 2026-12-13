@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isInternalRole } from '../../lib/auth/roles';
 import { getActiveExchangeRate } from '../../lib/currency';
+import { resolveMobileLanding } from '../../lib/mobileExperience';
 import {
   Sparkles,
   Mail,
@@ -196,10 +197,20 @@ export function LoginPage() {
         if (signInError) {
           setError(signInError.message || 'Error al iniciar sesión. Verifica tu correo y contraseña.');
         } else {
-          if (isInternalRole(localStorage.getItem('frenyer_user_role'))) {
-            navigate('/dashboard', { replace: true });
+          // Móvil en teléfono: primero se elige la versión (Móvil 1 o Móvil 2).
+          // En escritorio resolveMobileLanding() devuelve null y nada cambia.
+          const nextParam = new URLSearchParams(location.search).get('next');
+          if (nextParam && nextParam.startsWith('/movil')) {
+            navigate(nextParam, { replace: true });
           } else {
-            navigate('/', { replace: true });
+            const mobileLanding = resolveMobileLanding();
+            if (mobileLanding) {
+              navigate(mobileLanding, { replace: true });
+            } else if (isInternalRole(localStorage.getItem('frenyer_user_role'))) {
+              navigate('/dashboard', { replace: true });
+            } else {
+              navigate('/', { replace: true });
+            }
           }
         }
       } catch (err: any) {

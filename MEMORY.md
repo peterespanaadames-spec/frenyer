@@ -225,6 +225,15 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Trampa**: en React, un `style` con `"#2D2E32 !important"` no se aplica (el navegador descarta el valor). El botón «+ Abonar a cuenta» quedaba blanco; ahora usa `background: '#111827'` con texto blanco.
 - Verificado con la CSS real a 1400/430/320 px: fondo `rgb(17,24,39)`, borde y texto correctos, alto 34 px.
 
+## Estado (2026-12-13, segunda experiencia móvil «Móvil 2»)
+- **Selector de entrada** `/movil` (`src/pages/MobileEntryPage.tsx`): dos botones, «Versión Móvil 1» (la app actual) y «Versión Móvil 2». La elección se guarda en `localStorage.frenyer_mobile_version` (`src/lib/mobileExperience.ts`); acepta `?go=movil1|movil2`. En escritorio `resolveMobileLanding()` devuelve `null` y el flujo no cambia.
+- **Rutas nuevas**: `/movil2` + `vender`, `mercancia`, `cuentas`, `fiados`, `gastos`, `ganancia`, `cuenta`, bajo `ProtectedRoute` (`Mobile2Shell`). No se tocó ninguna ruta existente ni la lógica de Móvil 1.
+- **Aislamiento visual**: todo en `src/modules/mobile2/` con CSS propio (`.m2-*`, `mobile2.css`) y tarjetas/botones que imitan «Mi Bodega» (amarillo `#F2EF3F`, verde `#60F018`, rojo `#D93829`, bordes 2 px). `index.html` solo añade las fuentes que usan esas clases.
+- **Datos reales, cero tablas nuevas**: venta rápida = `POST /api/sales` + `POST /api/bank-movements`; fiado = venta `CREDITO` con `customer_id` (el servidor crea la CxC); conteo = `POST /api/inventory/adjustments` tipo `CORRECCION`; cobro = `POST /api/accounts-receivable/:id/payments`; gasto = `POST /api/expenses`. Ventas sin impuestos ni descuento para pasar la validación del servidor.
+- **Login**: tras iniciar sesión, `?next=/movil*` manda a esa ruta; en teléfono va a `/movil2`, `/dashboard` (Móvil 1) o `/movil` (sin elección); en escritorio, igual que antes.
+- **Trampa `lucide-react` 1.61**: no existen `Home`, `Trash2`, `Inventory2`, `PointOfSale`, `ReceiptLong`, `Payments`, `Calculate`, `AlertCircle`, `Loader2` → usar `House`, `Trash`, `Package`, `ShoppingCart`, `Receipt`, `Wallet`, `Calculator`, `CircleAlert`, `LoaderCircle`.
+- **Verificación** (sin sesión real, con arnés temporal que monta las pantallas reales y responde API simulada): 8 pantallas + hojas de cobro, conteo, abono y gasto medidas a 320/360/390/430/768 px; `scrollWidth = ancho` en todas, cero objetivos táctiles < 28 px y la barra inferior nunca tapa el contenido. Build OK, lint limpio, 27/27 tests. Arnés y capturas eliminados tras medir.
+
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.

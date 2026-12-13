@@ -12,6 +12,23 @@ export const router = createBrowserRouter([
   { path: '/auth/callback', lazy: lazyRoute(() => import('../../pages/auth/AuthCallback').then(m => ({ Component: m.AuthCallback }))) },
   { path: '/verificar/:id', lazy: lazyRoute(() => import('../../pages/VerifyDocumentPage').then(m => ({ Component: m.VerifyDocumentPage }))) },
   { path: '/comprobante/:id', lazy: lazyRoute(() => import('../../pages/PublicReceiptPage').then(m => ({ Component: m.PublicReceiptPage }))) },
+  // Selector de experiencia móvil (público): Móvil 1 o Móvil 2.
+  { path: '/movil', lazy: lazyRoute(() => import('../../pages/MobileEntryPage').then(m => ({ Component: m.MobileEntryPage }))) },
+  // Móvil 2: variante nueva, con su propio layout y estilos aislados.
+  {
+    path: '/movil2',
+    lazy: lazyRoute(() => import('../../modules/mobile2/Mobile2Layout').then(m => ({ Component: m.Mobile2Shell }))),
+    children: [
+      { index: true, lazy: lazyRoute(() => import('../../modules/mobile2/pages/Home').then(m => ({ Component: m.Mobile2Home }))) },
+      { path: 'vender', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Sell').then(m => ({ Component: m.Mobile2Sell }))) },
+      { path: 'mercancia', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Stock').then(m => ({ Component: m.Mobile2Stock }))) },
+      { path: 'cuentas', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Accounts').then(m => ({ Component: m.Mobile2Accounts }))) },
+      { path: 'fiados', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Credits').then(m => ({ Component: m.Mobile2Credits }))) },
+      { path: 'gastos', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Expenses').then(m => ({ Component: m.Mobile2Expenses }))) },
+      { path: 'ganancia', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profit').then(m => ({ Component: m.Mobile2Profit }))) },
+      { path: 'cuenta', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Account').then(m => ({ Component: m.Mobile2Account }))) },
+    ],
+  },
   {
     element: <ProtectedRoute><DashboardLayout /></ProtectedRoute>,
     children: [
