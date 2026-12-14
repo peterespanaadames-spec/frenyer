@@ -114,6 +114,9 @@ export function Mobile2Layout() {
           <span className="m2-topbar__date">{todayLabel}</span>
         </div>
         <div className="m2-topbar__actions">
+          <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
+            Cambiar tasa
+          </button>
           <button
             type="button"
             className="m2-btn m2-btn--danger m2-btn--icon"
@@ -122,9 +125,6 @@ export function Mobile2Layout() {
             title="Salir"
           >
             <LogOut size={18} strokeWidth={2.5} aria-hidden="true" />
-          </button>
-          <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
-            Cambiar tasa
           </button>
         </div>
       </header>
