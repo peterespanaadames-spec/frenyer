@@ -257,6 +257,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Envío**: `QuickSaleInput.payments[]` (`QuickSalePayment`); la tabla `payments` guarda un registro por pago y se envía **un `/api/bank-movements` por pago** con su `currency` (VES/USD) y su cuenta. Si no se agrega nada y el monto escrito cubre el total, se cobra directo en un toque.
 - **Verificación**: build OK, lint limpio, 27/27 tests; arnés temporal a 320/390/430 px: venta Bs 20 + $ 0,82 y Bs 60 + Zelle 1,85 con vuelto 0,50; sin desbordes ni objetivos < 28 px, movimientos con la moneda correcta, y pantalla limpia tras facturar. Arnés eliminado.
 
+## Estado (2026-12-14, productos fraccionados por peso y volumen)
+- **Helper** `src/lib/inventory/measure.ts`: `MeasureType` (`UNIDAD|PESO|VOLUMEN`), `BASE_PER_UNIT` (1/1000/1000), inferencia desde la unidad, conversión base↔unidad mayor, `formatBaseQuantity` (`500600 → «500 kg 600 g»`) y lectura de «1.250», «1 kg 250 g», «2 L 300 ml»; 12 pruebas propias.
+- **Migración** `supabase/migrations/0048_measure_units_base.sql` (aditiva, idempotente, **pendiente de aplicar**): `products.measure_type/base_per_unit/stock_base/min_stock_base`, `sale_items.quantity_base`, `inventory_movements.quantity_base/previous_stock_base/new_stock_base`, backfill y trigger que mantiene sincronizadas las columnas numéricas históricas.
+- **POS**: modal `QuantityModal` (kg/g o L/ml por separado + decimal, subtotal bimonetario, tope de stock y Escape) y chip «Ajustar kg/g · L/ml» en la línea del carrito. El payload ya no fuerza `Math.max(1, cantidad)` y envía `quantity_base` exacto. `api/server.ts` valida y descuenta en unidad mínima, con reintento al esquema histórico si 0048 no está aplicada.
+- **Verificación**: build, lint y 39/39 tests; modal medido a 320/390/430 px sin desbordes y campos de 44 px; 1.250 → 1 kg 250 g ($12.50) y 2 kg 300 g → $23.00, con stock insuficiente bloqueado.
+
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.

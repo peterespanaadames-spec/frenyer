@@ -51,6 +51,15 @@ import { ReceiptPrintButtons } from '../../../components/print/ReceiptPrintButto
 import { ReceiptIntegrityBadge } from '../../../components/print/ReceiptIntegrityBadge';
 import type { ReceiptData } from '../../../lib/receiptPrint';
 import { isDecimalUnit, roundQuantity2, parseQuantityInput } from '../../../lib/inventory/units';
+import {
+  fromBaseUnits,
+  inferMeasureType,
+  normalizeMeasureType,
+  toBaseUnits,
+  formatBaseQuantity,
+  type MeasureType
+} from '../../../lib/inventory/measure';
+import { QuantityModal } from '../../../components/modals/QuantityModal';
 
 /**
  * Rotación real por SKU: unidades vendidas en las últimas 300 ventas
@@ -108,6 +117,10 @@ interface CartItem {
   stock: number;
   /** Unidad de venta (Kilogramo/Metro admiten cantidades decimales). */
   unit?: string;
+  /** Tipo de medida fraccionada: UNIDAD, PESO o VOLUMEN. */
+  measureType?: MeasureType;
+  /** Existencia en unidad mínima (g/ml/unidades) cuando la migración 0048 está aplicada. */
+  stockBase?: number;
 }
 
 interface PosProduct {
@@ -118,6 +131,8 @@ interface PosProduct {
   priceWholesaleUSD: number;
   priceCustomUSD: number;
   stock: number;
+  stockBase?: number;
+  measureType?: MeasureType;
   image?: string;
   unit?: string;
 }
@@ -161,6 +176,19 @@ const FREE_ITEM_STOCK = FREE_ITEM_MAX_QTY;
 /** Un ítem de venta libre se identifica por su SKU «VL-» (y el stock legado 9999). */
 function isFreeItem(item: CartItem): boolean {
   return String(item.sku).startsWith('VL-') || item.stock >= 9999;
+}
+
+/** Tipo de medida de un producto o línea del carrito (PESO/VOLUMEN/UNIDAD). */
+function measureTypeOf(item: { measureType?: MeasureType; unit?: string }): MeasureType {
+  return item.measureType ?? inferMeasureType(item.unit);
+}
+
+/** Existencia disponible expresada en unidad mínima (g, ml o unidades). */
+function availableBaseOf(item: { stockBase?: number; stock: number; measureType?: MeasureType; unit?: string }): number {
+  if (item.stockBase !== undefined && item.stockBase !== null && Number.isFinite(Number(item.stockBase))) {
+    return Math.max(0, Math.round(Number(item.stockBase)));
+  }
+  return Math.max(0, toBaseUnits(Number(item.stock) || 0, measureTypeOf(item)));
 }
 
 async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> {
@@ -212,6 +240,9 @@ export function Sales() {
     availableStock: 0,
     message: ''
   });
+
+  // Modal de cantidad exacta para productos fraccionados (kg/g, L/ml)
+  const [quantityModalSku, setQuantityModalSku] = useState<string | null>(null);
 
   // Free item creation modal
   const [isFreeItemOpen, setIsFreeItemOpen] = useState(false);
@@ -540,6 +571,13 @@ export function Sales() {
         priceWholesaleUSD: Number(p.price_wholesale_usd) || 0,
         priceCustomUSD: Number(p.price_custom_usd) || 0,
         stock: Number(p.stock) || 0,
+        stockBase:
+          p.stock_base === undefined || p.stock_base === null
+            ? undefined
+            : Number(p.stock_base) || 0,
+        measureType: p.measure_type
+          ? normalizeMeasureType(p.measure_type)
+          : inferMeasureType(p.unit),
         image: p.image_url,
         unit: p.unit || 'Unidad'
       })));
@@ -683,6 +721,8 @@ export function Sales() {
           priceMode: 'menor',
           quantity: 1,
           stock: product.stock,
+          stockBase: product.stockBase,
+          measureType: product.measureType,
           unit: product.unit
         }
       ];
@@ -724,6 +764,27 @@ export function Sales() {
         })
         .filter(item => (Number(item.quantity) || 0) > 0)
     );
+  };
+
+  /**
+   * Aplica la cantidad exacta elegida en el modal de fraccionados.
+   * La base viene en unidad mínima (g/ml) y la línea guarda la unidad mayor.
+   */
+  const applyExactQuantity = (sku: string, base: number) => {
+    setCart(prev =>
+      prev.map(item => {
+        if (item.sku !== sku) return item;
+        const type = measureTypeOf(item);
+        const available = availableBaseOf(item);
+        const clamped = Math.min(Math.max(1, Math.round(base)), available);
+        if (clamped < 1) {
+          return item;
+        }
+        const quantity = type === 'UNIDAD' ? clamped : fromBaseUnits(clamped, type);
+        return { ...item, quantity };
+      })
+    );
+    setQuantityModalSku(null);
   };
 
   const setManualQuantity = (sku: string, rawVal: string) => {
@@ -1248,14 +1309,22 @@ export function Sales() {
 
       // 1. Record Sale in Supabase live database
       const saleItemsPayload = cart.map(item => {
-        const q = Math.max(1, Number(item.quantity) || 1);
+        const type = measureTypeOf(item);
+        const rawQuantity = Number(item.quantity) || 0;
+        // La cantidad mínima se envía aparte para descontar gramos/ml exactos.
+        const quantity = type === 'UNIDAD'
+          ? Math.max(1, Math.round(rawQuantity))
+          : Math.max(0.001, Math.round(rawQuantity * 1000) / 1000);
+        const quantityBase = Math.max(1, toBaseUnits(quantity, type));
+        const lineTotal = Math.round(item.priceUSD * quantity * 100) / 100;
         return {
           sku: item.sku,
           name: item.name,
-          quantity: q,
+          quantity,
+          quantity_base: quantityBase,
           unit_price_usd: item.priceUSD,
-          total_usd: item.priceUSD * q,
-          total_ves: convertUSDtoVES(item.priceUSD * q, activeRate),
+          total_usd: lineTotal,
+          total_ves: convertUSDtoVES(lineTotal, activeRate),
           sale_id: ''
         };
       });
@@ -1548,6 +1617,11 @@ export function Sales() {
       : (!isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
           ? (hasRotationData ? sortedByRotation.slice(0, 20) : shuffle(filteredProducts).slice(0, 20))
           : filteredProducts);
+
+  // Línea del carrito que tiene abierto el modal de cantidad exacta.
+  const quantityModalItem = quantityModalSku
+    ? cart.find(item => item.sku === quantityModalSku) || null
+    : null;
 
   // Datos del comprobante para las tres opciones de impresión (Carta/80/58 mm),
   // con QR verificable y sello de integridad encadenado.
@@ -2012,6 +2086,39 @@ export function Sales() {
                           <span className="muted small pos-cart-item-unit" style={{ fontSize: 11, fontWeight: 600, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
                             ${item.priceUSD.toFixed(2)} c/u · Disp: {isFreeItem(item) ? 'Libre' : item.stock}
                           </span>
+
+                          {/* Productos fraccionados: cantidad exacta en kg/g o L/ml */}
+                          {!isFreeItem(item) && measureTypeOf(item) !== 'UNIDAD' && (
+                            <button
+                              type="button"
+                              className="pos-cart-measure-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setQuantityModalSku(item.sku);
+                              }}
+                              title="Elegir la cantidad exacta en peso o volumen"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                marginTop: 5,
+                                padding: '2px 7px',
+                                borderRadius: 6,
+                                border: '1px solid #ddd6fe',
+                                background: '#f5f3ff',
+                                color: '#6d28d9',
+                                fontSize: 10.5,
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                minHeight: 22,
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            >
+                              {formatBaseQuantity(toBaseUnits(itemQty, measureTypeOf(item)), measureTypeOf(item))}
+                              <span aria-hidden="true">·</span>
+                              {measureTypeOf(item) === 'PESO' ? 'Ajustar kg/g' : 'Ajustar L/ml'}
+                            </button>
+                          )}
 
                           {/* Tipo de precio: por menor, al mayor o personalizado editable */}
                           <div className="pos-price-modes" style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
@@ -4496,6 +4603,26 @@ export function Sales() {
           </div>
         </div>
       )}
+
+      {/* Cantidad exacta para productos fraccionados (kg/g · L/ml) */}
+      <QuantityModal
+        isOpen={quantityModalItem !== null}
+        productName={quantityModalItem?.name || ''}
+        sku={quantityModalItem?.sku}
+        measureType={quantityModalItem ? measureTypeOf(quantityModalItem) : 'UNIDAD'}
+        unitPriceUSD={Number(quantityModalItem?.priceUSD) || 0}
+        exchangeRate={activeRate}
+        availableBase={quantityModalItem ? availableBaseOf(quantityModalItem) : 0}
+        initialBase={
+          quantityModalItem
+            ? toBaseUnits(Number(quantityModalItem.quantity) || 0, measureTypeOf(quantityModalItem))
+            : 0
+        }
+        onClose={() => setQuantityModalSku(null)}
+        onConfirm={(base) => {
+          if (quantityModalItem) applyExactQuantity(quantityModalItem.sku, base);
+        }}
+      />
 
       {/* Confirmación: guardar en la base de clientes a una persona
           encontrada por cédula que aún no está registrada */}

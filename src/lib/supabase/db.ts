@@ -75,6 +75,13 @@ export interface DbProduct {
   stock: number;
   min_stock: number;
   unit: string;
+  /** Tipo de medida fraccionada (migración 0048). */
+  measure_type?: 'UNIDAD' | 'PESO' | 'VOLUMEN' | string | null;
+  /** Unidades mínimas por unidad mayor (1000 en kg/L, 1 en unidad). */
+  base_per_unit?: number | null;
+  /** Stock en unidad mínima entera (g, ml o unidades). */
+  stock_base?: number | null;
+  min_stock_base?: number | null;
   image_url?: string;
   status: string;
   created_at?: string;
@@ -156,6 +163,8 @@ export interface DbSaleItem {
   sku: string;
   name: string;
   quantity: number;
+  /** Cantidad exacta en unidad mínima (g, ml o unidades); migración 0048. */
+  quantity_base?: number | null;
   unit_price_usd: number;
   total_usd: number;
   total_ves: number;

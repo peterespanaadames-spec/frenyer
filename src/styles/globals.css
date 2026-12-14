@@ -706,6 +706,149 @@ button:active:not(:disabled) {
   background: var(--brand-accent);
 }
 
+/* Modal de cantidad fraccionada (POS: kg/g y L/ml) */
+.quantity-modal {
+  width: min(100%, 440px);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.quantity-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quantity-modal__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quantity-modal__icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #f5f3ff;
+  color: var(--brand-500);
+  border: 1px solid #e9e4ff;
+  flex-shrink: 0;
+}
+
+.quantity-modal__heading h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.quantity-modal__heading p {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+
+.quantity-modal__close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.quantity-modal__close:hover {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.quantity-modal__units {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.quantity-modal__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.quantity-modal__summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quantity-modal__summary b {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.quantity-modal__totals {
+  text-align: right;
+}
+
+.quantity-modal__stock {
+  margin: 0;
+}
+
+.quantity-modal__error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.quantity-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .quantity-modal {
+    padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .quantity-modal__actions {
+    flex-direction: column-reverse;
+  }
+
+  .quantity-modal__actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .quantity-modal__units {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Tabs */
 .config-tabs, .tab-container {
   display: inline-flex;

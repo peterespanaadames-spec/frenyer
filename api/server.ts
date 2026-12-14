@@ -7718,6 +7718,69 @@ const isValidUuid = (val?: string | null): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
 // ---------------------------------------------------------------------------
+// Unidades fraccionadas (migración 0048): gramos, mililitros o unidades.
+// Si la base todavía no tiene las columnas nuevas, el servidor sigue usando
+// las columnas numéricas históricas sin romper la venta.
+// ---------------------------------------------------------------------------
+type MeasureType = 'UNIDAD' | 'PESO' | 'VOLUMEN';
+
+const MEASURE_BASE_PER_UNIT: Record<MeasureType, number> = {
+  UNIDAD: 1,
+  PESO: 1000,
+  VOLUMEN: 1000
+};
+
+function resolveMeasureType(measureType?: any, unit?: any): MeasureType {
+  const raw = String(measureType || '').trim().toUpperCase();
+  if (raw === 'PESO' || raw === 'VOLUMEN' || raw === 'UNIDAD') return raw as MeasureType;
+  const normalized = String(unit || '').trim().toLowerCase();
+  if (['kg', 'kilo', 'kilos', 'kilogramo', 'kilogramos', 'g', 'gr', 'gramo', 'gramos'].includes(normalized)) {
+    return 'PESO';
+  }
+  if (['l', 'lt', 'litro', 'litros', 'ml', 'mililitro', 'mililitros'].includes(normalized)) {
+    return 'VOLUMEN';
+  }
+  return 'UNIDAD';
+}
+
+function basePerUnitOf(product: any): number {
+  const per = Number(product?.base_per_unit);
+  if (Number.isFinite(per) && per > 0) return per;
+  return MEASURE_BASE_PER_UNIT[resolveMeasureType(product?.measure_type, product?.unit)];
+}
+
+/** Convierte la cantidad escrita (1,25 kg) a la unidad mínima entera (1250 g). */
+function toBaseQuantity(product: any, quantity: number): number {
+  const value = Number(quantity) || 0;
+  return Math.max(0, Math.round(value * basePerUnitOf(product)));
+}
+
+/** Respeta la cantidad mínima que envió el POS; si no viene, la calcula. */
+function resolveBaseQuantity(item: any, product: any, quantity: number): number {
+  const declared = Number(item?.quantity_base);
+  if (Number.isFinite(declared) && declared > 0) return Math.round(declared);
+  return toBaseQuantity(product, quantity);
+}
+
+function formatBaseQuantity(value: number, type: MeasureType): string {
+  const rounded = Math.round(Number(value) || 0);
+  const sign = rounded < 0 ? '-' : '';
+  const absolute = Math.abs(rounded);
+  if (type === 'UNIDAD') {
+    return `${sign}${absolute} ${absolute === 1 ? 'unidad' : 'unidades'}`;
+  }
+  const major = Math.floor(absolute / 1000);
+  const minor = absolute % 1000;
+  const majorUnit = type === 'PESO' ? 'kg' : 'L';
+  const minorUnit = type === 'PESO' ? 'g' : 'ml';
+  const parts: string[] = [];
+  if (major > 0) parts.push(`${major} ${majorUnit}`);
+  if (minor > 0) parts.push(`${minor} ${minorUnit}`);
+  return `${sign}${parts.length > 0 ? parts.join(' ') : `0 ${minorUnit}`}`;
+}
+
+
+// ---------------------------------------------------------------------------
 // Integridad encadenada de comprobantes (migración 0042).
 // El sello se calcula SOLO en el servidor: el cliente nunca decide el hash.
 // ---------------------------------------------------------------------------
@@ -7836,24 +7899,50 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     // 1. Validación de stock disponible (no se permiten ventas en negativo)
     const skus = Array.from(new Set(itemInputs.map((it: any) => it.sku).filter(Boolean))) as string[];
     const productRows: any[] = [];
+    const productBySku = new Map<string, any>();
     if (skus.length > 0) {
       const skuFilter = skus.map(s => `"${String(s).replace(/"/g, '')}"`).join(',');
-      const stockRes = await authenticatedSupabaseRestRequest(res, `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&sku=in.(${skuFilter})`);
+      // Se piden las columnas nuevas de la migración 0048; si aún no está
+      // aplicada, se reintenta con el esquema histórico.
+      const stockColumns = 'id,sku,name,stock,stock_base,measure_type,base_per_unit,unit,branch_id,cost_usd,price_usd';
+      let stockRes = await authenticatedSupabaseRestRequest(res, `products?select=${stockColumns}&sku=in.(${skuFilter})`);
+      if (
+        stockRes.error &&
+        /column|stock_base|measure_type|base_per_unit|does not exist|schema cache/i.test(String(stockRes.error))
+      ) {
+        stockRes = await authenticatedSupabaseRestRequest(
+          res,
+          `products?select=id,sku,name,stock,unit,branch_id,cost_usd,price_usd&sku=in.(${skuFilter})`
+        );
+      }
       if (stockRes.error) {
         warnings.push(`stock: no se pudo validar existencia (${stockRes.error})`);
       } else if (Array.isArray(stockRes.data)) {
         productRows.push(...stockRes.data);
+        for (const row of stockRes.data) {
+          if (row?.sku) productBySku.set(String(row.sku), row);
+        }
       }
 
       for (const it of itemInputs) {
         const sku = it.sku;
         if (!sku) continue;
-        const qty = Number(it.quantity) || 1;
-        const product = productRows.find((p: any) => p.sku === sku);
-        if (product && (Number(product.stock) || 0) < qty) {
+        const qty = Number(it.quantity) || 0;
+        const product =
+          productBySku.get(String(sku)) || productRows.find((p: any) => p.sku === sku);
+        if (!product) continue;
+
+        const measureType = resolveMeasureType(product.measure_type, product.unit);
+        const hasBaseStock = product.stock_base !== undefined && product.stock_base !== null;
+        const availableBase = hasBaseStock
+          ? Math.max(0, Math.round(Number(product.stock_base) || 0))
+          : toBaseQuantity(product, Number(product.stock) || 0);
+        const requiredBase = resolveBaseQuantity(it, product, qty);
+
+        if (availableBase < requiredBase) {
           return res.status(400).json({
             success: false,
-            error: `Stock insuficiente para "${product.name}" (SKU: ${sku}). Disponible: ${Number(product.stock) || 0}, Cantidad solicitada: ${qty}. El sistema no permite ventas sin stock o en negativo.`
+            error: `Stock insuficiente para "${product.name}" (SKU: ${sku}). Disponible: ${formatBaseQuantity(availableBase, measureType)}, solicitado: ${formatBaseQuantity(requiredBase, measureType)}. El sistema no permite ventas sin stock o en negativo.`
           });
         }
       }
@@ -8043,17 +8132,37 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
 
     // 3. Ítems vendidos
     if (itemInputs.length > 0) {
-      const itemsPayload = itemInputs.map((it: any) => ({
-        sale_id: saleId,
-        product_id: it.product_id && isValidUuid(it.product_id) ? it.product_id : null,
-        sku: it.sku,
-        name: it.name,
-        quantity: it.quantity || 1,
-        unit_price_usd: roundMoney(it.unit_price_usd),
-        total_usd: roundMoney(it.total_usd),
-        total_ves: roundMoney(it.total_ves)
-      }));
-      const itemsIns = await authenticatedSupabaseRestRequest(res, 'sale_items', { method: 'POST', body: itemsPayload });
+      const itemsPayload = itemInputs.map((it: any) => {
+        const product = productBySku.get(String(it.sku)) || null;
+        const qty = Number(it.quantity) || 0;
+        const declaredBase = Number(it.quantity_base);
+        const quantityBase = product
+          ? resolveBaseQuantity(it, product, qty)
+          : Number.isFinite(declaredBase) && declaredBase > 0
+            ? Math.round(declaredBase)
+            : null;
+        return {
+          sale_id: saleId,
+          product_id: it.product_id && isValidUuid(it.product_id) ? it.product_id : null,
+          sku: it.sku,
+          name: it.name,
+          quantity: qty,
+          quantity_base: quantityBase,
+          unit_price_usd: roundMoney(it.unit_price_usd),
+          total_usd: roundMoney(it.total_usd),
+          total_ves: roundMoney(it.total_ves)
+        };
+      });
+      let itemsIns = await authenticatedSupabaseRestRequest(res, 'sale_items', { method: 'POST', body: itemsPayload });
+      if (itemsIns.error && /column|quantity_base|does not exist|schema cache/i.test(String(itemsIns.error))) {
+        // La migración 0048 aún no está aplicada: se guarda sin cantidad base.
+        const legacyItems = itemsPayload.map((row) => {
+          const copy: Record<string, any> = { ...row };
+          delete copy.quantity_base;
+          return copy;
+        });
+        itemsIns = await authenticatedSupabaseRestRequest(res, 'sale_items', { method: 'POST', body: legacyItems });
+      }
       if (itemsIns.error) {
         warnings.push(`La venta se creó, pero no se guardaron sus productos: ${itemsIns.error}`);
       }
@@ -8081,21 +8190,28 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     for (const item of itemInputs) {
       const sku = item.sku;
       if (!sku) continue;
-      const qtySold = Number(item.quantity) || 1;
+      const qtySold = Number(item.quantity) || 0;
 
-      let currentProd = productRows.find((p: any) => p.sku === sku) || null;
+      let currentProd =
+        productBySku.get(String(sku)) || productRows.find((p: any) => p.sku === sku) || null;
       if (!currentProd) {
         const single = await authenticatedSupabaseRestRequest(res, `products?select=*&sku=eq.${encodeURIComponent(sku)}&limit=1`);
         currentProd = single.error || !Array.isArray(single.data) ? null : single.data[0];
       }
       if (!currentProd) continue;
 
+      const hasBaseStock = currentProd.stock_base !== undefined && currentProd.stock_base !== null;
       const prevStock = Number(currentProd.stock) || 0;
-      const nextStock = Math.max(0, prevStock - qtySold);
+      const prevStockBase = hasBaseStock
+        ? Math.max(0, Math.round(Number(currentProd.stock_base) || 0))
+        : toBaseQuantity(currentProd, prevStock);
+      const qtyBaseSold = resolveBaseQuantity(item, currentProd, qtySold);
+      const nextStock = Math.max(0, Math.round((prevStock - qtySold) * 10000) / 10000);
+      const nextStockBase = Math.max(0, prevStockBase - qtyBaseSold);
 
       const stockUpd = await authenticatedSupabaseRestRequest(res, `products?sku=eq.${encodeURIComponent(sku)}`, {
         method: 'PATCH',
-        body: { stock: nextStock }
+        body: hasBaseStock ? { stock: nextStock, stock_base: nextStockBase } : { stock: nextStock }
       });
       if (stockUpd.error) {
         warnings.push(`No se descontó el stock de ${sku}: ${stockUpd.error}`);
@@ -8105,31 +8221,55 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
         const itemTotalUsd = roundMoney(item.total_usd) || roundMoney(qtySold * (Number(item.unit_price_usd) || 0));
         const itemTotalVes = roundMoney(item.total_ves) || roundMoney(itemTotalUsd * cleanSale.exchange_rate);
 
-        await authenticatedSupabaseRestRequest(res, 'inventory_movements', {
+        const movementBody: Record<string, any> = {
+          branch_id: currentProd.branch_id && isValidUuid(currentProd.branch_id) ? currentProd.branch_id : cleanSale.branch_id,
+          product_id: currentProd.id || (item.product_id && isValidUuid(item.product_id) ? item.product_id : null),
+          sku: item.sku,
+          product_name: item.name || currentProd.name,
+          movement_type: 'VENTA',
+          doc_type: cleanSale.doc_type,
+          doc_number: cleanSale.doc_number,
+          entity_type: 'CLIENTE',
+          entity_name: cleanSale.customer_id ? 'Cliente' : 'Cliente Mostrador',
+          quantity: -Math.abs(qtySold),
+          unit_cost_usd: roundMoney(currentProd.cost_usd),
+          unit_price_usd: roundMoney(item.unit_price_usd) || roundMoney(currentProd.price_usd),
+          exchange_rate: cleanSale.exchange_rate,
+          total_usd: itemTotalUsd,
+          total_ves: itemTotalVes,
+          previous_stock: prevStock,
+          new_stock: nextStock,
+          reason: `Venta POS (${cleanSale.doc_type})`,
+          notes: cleanSale.notes,
+          created_at: cleanSale.created_at
+        };
+        if (hasBaseStock) {
+          movementBody.quantity_base = -Math.abs(qtyBaseSold);
+          movementBody.previous_stock_base = prevStockBase;
+          movementBody.new_stock_base = nextStockBase;
+        }
+
+        let movementRes = await authenticatedSupabaseRestRequest(res, 'inventory_movements', {
           method: 'POST',
-          body: [{
-            branch_id: currentProd.branch_id && isValidUuid(currentProd.branch_id) ? currentProd.branch_id : cleanSale.branch_id,
-            product_id: currentProd.id || (item.product_id && isValidUuid(item.product_id) ? item.product_id : null),
-            sku: item.sku,
-            product_name: item.name || currentProd.name,
-            movement_type: 'VENTA',
-            doc_type: cleanSale.doc_type,
-            doc_number: cleanSale.doc_number,
-            entity_type: 'CLIENTE',
-            entity_name: cleanSale.customer_id ? 'Cliente' : 'Cliente Mostrador',
-            quantity: -Math.abs(qtySold),
-            unit_cost_usd: roundMoney(currentProd.cost_usd),
-            unit_price_usd: roundMoney(item.unit_price_usd) || roundMoney(currentProd.price_usd),
-            exchange_rate: cleanSale.exchange_rate,
-            total_usd: itemTotalUsd,
-            total_ves: itemTotalVes,
-            previous_stock: prevStock,
-            new_stock: nextStock,
-            reason: `Venta POS (${cleanSale.doc_type})`,
-            notes: cleanSale.notes,
-            created_at: cleanSale.created_at
-          }]
+          body: [movementBody]
         });
+        if (
+          movementRes.error &&
+          /column|quantity_base|stock_base|does not exist|schema cache/i.test(String(movementRes.error))
+        ) {
+          // Compatibilidad si la migración 0048 aún no está aplicada.
+          const legacyBody = { ...movementBody };
+          delete legacyBody.quantity_base;
+          delete legacyBody.previous_stock_base;
+          delete legacyBody.new_stock_base;
+          movementRes = await authenticatedSupabaseRestRequest(res, 'inventory_movements', {
+            method: 'POST',
+            body: [legacyBody]
+          });
+        }
+        if (movementRes.error) {
+          warnings.push(`Aviso registrando el movimiento de inventario para ${sku}: ${movementRes.error}`);
+        }
       } catch (err: any) {
         warnings.push(`Aviso registrando el movimiento de inventario para ${sku}: ${err?.message || 'error'}`);
       }
