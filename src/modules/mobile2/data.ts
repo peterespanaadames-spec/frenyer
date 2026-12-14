@@ -253,18 +253,21 @@ export interface SaleLineInput {
   unitPriceUsd: number;
 }
 
+export interface QuickSalePayment {
+  method: string;
+  amountUsd: number;
+  /** Moneda en la que pagó el cliente: en bolívares no se trata como dólares. */
+  currency?: 'USD' | 'VES';
+  bankAccountId?: string | null;
+}
+
 export interface QuickSaleInput {
   lines: SaleLineInput[];
   rate: number;
   paymentType: 'CONTADO' | 'CREDITO';
   customerId?: string | null;
-  payment?: {
-    method: string;
-    amountUsd: number;
-    /** Moneda en la que pagó el cliente: en bolívares no se trata como dólares. */
-    currency?: 'USD' | 'VES';
-    bankAccountId?: string | null;
-  } | null;
+  /** Uno o varios pagos simultáneos (efectivo, dólares, cuentas). */
+  payments?: QuickSalePayment[] | null;
 }
 
 export interface QuickSaleResult {
@@ -303,23 +306,16 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     };
   });
 
-  const paidUsd = input.payment ? roundMoney(input.payment.amountUsd) : 0;
-  // Si el cliente paga en bolívares, la tesorería debe recibir bolívares.
-  // Antes se enviaba el monto en dólares y la cuenta en Bs lo sumaba como USD.
-  const paymentCurrency: 'USD' | 'VES' = input.payment?.currency === 'VES' ? 'VES' : 'USD';
-  const treasuryAmount = paymentCurrency === 'VES' ? roundMoney(paidUsd * rate) : paidUsd;
-  const payments =
-    input.payment && paidUsd > 0
-      ? [
-          {
-            method: input.payment.method,
-            amount_usd: paidUsd,
-            amount_ves: roundMoney(paidUsd * rate),
-            exchange_rate: rate,
-            bank_account_id: input.payment.bankAccountId || null
-          }
-        ]
-      : [];
+  const paymentInputs = (input.payments || []).filter(
+    (payment) => roundMoney(payment.amountUsd) > 0
+  );
+  const payments = paymentInputs.map((payment) => ({
+    method: payment.method,
+    amount_usd: roundMoney(payment.amountUsd),
+    amount_ves: roundMoney(payment.amountUsd * rate),
+    exchange_rate: rate,
+    bank_account_id: payment.bankAccountId || null
+  }));
 
   const sale = {
     doc_type: 'FACTURA',
@@ -350,16 +346,19 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
       return { success: false, error: json?.error || 'No se pudo registrar la venta.' };
     }
 
-    // Tesorería: el abono a la cuenta y su movimiento bancario los registra el
-    // cliente, igual que en el POS actual.
+    // Tesorería: un movimiento por cada forma de pago, en su propia moneda.
+    // Si el cliente paga en bolívares, la cuenta recibe bolívares, no dólares.
     let warning: string | undefined;
-    if (payments.length > 0) {
+    for (const payment of paymentInputs) {
+      const paymentCurrency: 'USD' | 'VES' = payment.currency === 'VES' ? 'VES' : 'USD';
+      const paidUsd = roundMoney(payment.amountUsd);
+      const treasuryAmount = paymentCurrency === 'VES' ? roundMoney(paidUsd * rate) : paidUsd;
       try {
         const movement = await authenticatedFetch('/api/bank-movements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            bank_account_id: input.payment?.bankAccountId || null,
+            bank_account_id: payment.bankAccountId || null,
             type: 'ENTRADA',
             concept: `Venta Móvil 2 - ${docNumber}`,
             reference: docNumber,
@@ -372,10 +371,11 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
         });
         const movementJson = await movement.json().catch(() => null);
         if (!movement.ok || !movementJson?.success) {
-          warning = movementJson?.error || 'La venta quedó registrada, pero el ingreso no llegó a tesorería.';
+          warning =
+            movementJson?.error || 'La venta quedó registrada, pero un ingreso no llegó a tesorería.';
         }
       } catch {
-        warning = 'La venta quedó registrada, pero el ingreso no llegó a tesorería.';
+        warning = 'La venta quedó registrada, pero un ingreso no llegó a tesorería.';
       }
     }
 

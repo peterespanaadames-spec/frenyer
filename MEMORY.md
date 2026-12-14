@@ -245,10 +245,17 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 
 ## Estado (2026-12-14, cobro de Móvil 2 en bolívares)
 - **Formas de pago** (`src/modules/mobile2/pages/Sell.tsx`): «¿Cómo paga?» ofrece **Efectivo Bs**, **Efectivo $** y una **cuenta bancaria** (si hay más de una, un `select` «Cuenta del pago» elige cuál). Son las tres opciones del diseño y no se tocó ninguna ruta ni pantalla de escritorio.
-- **Monto automático**: el monto recibido se completa solo en la moneda elegida (Bs = total × tasa; $ = total USD) y se recalcula al cambiar cantidades dentro del cobro. Tocar el monto o «Escribir otro monto» lo vuelve manual («Usar el total exacto» lo restaura). Si falta dinero, la fila dice «Falta …», el botón avisa «Lo recibido es menor que el total a cobrar» y no registra la venta.
+- **Monto automático**: el monto recibido se completa solo en la moneda elegida (Bs = total × tasa; $ = total USD) y se recalcula al cambiar cantidades dentro del cobro. Tocar el monto lo vuelve manual («Usar lo que falta» lo restaura). Si falta dinero, la fila dice «Falta …», el botón avisa y no registra la venta.
 - **Corrección bimonetaria**: `createQuickSale` recibe `payment.currency` y el movimiento de `/api/bank-movements` va con `currency: 'VES'` y el `amount` **en bolívares** cuando se cobra en Bs. Antes enviaba el monto en dólares y la cuenta en Bs lo sumaba como si fueran USD. La tabla `payments` sigue guardando `amount_usd` y `amount_ves` normalizados.
 - **Limpieza tras facturar**: al emitir la factura se cierran la hoja de cobro, el carrito, la búsqueda y los datos del pago, y la pantalla vuelve arriba.
 - **Verificación**: build OK, lint limpio, 27/27 tests; arnés temporal con API simulada a 320 y 430 px: sin desbordes, objetivos ≥ 28 px; Efectivo Bs envía `currency: 'VES'` con `amount: 62.88` (no 1.20), Zelle envía USD con su cuenta; tras cobrar quedan 0 filas y la búsqueda vacía. Arnés eliminado.
+
+## Estado (2026-12-14, pagos simultáneos en el cobro de Móvil 2)
+- **Varios métodos a la vez** (`src/modules/mobile2/pages/Sell.tsx`): se elige un método (Efectivo Bs, Efectivo $ o cuenta bancaria), el monto se completa solo con **lo que falta** en esa moneda y «+ Agregar pago» lo fija como línea. El siguiente método vuelve a autocompletarse hasta cubrir el total; cada pago se quita con la papelera.
+- **Reparto y vuelto**: `allocatePayments()` cubre el total en orden; lo que sobra en un pago se muestra como «Vuelto» en su moneda y a la venta/tesorería solo entra lo aplicado.
+- **Monto manual**: escribir en el campo lo vuelve manual y ofrece «Usar lo que falta»; «Pagado» y «Falta» cuentan solo los pagos agregados y una ayuda dice si con el monto escrito se completa (y el vuelto) o cuánto falta.
+- **Envío**: `QuickSaleInput.payments[]` (`QuickSalePayment`); la tabla `payments` guarda un registro por pago y se envía **un `/api/bank-movements` por pago** con su `currency` (VES/USD) y su cuenta. Si no se agrega nada y el monto escrito cubre el total, se cobra directo en un toque.
+- **Verificación**: build OK, lint limpio, 27/27 tests; arnés temporal a 320/390/430 px: venta Bs 20 + $ 0,82 y Bs 60 + Zelle 1,85 con vuelto 0,50; sin desbordes ni objetivos < 28 px, movimientos con la moneda correcta, y pantalla limpia tras facturar. Arnés eliminado.
 
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
