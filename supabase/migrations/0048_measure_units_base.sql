@@ -93,14 +93,24 @@ set min_stock_base = round(min_stock * base_per_unit)::bigint
 where min_stock_base = 0 and min_stock <> 0;
 
 -- Cantidades históricas vendidas, tomando el tipo del producto por SKU.
+-- Nota: la tabla destino de un UPDATE no puede citarse en el ON del FROM;
+-- por eso el tipo se resuelve en una subconsulta correlacionada.
 update public.sale_items si
-set quantity_base = round(si.quantity * greatest(p.base_per_unit, 1))::bigint
-from public.sales s
-join public.products p
-  on p.sku = si.sku
- and p.organization_id = s.organization_id
-where si.sale_id = s.id
-  and si.quantity_base is null;
+set quantity_base = round(
+  si.quantity * greatest(
+    coalesce((
+      select p.base_per_unit
+      from public.sales s
+      join public.products p
+        on p.sku = si.sku
+       and p.organization_id = s.organization_id
+      where s.id = si.sale_id
+      limit 1
+    ), 1),
+    1
+  )
+)::bigint
+where si.quantity_base is null;
 
 update public.sale_items
 set quantity_base = round(quantity)::bigint
