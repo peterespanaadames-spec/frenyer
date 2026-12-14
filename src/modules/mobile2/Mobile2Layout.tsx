@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, House, ShoppingCart, Store } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
+import { isMobileViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
 import './mobile2.css';
@@ -13,8 +14,36 @@ interface NavItem {
   isActive: (pathname: string) => boolean;
 }
 
-/** Envoltura de la ruta: exige sesión interna, igual que el panel. */
+/** Sigue el ancho de la ventana para apagar Móvil 2 al pasar de 767 px. */
+function usePhoneViewport(): boolean {
+  const [isPhone, setIsPhone] = useState(() => isMobileViewport());
+
+  useEffect(() => {
+    let query: MediaQueryList | null = null;
+    try {
+      query = window.matchMedia('(max-width: 767px)');
+    } catch {
+      query = null;
+    }
+    if (!query) return;
+    const sync = () => setIsPhone(query!.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query!.removeEventListener('change', sync);
+  }, []);
+
+  return isPhone;
+}
+
+/**
+ * Envoltura de la ruta: solo se activa en pantallas de hasta 767 px y exige
+ * sesión interna, igual que el panel. En escritorio devuelve al panel normal.
+ */
 export function Mobile2Shell() {
+  const isPhone = usePhoneViewport();
+  if (!isPhone) {
+    return <Navigate to="/dashboard" replace />;
+  }
   return (
     <ProtectedRoute>
       <Mobile2Layout />
@@ -90,7 +119,7 @@ export function Mobile2Layout() {
           <span className="m2-topbar__label">Tasa del día</span>
           <p className="m2-topbar__value">{formatBs(rate)}</p>
         </div>
-        <button type="button" className="m2-btn" onClick={openRateSheet}>
+        <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
           Cambiar tasa
         </button>
       </header>

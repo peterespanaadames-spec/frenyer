@@ -63,8 +63,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 10px;
+  padding: 9px 16px;
   background: var(--m2-card);
   border-bottom: 2px solid var(--m2-line);
 }
@@ -72,7 +72,7 @@
 .m2-topbar__label {
   display: block;
   font-family: var(--m2-font);
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -81,12 +81,21 @@
 
 .m2-topbar__value {
   font-family: var(--m2-font);
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   color: var(--m2-ink);
+}
+
+.m2-topbar .m2-btn {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 /* -------------------------------- Main ----------------------------------- */
@@ -1087,11 +1096,17 @@
   }
 
   .m2-topbar {
-    padding: 10px 12px;
+    padding: 8px 12px;
   }
 
   .m2-topbar__value {
-    font-size: 22px;
+    font-size: 17px;
+  }
+
+  .m2-topbar .m2-btn {
+    min-height: 36px;
+    padding: 0 9px;
+    font-size: 11px;
   }
 
   .m2-action {
