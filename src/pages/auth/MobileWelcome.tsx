@@ -9,7 +9,7 @@ interface MobileWelcomeProps {
 
 /**
  * Marca de La Ñapa mientras no exista la ilustración.
- * En cuanto `public/la-napa-login.png` esté disponible, se muestra la imagen.
+ * En cuanto `public/imagensystem/la-napa-login.png` esté disponible, se muestra la imagen.
  */
 function NapaMark() {
   return (
@@ -51,24 +51,28 @@ function NapaMark() {
  * conserva su diseño actual.
  */
 export function MobileWelcome({ onStart, onLogin }: MobileWelcomeProps) {
-  const [heroFailed, setHeroFailed] = useState(false);
+  const [heroState, setHeroState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   return (
     <div className="mw-screen">
       <div className="mw-hero">
-        {heroFailed ? (
+        {heroState === 'failed' ? (
           <NapaMark />
         ) : (
           <img
             className="mw-hero__image"
-            src="/la-napa-login.png"
+            src="/imagensystem/la-napa-login.png"
             alt="Mascota de La Ñapa"
-            onError={() => setHeroFailed(true)}
+            fetchPriority="high"
+            decoding="async"
+            onLoad={() => setHeroState('ready')}
+            onError={() => setHeroState('failed')}
           />
         )}
       </div>
 
-      <h1 className="mw-wordmark">LA ÑAPA</h1>
+      {/* La ilustración ya trae el rótulo; si falta, se escribe aquí. */}
+      {heroState === 'failed' ? <h1 className="mw-wordmark">LA ÑAPA</h1> : null}
 
       <div className="mw-actions">
         <button type="button" className="mw-btn mw-btn--dark" onClick={onStart}>
