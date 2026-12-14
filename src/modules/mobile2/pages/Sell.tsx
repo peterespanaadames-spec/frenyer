@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, Search, Trash } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import {
@@ -31,14 +31,49 @@ interface CartLine {
   unit: string;
 }
 
+type PayKey = 'cash-ves' | 'cash-usd' | 'account';
+
+interface PayOption {
+  key: PayKey;
+  method: string;
+  currency: 'USD' | 'VES';
+  bankAccountId: string | null;
+}
+
 const isDecimalUnit = (unit: string) => /kilo|kg|metro|litro|gramo|lb/i.test(unit || '');
 
 const formatQty = (value: number) =>
   Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0$/, '');
 
+/** Lee un monto escrito con coma o punto decimal («1.234,56» o «1234.56»). */
+const parseAmount = (text: string): number => {
+  const cleaned = text.replace(/[^\d.,]/g, '').trim();
+  if (!cleaned) return 0;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  let normalized = cleaned;
+  if (lastComma > -1 && lastDot > -1) {
+    normalized =
+      lastComma > lastDot
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned.replace(/,/g, '');
+  } else if (lastComma > -1) {
+    normalized = cleaned.replace(',', '.');
+  } else if (lastDot > -1 && /^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+    // «1.000» o «1.000.000»: el punto separa miles, no decimales.
+    normalized = cleaned.replace(/\./g, '');
+  }
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : 0;
+};
+
 export function Mobile2Sell() {
   const { message, show } = useToast();
   const rate = getActiveExchangeRate();
+  const safeRate = rate > 0 ? rate : 1;
+
+  const screenRef = useRef<HTMLDivElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
 
   const [products, setProducts] = useState<M2Product[]>([]);
   const [accounts, setAccounts] = useState<M2Account[]>([]);
@@ -51,8 +86,10 @@ export function Mobile2Sell() {
 
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [mode, setMode] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
-  const [accountId, setAccountId] = useState<string>('');
-  const [receivedText, setReceivedText] = useState('');
+  const [payKey, setPayKey] = useState<PayKey>('cash-ves');
+  const [bankId, setBankId] = useState('');
+  const [amountText, setAmountText] = useState('');
+  const [isManualAmount, setIsManualAmount] = useState(false);
   const [customerId, setCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -76,7 +113,7 @@ export function Mobile2Sell() {
       if (accountResult.ok) {
         const list = accountResult.data || [];
         setAccounts(list);
-        if (list.length > 0) setAccountId(list[0].id);
+        if (list.length > 0) setBankId(list[0].id);
       }
       if (customerResult.ok) setCustomers(customerResult.data || []);
       setIsLoading(false);
@@ -104,10 +141,39 @@ export function Mobile2Sell() {
     () => roundMoney(cart.reduce((sum, line) => sum + line.unitPriceUsd * line.quantity, 0)),
     [cart]
   );
+  const totalBs = roundMoney(totalUsd * safeRate);
   const unitsCount = useMemo(
     () => cart.reduce((sum, line) => sum + line.quantity, 0),
     [cart]
   );
+
+  const bankAccount = accounts.find((account) => account.id === bankId) || accounts[0] || null;
+  const activeOption = useMemo<PayOption>(() => {
+    if (payKey === 'account' && bankAccount) {
+      return {
+        key: 'account',
+        method: `${bankAccount.name} (${bankAccount.currency})`,
+        currency: bankAccount.currency,
+        bankAccountId: bankAccount.id
+      };
+    }
+    if (payKey === 'cash-usd') {
+      return { key: 'cash-usd', method: 'Efectivo $', currency: 'USD', bankAccountId: null };
+    }
+    return { key: 'cash-ves', method: 'Efectivo Bs', currency: 'VES', bankAccountId: null };
+  }, [payKey, bankAccount]);
+
+  // Monto que se completa solo, en la moneda del pago elegido.
+  const autoAmount = activeOption.currency === 'VES' ? totalBs : totalUsd;
+  const receivedAmount = isManualAmount ? parseAmount(amountText) : autoAmount;
+  const receivedUsd =
+    activeOption.currency === 'VES'
+      ? roundMoney(receivedAmount / safeRate)
+      : roundMoney(receivedAmount);
+  const changeAmount = roundMoney(receivedAmount - autoAmount);
+  const isShort = changeAmount < -0.005;
+  const amountDisplay = isManualAmount ? amountText : autoAmount.toFixed(2);
+  const currencyTag = activeOption.currency === 'VES' ? 'Bs.' : '$';
 
   const addToCart = (product: M2Product) => {
     if (product.stock <= 0) {
@@ -162,13 +228,27 @@ export function Mobile2Sell() {
     setCart((prev) => prev.filter((line) => line.sku !== sku));
   };
 
+  const choosePay = (key: PayKey) => {
+    setPayKey(key);
+    setIsManualAmount(false);
+    setAmountText('');
+  };
+
+  const chooseManual = () => {
+    setIsManualAmount(true);
+    setAmountText('');
+    window.setTimeout(() => amountRef.current?.focus(), 0);
+  };
+
   const openCheckout = () => {
     if (cart.length === 0) {
       show('Agrega productos antes de cobrar.');
       return;
     }
     setMode('CONTADO');
-    setReceivedText('');
+    setPayKey('cash-ves');
+    setIsManualAmount(false);
+    setAmountText('');
     setCustomerId('');
     setCustomerSearch('');
     setIsCheckoutOpen(true);
@@ -186,18 +266,27 @@ export function Mobile2Sell() {
     return list.slice(0, 40);
   }, [customers, customerSearch]);
 
-  const receivedUsd = useMemo(() => {
-    if (!receivedText.trim()) return totalUsd;
-    const parsed = parseFloat(receivedText.replace(',', '.'));
-    return Number.isFinite(parsed) ? roundMoney(parsed) : totalUsd;
-  }, [receivedText, totalUsd]);
-
-  const changeUsd = roundMoney(receivedUsd - totalUsd);
-  const selectedAccount = accounts.find((account) => account.id === accountId) || null;
   const selectedCustomer = customers.find((customer) => customer.id === customerId) || null;
 
+  const resetSaleForm = () => {
+    setCart([]);
+    setSearch('');
+    setIsCheckoutOpen(false);
+    setMode('CONTADO');
+    setPayKey('cash-ves');
+    setIsManualAmount(false);
+    setAmountText('');
+    setCustomerId('');
+    setCustomerSearch('');
+  };
+
+  const scrollToTop = () => {
+    const scroller = screenRef.current?.parentElement;
+    if (scroller) scroller.scrollTop = 0;
+  };
+
   const confirmSale = async () => {
-    if (mode === 'CONTADO' && receivedText.trim() && receivedUsd + 0.01 < totalUsd) {
+    if (mode === 'CONTADO' && receivedUsd + 0.02 < totalUsd) {
       show('Lo recibido es menor que el total a cobrar.');
       return;
     }
@@ -214,17 +303,16 @@ export function Mobile2Sell() {
         quantity: line.quantity,
         unitPriceUsd: line.unitPriceUsd
       })),
-      rate,
+      rate: safeRate,
       paymentType: mode,
       customerId: mode === 'CREDITO' ? customerId : null,
       payment:
         mode === 'CONTADO'
           ? {
-              method: selectedAccount
-                ? `${selectedAccount.name} (${selectedAccount.currency})`
-                : 'Efectivo',
+              method: activeOption.method,
               amountUsd: totalUsd,
-              bankAccountId: selectedAccount?.id || null
+              currency: activeOption.currency,
+              bankAccountId: activeOption.bankAccountId
             }
           : null
     });
@@ -243,8 +331,8 @@ export function Mobile2Sell() {
           : product;
       })
     );
-    setCart([]);
-    setIsCheckoutOpen(false);
+    resetSaleForm();
+    scrollToTop();
     show(
       mode === 'CREDITO'
         ? `Fiado anotado (${result.docNumber}).`
@@ -256,7 +344,7 @@ export function Mobile2Sell() {
   };
 
   return (
-    <div className="m2-screen">
+    <div className="m2-screen" ref={screenRef}>
       <h1 className="m2-page-title">Venta rápida</h1>
 
       <div className="m2-search">
@@ -386,34 +474,102 @@ export function Mobile2Sell() {
             <>
               <div className="m2-field">
                 <span className="m2-field__label">¿Cómo paga?</span>
-                <div className="m2-chips">
-                  {accounts.length === 0 ? (
-                    <span className="m2-chip is-active">Efectivo</span>
-                  ) : (
-                    accounts.map((account) => (
-                      <button
-                        key={account.id}
-                        type="button"
-                        className={`m2-chip${accountId === account.id ? ' is-active' : ''}`}
-                        onClick={() => setAccountId(account.id)}
-                      >
-                        {account.name}
-                      </button>
-                    ))
-                  )}
+                <div className="m2-paygrid">
+                  <button
+                    type="button"
+                    className={`m2-pay${payKey === 'cash-ves' ? ' is-active' : ''}`}
+                    onClick={() => choosePay('cash-ves')}
+                    aria-pressed={payKey === 'cash-ves'}
+                  >
+                    <span className="m2-pay__label">Efectivo Bs</span>
+                    <span className="m2-pay__amount">{formatBs(totalBs)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`m2-pay${payKey === 'cash-usd' ? ' is-active' : ''}`}
+                    onClick={() => choosePay('cash-usd')}
+                    aria-pressed={payKey === 'cash-usd'}
+                  >
+                    <span className="m2-pay__label">Efectivo $</span>
+                    <span className="m2-pay__amount">{formatUsd(totalUsd)}</span>
+                  </button>
+                  {bankAccount ? (
+                    <button
+                      type="button"
+                      className={`m2-pay${payKey === 'account' ? ' is-active' : ''}`}
+                      onClick={() => choosePay('account')}
+                      aria-pressed={payKey === 'account'}
+                    >
+                      <span className="m2-pay__label">{bankAccount.name}</span>
+                      <span className="m2-pay__amount">
+                        {bankAccount.currency === 'VES' ? formatBs(totalBs) : formatUsd(totalUsd)}
+                      </span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
+              {accounts.length > 1 ? (
+                <label className="m2-field">
+                  <span className="m2-field__label">Cuenta del pago</span>
+                  <select
+                    className="m2-select"
+                    value={bankAccount?.id || ''}
+                    onChange={(event) => {
+                      setBankId(event.target.value);
+                      choosePay('account');
+                    }}
+                  >
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} ({account.currency})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
               <label className="m2-field">
-                <span className="m2-field__label">Recibido (opcional)</span>
-                <input
-                  className="m2-input"
-                  type="text"
-                  inputMode="decimal"
-                  value={receivedText}
-                  onChange={(event) => setReceivedText(event.target.value)}
-                  placeholder={totalUsd.toFixed(2)}
-                />
+                <span className="m2-field__label">
+                  Monto recibido en {activeOption.currency === 'VES' ? 'bolívares' : 'dólares'}
+                </span>
+                <div className="m2-amountfield">
+                  <span className="m2-amountfield__tag">{currencyTag}</span>
+                  <input
+                    ref={amountRef}
+                    type="text"
+                    inputMode="decimal"
+                    value={amountDisplay}
+                    onChange={(event) => {
+                      setIsManualAmount(true);
+                      setAmountText(event.target.value);
+                    }}
+                    onFocus={(event) => event.currentTarget.select()}
+                    placeholder="0,00"
+                    aria-label={`Monto recibido en ${activeOption.currency === 'VES' ? 'bolívares' : 'dólares'}`}
+                  />
+                </div>
+                {isManualAmount ? (
+                  <button
+                    type="button"
+                    className="m2-linkbtn"
+                    onClick={() => {
+                      setIsManualAmount(false);
+                      setAmountText('');
+                    }}
+                  >
+                    Usar el total exacto
+                  </button>
+                ) : (
+                  <>
+                    <span className="m2-meta">
+                      Se completa solo con el total según la forma de pago.
+                    </span>
+                    <button type="button" className="m2-linkbtn" onClick={chooseManual}>
+                      Escribir otro monto
+                    </button>
+                  </>
+                )}
               </label>
 
               <div className="m2-card">
@@ -423,16 +579,16 @@ export function Mobile2Sell() {
                 </div>
                 <div className="m2-inline" style={{ marginTop: 6 }}>
                   <span className="m2-meta">En bolívares</span>
-                  <span className="m2-amount m2-amount--sm">{formatBs(totalUsd * rate)}</span>
+                  <span className="m2-amount m2-amount--sm">{formatBs(totalBs)}</span>
                 </div>
-                {receivedText.trim() ? (
-                  <div className="m2-inline" style={{ marginTop: 6 }}>
-                    <span className="m2-meta">Vuelto</span>
-                    <span className={`m2-amount m2-amount--md ${changeUsd < 0 ? 'm2-tone-down' : ''}`}>
-                      {formatUsd(changeUsd)}
-                    </span>
-                  </div>
-                ) : null}
+                <div className="m2-inline" style={{ marginTop: 6 }}>
+                  <span className="m2-meta">{isShort ? 'Falta' : 'Vuelto'}</span>
+                  <span className={`m2-amount m2-amount--md${isShort ? ' m2-tone-down' : ''}`}>
+                    {activeOption.currency === 'VES'
+                      ? formatBs(Math.abs(changeAmount))
+                      : formatUsd(Math.abs(changeAmount))}
+                  </span>
+                </div>
               </div>
             </>
           ) : (

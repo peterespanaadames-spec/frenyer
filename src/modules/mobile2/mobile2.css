@@ -572,6 +572,116 @@
   color: #ffffff;
 }
 
+/* ---------------------------- Formas de pago ------------------------------ */
+
+.m2-paygrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.m2-pay {
+  min-height: 64px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+  text-align: left;
+  transition: transform 100ms ease-out;
+}
+
+.m2-pay:active {
+  transform: scale(0.97);
+}
+
+.m2-pay__label {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.m2-pay__amount {
+  font-family: var(--m2-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--m2-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.m2-pay.is-active {
+  background: var(--m2-ink);
+  color: #ffffff;
+}
+
+.m2-pay.is-active .m2-pay__amount {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.m2-amountfield {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 14px;
+  border: 2px solid var(--m2-ink);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+}
+
+.m2-amountfield:focus-within {
+  outline: 3px solid var(--m2-yellow);
+  outline-offset: 1px;
+}
+
+.m2-amountfield__tag {
+  flex: 0 0 auto;
+  font-family: var(--m2-font);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--m2-muted);
+}
+
+.m2-amountfield input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--m2-ink);
+  font-family: var(--m2-font);
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.m2-amountfield input::placeholder {
+  color: #a1a1aa;
+  font-weight: 600;
+}
+
+.m2-linkbtn {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--m2-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* -------------------------------- Fields --------------------------------- */
 
 .m2-field {
@@ -611,6 +721,8 @@
 .m2-action:focus-visible,
 .m2-tab:focus-visible,
 .m2-chip:focus-visible,
+.m2-pay:focus-visible,
+.m2-linkbtn:focus-visible,
 .m2-nav__item:focus-visible {
   outline: 3px solid var(--m2-yellow);
   outline-offset: 1px;

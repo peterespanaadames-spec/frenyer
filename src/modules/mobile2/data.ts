@@ -261,6 +261,8 @@ export interface QuickSaleInput {
   payment?: {
     method: string;
     amountUsd: number;
+    /** Moneda en la que pagó el cliente: en bolívares no se trata como dólares. */
+    currency?: 'USD' | 'VES';
     bankAccountId?: string | null;
   } | null;
 }
@@ -302,6 +304,10 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
   });
 
   const paidUsd = input.payment ? roundMoney(input.payment.amountUsd) : 0;
+  // Si el cliente paga en bolívares, la tesorería debe recibir bolívares.
+  // Antes se enviaba el monto en dólares y la cuenta en Bs lo sumaba como USD.
+  const paymentCurrency: 'USD' | 'VES' = input.payment?.currency === 'VES' ? 'VES' : 'USD';
+  const treasuryAmount = paymentCurrency === 'VES' ? roundMoney(paidUsd * rate) : paidUsd;
   const payments =
     input.payment && paidUsd > 0
       ? [
@@ -360,8 +366,8 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
             user_name: 'Móvil 2',
             rate,
             commission: 0,
-            currency: input.payment?.bankAccountId ? undefined : 'USD',
-            amount: paidUsd
+            currency: paymentCurrency,
+            amount: treasuryAmount
           })
         });
         const movementJson = await movement.json().catch(() => null);
