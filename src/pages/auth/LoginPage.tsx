@@ -3,7 +3,8 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isInternalRole } from '../../lib/auth/roles';
 import { getActiveExchangeRate } from '../../lib/currency';
-import { resolveMobileLanding } from '../../lib/mobileExperience';
+import { resolveMobileLanding, useIsMobileViewport } from '../../lib/mobileExperience';
+import { MobileWelcome } from './MobileWelcome';
 import {
   Sparkles,
   Mail,
@@ -50,6 +51,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { signInWithEmail, signUpWithEmail } = useAuth();
+  const isPhoneViewport = useIsMobileViewport();
 
   const isRegisterInitial = location.pathname.includes('registro');
   const [isRegister, setIsRegister] = useState(isRegisterInitial);
@@ -253,6 +255,12 @@ export function LoginPage() {
     if (v === 'register') setIsRegister(true);
     if (v === 'login') setIsRegister(false);
   };
+
+  // En el teléfono, la bienvenida usa la pantalla de La Ñapa.
+  // En escritorio no cambia nada: sigue el diseño actual.
+  if (isPhoneViewport && view === 'welcome') {
+    return <MobileWelcome onStart={() => goTo('register')} onLogin={() => goTo('login')} />;
+  }
 
   return (
     <div

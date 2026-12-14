@@ -225,6 +225,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Trampa**: en React, un `style` con `"#2D2E32 !important"` no se aplica (el navegador descarta el valor). El botón «+ Abonar a cuenta» quedaba blanco; ahora usa `background: '#111827'` con texto blanco.
 - Verificado con la CSS real a 1400/430/320 px: fondo `rgb(17,24,39)`, borde y texto correctos, alto 34 px.
 
+## Estado (2026-12-14, login móvil «La Ñapa»)
+- En pantallas de hasta 767 px, la vista de bienvenida del login (`LoginPage` → `MobileWelcome`) muestra pantalla amarilla completa: ilustración, rótulo «LA ÑAPA» y botones «Empezar ahora» (→ registro) y «Ya tengo una cuenta» (→ login). El login de escritorio no cambia.
+- La ilustración se busca en `public/la-napa-login.png`; si no existe, se dibuja la marca N con flecha en SVG. Para usar el arte original basta guardar la imagen con ese nombre (no hay que tocar código).
+- `useIsMobileViewport()` en `src/lib/mobileExperience.ts` centraliza el corte de 767 px (lo usan el login y `Mobile2Shell`).
+- Estilos aislados `.mw-*` en `src/pages/auth/mobileWelcome.css`. Verificado a 320/390/430/767 px sin desbordes y 768/1024 px con el login de escritorio intacto.
+
 ## Estado (2026-12-13, segunda experiencia móvil «Móvil 2»)
 - **Selector de entrada** `/movil` (`src/pages/MobileEntryPage.tsx`): dos botones, «Versión Móvil 1» (la app actual) y «Versión Móvil 2». La elección se guarda en `localStorage.frenyer_mobile_version` (`src/lib/mobileExperience.ts`); acepta `?go=movil1|movil2`. En escritorio `resolveMobileLanding()` devuelve `null` y el flujo no cambia.
 - **Rutas nuevas**: `/movil2` + `vender`, `mercancia`, `cuentas`, `fiados`, `gastos`, `ganancia`, `cuenta`, bajo `ProtectedRoute` (`Mobile2Shell`). No se tocó ninguna ruta existente ni la lógica de Móvil 1.

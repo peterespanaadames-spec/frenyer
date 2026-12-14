@@ -1,0 +1,112 @@
+/* ==========================================================================
+   Bienvenida móvil del login (La Ñapa)
+   Clases propias .mw-: no afectan al login de escritorio ni a Móvil 2.
+   ========================================================================== */
+
+.mw-screen {
+  /* El amarillo coincide con el fondo de la ilustración; si se cambia la
+     imagen, ajusta este color al de su fondo para que no se note el borde. */
+  background: #f2ef3f;
+  color: #141414;
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2.2vh, 22px);
+  padding: 24px 20px calc(28px + env(safe-area-inset-bottom));
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  overflow-y: auto;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mw-hero {
+  width: min(100%, 340px);
+  display: flex;
+  justify-content: center;
+}
+
+.mw-hero__image {
+  display: block;
+  width: 100%;
+  max-height: min(44vh, 380px);
+  object-fit: contain;
+}
+
+.mw-mark {
+  display: block;
+  width: min(64%, 210px);
+  height: auto;
+  margin: 0 auto;
+}
+
+.mw-wordmark {
+  margin: 0;
+  font-size: clamp(46px, 15vw, 68px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+  text-align: center;
+  color: #141414;
+}
+
+.mw-actions {
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.mw-btn {
+  width: 100%;
+  min-height: 54px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mw-btn:active {
+  transform: scale(0.98);
+}
+
+.mw-btn:focus-visible {
+  outline: 3px solid #141414;
+  outline-offset: 2px;
+}
+
+.mw-btn--dark {
+  background: #1f1f1f;
+  color: #ffffff;
+}
+
+.mw-btn--dark svg {
+  color: #f2ef3f;
+}
+
+.mw-btn--light {
+  background: #ffffff;
+  color: #141414;
+}
+
+@media (max-height: 640px) {
+  .mw-hero {
+    width: min(100%, 240px);
+  }
+
+  .mw-wordmark {
+    font-size: clamp(38px, 12vw, 52px);
+  }
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, House, ShoppingCart, Store } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
-import { isMobileViewport } from '../../lib/mobileExperience';
+import { useIsMobileViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
 import './mobile2.css';
@@ -14,33 +14,12 @@ interface NavItem {
   isActive: (pathname: string) => boolean;
 }
 
-/** Sigue el ancho de la ventana para apagar Móvil 2 al pasar de 767 px. */
-function usePhoneViewport(): boolean {
-  const [isPhone, setIsPhone] = useState(() => isMobileViewport());
-
-  useEffect(() => {
-    let query: MediaQueryList | null = null;
-    try {
-      query = window.matchMedia('(max-width: 767px)');
-    } catch {
-      query = null;
-    }
-    if (!query) return;
-    const sync = () => setIsPhone(query!.matches);
-    sync();
-    query.addEventListener('change', sync);
-    return () => query!.removeEventListener('change', sync);
-  }, []);
-
-  return isPhone;
-}
-
 /**
  * Envoltura de la ruta: solo se activa en pantallas de hasta 767 px y exige
  * sesión interna, igual que el panel. En escritorio devuelve al panel normal.
  */
 export function Mobile2Shell() {
-  const isPhone = usePhoneViewport();
+  const isPhone = useIsMobileViewport();
   if (!isPhone) {
     return <Navigate to="/dashboard" replace />;
   }

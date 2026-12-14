@@ -9,6 +9,8 @@
  * las rutas y el enrutamiento existentes siguen exactamente igual.
  */
 
+import { useEffect, useState } from 'react';
+
 export type MobileVersion = 'movil1' | 'movil2';
 
 const STORAGE_KEY = 'frenyer_mobile_version';
@@ -22,6 +24,27 @@ export function isMobileViewport(): boolean {
   } catch {
     return window.innerWidth <= MOBILE_BREAKPOINT;
   }
+}
+
+/** Versión reactiva de `isMobileViewport`: se actualiza al girar o redimensionar. */
+export function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() => isMobileViewport());
+
+  useEffect(() => {
+    let query: MediaQueryList | null = null;
+    try {
+      query = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
+    } catch {
+      query = null;
+    }
+    if (!query) return;
+    const sync = () => setIsMobile(query!.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query!.removeEventListener('change', sync);
+  }, []);
+
+  return isMobile;
 }
 
 export function getMobileVersion(): MobileVersion | null {
