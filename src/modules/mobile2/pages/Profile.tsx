@@ -12,7 +12,6 @@ export function Mobile2Profile() {
       <M2PageHead title="Perfil" onBack={() => navigate(-1)} />
 
       <div className="m2-profile">
-        <p className="m2-profile__brand">LA ÑAPA</p>
         <h2 className="m2-profile__name">{business.businessName}</h2>
 
         <dl className="m2-profile__list">

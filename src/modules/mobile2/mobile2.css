@@ -1058,15 +1058,6 @@
   padding: 24px 2px;
 }
 
-.m2-profile__brand {
-  font-family: var(--m2-font);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--m2-muted);
-}
-
 .m2-profile__name {
   font-family: var(--m2-font);
   font-size: 30px;

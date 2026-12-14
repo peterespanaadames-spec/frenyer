@@ -8,21 +8,12 @@ import {
   User,
   Wallet
 } from 'lucide-react';
-import { getBusinessProfile } from '../../../lib/businessProfile';
 
 export function Mobile2Home() {
   const navigate = useNavigate();
-  const business = getBusinessProfile();
 
   return (
     <div className="m2-screen">
-      <div>
-        <p className="m2-section-title">LA ÑAPA</p>
-        <h1 style={{ fontFamily: 'var(--m2-font)', fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>
-          {business.businessName}
-        </h1>
-      </div>
-
       <nav className="m2-stack" aria-label="Acciones de la bodega">
         <button type="button" className="m2-action m2-action--green" onClick={() => navigate('/movil2/vender')}>
           <span className="m2-action__icon">
