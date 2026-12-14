@@ -107,6 +107,19 @@
   white-space: nowrap;
 }
 
+.m2-topbar__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m2-topbar .m2-btn--icon {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+
 /* -------------------------------- Main ----------------------------------- */
 
 .m2-main {
@@ -1169,6 +1182,12 @@
     min-height: 36px;
     padding: 0 9px;
     font-size: 11px;
+  }
+
+  .m2-topbar .m2-btn--icon {
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
   }
 
   .m2-action {

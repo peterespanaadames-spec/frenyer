@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, House, ShoppingCart, Store } from 'lucide-react';
+import { Calculator, House, LogOut, ShoppingCart, Store } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
 import { useIsMobileViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
+import { useAuth } from '../../context/AuthContext';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
 import './mobile2.css';
 
@@ -40,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
 export function Mobile2Layout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { signOut } = useAuth();
   const { message, show } = useToast();
 
   const [rate, setRate] = useState<number>(() => getActiveExchangeRate());
@@ -98,6 +100,11 @@ export function Mobile2Layout() {
     show(`Tasa actualizada a ${formatBs(parsed)} por dólar.`);
   };
 
+  const exitSession = async () => {
+    await signOut();
+    navigate('/', { replace: true });
+  };
+
   return (
     <div className="m2-app">
       <header className="m2-topbar">
@@ -106,9 +113,20 @@ export function Mobile2Layout() {
           <p className="m2-topbar__value">{formatBs(rate)}</p>
           <span className="m2-topbar__date">{todayLabel}</span>
         </div>
-        <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
-          Cambiar tasa
-        </button>
+        <div className="m2-topbar__actions">
+          <button
+            type="button"
+            className="m2-btn m2-btn--danger m2-btn--icon"
+            onClick={exitSession}
+            aria-label="Salir"
+            title="Salir"
+          >
+            <LogOut size={18} strokeWidth={2.5} aria-hidden="true" />
+          </button>
+          <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
+            Cambiar tasa
+          </button>
+        </div>
       </header>
 
       <main className="m2-main">
