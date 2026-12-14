@@ -1,20 +1,53 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, Search, Trash } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Banknote,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Delete,
+  Ellipsis,
+  Link2,
+  Minus,
+  Package,
+  Plus,
+  Receipt,
+  Search,
+  Star,
+  Trash,
+  UserPlus,
+  Wallet
+} from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import {
+  MEASURE_UNITS,
+  formatBaseQuantity,
+  type MeasureType
+} from '../../../lib/inventory/measure';
+import {
+  applyCustomerAdvance,
+  createQuickCustomer,
+  createQuickProduct,
   createQuickSale,
+  discountPercentFor,
+  findReceivableBySale,
   loadBankAccounts,
+  loadCustomerAdvances,
   loadCustomers,
   loadProducts,
+  productAvailable,
   roundMoney,
+  saveParkedOrder,
   type M2Account,
+  type M2Advance,
   type M2Customer,
-  type M2Product,
-  type QuickSalePayment
+  type M2Product
 } from '../data';
 import {
   M2Empty,
   M2Error,
+  M2PageHead,
   M2Loading,
   M2Sheet,
   M2Toast,
@@ -23,46 +56,87 @@ import {
   useToast
 } from '../ui';
 
+/* -------------------------------- Tipos ---------------------------------- */
+
+type Screen = 'catalog' | 'quantity' | 'cart' | 'payments' | 'received' | 'done';
+type MethodKey = 'cash' | 'debit' | 'credit' | 'advance' | 'link' | 'other';
+type DiscountKind = 'percent' | 'amount';
+type DiscountTarget = 'cart' | string;
+
+interface CartDiscount {
+  type: DiscountKind;
+  value: number;
+}
+
 interface CartLine {
   sku: string;
   name: string;
   unitPriceUsd: number;
+  pricePreviousUsd: number | null;
   quantity: number;
+  quantityBase: number;
   stock: number;
   unit: string;
+  measureType: MeasureType;
+  basePerUnit: number;
+  allowDecimal: boolean;
+  discount: CartDiscount | null;
 }
 
-type PayKey = 'cash-ves' | 'cash-usd' | 'account';
-
-interface PayOption {
-  key: PayKey;
-  method: string;
-  currency: 'USD' | 'VES';
-  bankAccountId: string | null;
-}
-
-/** Un pago agregado al cobro, en la moneda en que lo entregó el cliente. */
-interface AddedPayment {
+/** Un pago del cobro, ya expresado en dólares para sumar contra el total. */
+interface SalePaymentDraft {
   id: string;
   method: string;
+  amountUsd: number;
   currency: 'USD' | 'VES';
   bankAccountId: string | null;
-  amount: number;
+  affectsTreasury: boolean;
+  /** Si viene de un anticipo del cliente, se aplica después de crear la venta. */
+  advanceId?: string;
 }
 
-/** Pago agregado ya repartido contra el total, con su vuelto si sobró. */
-interface AppliedPayment extends AddedPayment {
-  appliedUsd: number;
-  change: number;
+interface DoneState {
+  saleId: string;
+  docNumber: string;
+  totalUsd: number;
+  customerName: string;
+  customerPhone: string;
+  changeUsd: number;
+  warning: string;
 }
 
-const isDecimalUnit = (unit: string) => /kilo|kg|metro|litro|gramo|lb/i.test(unit || '');
+interface MethodInfo {
+  key: MethodKey;
+  label: string;
+  icon: typeof Banknote;
+}
 
-const formatQty = (value: number) =>
-  Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0$/, '');
+/* ------------------------------ Utilidades -------------------------------- */
 
-const formatMoney = (amount: number, currency: 'USD' | 'VES') =>
-  currency === 'VES' ? formatBs(amount) : formatUsd(amount);
+const PAY_METHODS: MethodInfo[] = [
+  { key: 'cash', label: 'Efectivo', icon: Banknote },
+  { key: 'debit', label: 'Débito', icon: CreditCard },
+  { key: 'credit', label: 'Crédito', icon: CreditCard },
+  { key: 'advance', label: 'Saldo Cliente', icon: Wallet },
+  { key: 'link', label: 'Link de Pago', icon: Link2 },
+  { key: 'other', label: 'Otros', icon: Ellipsis }
+];
+
+const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+const roundQty = (value: number) => Math.round((Number(value) || 0) * 1000) / 1000;
+
+/** Cantidad legible: enteros tal cual y decimales con coma («1,584»). */
+const formatQty = (value: number) => {
+  const rounded = roundQty(value);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(3).replace(/0+$/, '').replace('.', ',');
+};
+
+/** Texto de un monto para el teclado numérico («5,54»). */
+const formatInputAmount = (value: number) => {
+  const fixed = roundMoney(value).toFixed(2);
+  return fixed.replace('.', ',');
+};
 
 /** Lee un monto escrito con coma o punto decimal («1.234,56» o «1234.56»). */
 const parseAmount = (text: string): number => {
@@ -79,77 +153,154 @@ const parseAmount = (text: string): number => {
   } else if (lastComma > -1) {
     normalized = cleaned.replace(',', '.');
   } else if (lastDot > -1 && /^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
-    // «1.000» o «1.000.000»: el punto separa miles, no decimales.
     normalized = cleaned.replace(/\./g, '');
   }
   const value = Number(normalized);
   return Number.isFinite(value) ? value : 0;
 };
 
-/**
- * Reparte los pagos en orden contra el total. Cada pago cubre lo que falta;
- * lo que sobre se devuelve como vuelto en la moneda de ese pago.
- */
-const allocatePayments = (
-  payments: AddedPayment[],
-  totalUsd: number,
-  rate: number
-): AppliedPayment[] => {
-  let leftUsd = totalUsd;
-  return payments.map((payment) => {
-    if (leftUsd <= 0) {
-      return { ...payment, appliedUsd: 0, change: roundMoney(payment.amount) };
-    }
-    const tenderedUsd = payment.currency === 'VES' ? payment.amount / rate : payment.amount;
-    if (tenderedUsd <= leftUsd + 0.004) {
-      const appliedUsd = roundMoney(Math.min(tenderedUsd, leftUsd));
-      leftUsd = roundMoney(Math.max(0, leftUsd - appliedUsd));
-      return { ...payment, appliedUsd, change: 0 };
-    }
-    const appliedUsd = roundMoney(leftUsd);
-    const applied = payment.currency === 'VES' ? roundMoney(appliedUsd * rate) : appliedUsd;
-    const change = roundMoney(Math.max(0, payment.amount - applied));
-    leftUsd = 0;
-    return { ...payment, appliedUsd, change };
-  });
+const formatMoney = (amount: number, currency: 'USD' | 'VES') =>
+  currency === 'VES' ? formatBs(amount) : formatUsd(amount);
+
+const unitLabelFor = (line: CartLine) =>
+  line.allowDecimal ? MEASURE_UNITS[line.measureType].major : 'u.';
+
+/** Stock visible (kg, L, m o unidades) a partir de la cantidad mínima. */
+const stockInUnits = (product: M2Product, stockBase: number) => {
+  if (!product.allowDecimal) return Math.max(0, Math.round(stockBase));
+  const perUnit = product.basePerUnit > 0 ? product.basePerUnit : 1;
+  return Math.max(0, Math.round((stockBase / perUnit) * 1000) / 1000);
 };
+
+const lineGross = (line: CartLine) => roundMoney(line.unitPriceUsd * line.quantity);
+
+const lineDiscountAmount = (line: CartLine) => {
+  const gross = lineGross(line);
+  if (!line.discount || gross <= 0) return 0;
+  const raw =
+    line.discount.type === 'percent'
+      ? (gross * Math.min(100, Math.max(0, line.discount.value))) / 100
+      : Math.min(gross, Math.max(0, line.discount.value));
+  return roundMoney(raw);
+};
+
+const lineNet = (line: CartLine) => roundMoney(lineGross(line) - lineDiscountAmount(line));
+
+/** Normaliza el teléfono venezolano para el enlace de WhatsApp. */
+const whatsappNumber = (phone: string) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('58')) return digits;
+  if (digits.startsWith('0')) return `58${digits.slice(1)}`;
+  if (digits.length === 10) return `58${digits}`;
+  return digits;
+};
+
+function SellHead({
+  title,
+  onBack,
+  action
+}: {
+  title: string;
+  onBack?: () => void;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="m2-sell-head">
+      {onBack ? (
+        <button type="button" className="m2-back" onClick={onBack} aria-label="Volver">
+          <ChevronLeft size={22} strokeWidth={2.5} />
+        </button>
+      ) : null}
+      <h1 className="m2-page-title m2-sell-head__title">{title}</h1>
+      {action ? <div className="m2-sell-head__action">{action}</div> : null}
+    </div>
+  );
+}
+
+/* ------------------------------- Pantalla --------------------------------- */
 
 export function Mobile2Sell() {
   const { message, show } = useToast();
+  const navigate = useNavigate();
   const rate = getActiveExchangeRate();
   const safeRate = rate > 0 ? rate : 1;
 
-  const screenRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const [products, setProducts] = useState<M2Product[]>([]);
   const [accounts, setAccounts] = useState<M2Account[]>([]);
   const [customers, setCustomers] = useState<M2Customer[]>([]);
+  const [advances, setAdvances] = useState<M2Advance[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [screen, setScreen] = useState<Screen>('catalog');
   const [search, setSearch] = useState('');
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const [activeCategory, setActiveCategory] = useState('ALL');
+  const [multiplier, setMultiplier] = useState(1);
 
-  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [mode, setMode] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
-  const [paymentLines, setPaymentLines] = useState<AddedPayment[]>([]);
-  const [draftKey, setDraftKey] = useState<PayKey>('cash-ves');
-  const [bankId, setBankId] = useState('');
-  // null = el monto se completa solo con lo que falta; texto = escrito a mano.
-  const [draftText, setDraftText] = useState<string | null>(null);
-  const [customerId, setCustomerId] = useState('');
-  const [customerSearch, setCustomerSearch] = useState('');
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cartDiscount, setCartDiscount] = useState<CartDiscount | null>(null);
+
+  const [customer, setCustomer] = useState<M2Customer | null>(null);
+  const [creditMode, setCreditMode] = useState(false);
+
+  const [payments, setPayments] = useState<SalePaymentDraft[]>([]);
+  const [activeMethod, setActiveMethod] = useState<MethodKey>('cash');
+
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [done, setDone] = useState<DoneState | null>(null);
+
+  // Pantalla Cantidad
+  const [qtyProduct, setQtyProduct] = useState<M2Product | null>(null);
+  const [qtyText, setQtyText] = useState('');
+  const [qtyReturn, setQtyReturn] = useState<'catalog' | 'cart'>('catalog');
+
+  // Pantalla Valor recibido
+  const [receivedText, setReceivedText] = useState('');
+  const [receivedCurrency, setReceivedCurrency] = useState<'USD' | 'VES'>('VES');
+  const [receivedAccountId, setReceivedAccountId] = useState('');
+  const [receivedFresh, setReceivedFresh] = useState(true);
+
+  // Hojas
+  const [isCustomerSheetOpen, setIsCustomerSheetOpen] = useState(false);
+  const [isNewCustomerOpen, setIsNewCustomerOpen] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newCustomerDoc, setNewCustomerDoc] = useState('');
+  const [newCustomerPhone, setNewCustomerPhone] = useState('');
+
+  const [isNewProductOpen, setIsNewProductOpen] = useState(false);
+  const [productName, setProductName] = useState('');
+  const [productPrice, setProductPrice] = useState('');
+  const [productStock, setProductStock] = useState('');
+  const [productCategory, setProductCategory] = useState('');
+  const [productUnit, setProductUnit] = useState('Unidad');
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+
+  const [isDiscountOpen, setIsDiscountOpen] = useState(false);
+  const [discountTarget, setDiscountTarget] = useState<DiscountTarget>('cart');
+  const [discountKind, setDiscountKind] = useState<DiscountKind>('percent');
+  const [discountValue, setDiscountValue] = useState('');
+
+  const [isAdvanceOpen, setIsAdvanceOpen] = useState(false);
+  const [isParkOpen, setIsParkOpen] = useState(false);
+  const [parkName, setParkName] = useState('');
+  const [parkDoc, setParkDoc] = useState('');
+  const [parkPhone, setParkPhone] = useState('');
+  const [isSavingPark, setIsSavingPark] = useState(false);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       setIsLoading(true);
       setError(null);
-      const [productResult, accountResult, customerResult] = await Promise.all([
+      const [productResult, accountResult, customerResult, advanceResult] = await Promise.all([
         loadProducts(),
         loadBankAccounts(),
-        loadCustomers()
+        loadCustomers(),
+        loadCustomerAdvances()
       ]);
       if (!active) return;
       if (productResult.ok) {
@@ -157,12 +308,9 @@ export function Mobile2Sell() {
       } else {
         setError(productResult.error || 'No se pudo cargar la mercancía.');
       }
-      if (accountResult.ok) {
-        const list = accountResult.data || [];
-        setAccounts(list);
-        if (list.length > 0) setBankId(list[0].id);
-      }
+      if (accountResult.ok) setAccounts(accountResult.data || []);
       if (customerResult.ok) setCustomers(customerResult.data || []);
+      if (advanceResult.ok) setAdvances(advanceResult.data || []);
       setIsLoading(false);
     };
     void load();
@@ -171,140 +319,191 @@ export function Mobile2Sell() {
     };
   }, []);
 
+  // Cada pantalla empieza desde arriba.
+  useEffect(() => {
+    const scroller = rootRef.current?.parentElement;
+    if (scroller) scroller.scrollTop = 0;
+  }, [screen]);
+
+  /* ------------------------------- Totales -------------------------------- */
+
+  const grossSubtotal = useMemo(
+    () => roundMoney(cart.reduce((sum, line) => sum + lineGross(line), 0)),
+    [cart]
+  );
+  const lineDiscounts = useMemo(
+    () => roundMoney(cart.reduce((sum, line) => sum + lineDiscountAmount(line), 0)),
+    [cart]
+  );
+  const netAfterLines = roundMoney(grossSubtotal - lineDiscounts);
+
+  const cartDiscountUsd = useMemo(() => {
+    if (!cartDiscount) return 0;
+    const raw =
+      cartDiscount.type === 'percent'
+        ? (netAfterLines * Math.min(100, Math.max(0, cartDiscount.value))) / 100
+        : Math.min(netAfterLines, Math.max(0, cartDiscount.value));
+    return roundMoney(raw);
+  }, [cartDiscount, netAfterLines]);
+
+  const totalDiscountUsd = roundMoney(lineDiscounts + cartDiscountUsd);
+  const discountPercent = discountPercentFor(grossSubtotal, totalDiscountUsd);
+  const discountUsd = roundMoney(grossSubtotal * (discountPercent / 100));
+  const totalUsd = roundMoney(grossSubtotal - discountUsd);
+  const totalBs = roundMoney(totalUsd * safeRate);
+  const itemsCount = roundQty(cart.reduce((sum, line) => sum + line.quantity, 0));
+
+  const paidUsd = roundMoney(payments.reduce((sum, payment) => sum + payment.amountUsd, 0));
+  const remainingUsd = roundMoney(Math.max(0, totalUsd - paidUsd));
+
+  /* ------------------------------- Catálogo ------------------------------- */
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((product) => {
+      const name = product.category.trim();
+      if (name && name.toLowerCase() !== 'general') set.add(name);
+    });
+    return Array.from(set).slice(0, 14);
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const term = search.trim().toLowerCase();
     const list = products.filter((product) => {
+      if (activeCategory === 'FEATURED' && !product.isFeatured) return false;
+      if (activeCategory !== 'ALL' && activeCategory !== 'FEATURED' && product.category !== activeCategory) {
+        return false;
+      }
       if (!term) return true;
       return (
         product.name.toLowerCase().includes(term) ||
         product.sku.toLowerCase().includes(term) ||
+        product.barcode.toLowerCase().includes(term) ||
         product.category.toLowerCase().includes(term)
       );
     });
-    return list.slice(0, 80);
-  }, [products, search]);
+    return list.slice(0, 90);
+  }, [products, search, activeCategory]);
 
-  const totalUsd = useMemo(
-    () => roundMoney(cart.reduce((sum, line) => sum + line.unitPriceUsd * line.quantity, 0)),
-    [cart]
-  );
-  const totalBs = roundMoney(totalUsd * safeRate);
-  const unitsCount = useMemo(
-    () => cart.reduce((sum, line) => sum + line.quantity, 0),
-    [cart]
-  );
+  const quantityInCart = (sku: string) => {
+    const line = cart.find((item) => item.sku === sku);
+    return line ? line.quantity : 0;
+  };
 
-  const bankAccount = accounts.find((account) => account.id === bankId) || accounts[0] || null;
-  const draftOption = useMemo<PayOption>(() => {
-    if (draftKey === 'account' && bankAccount) {
-      return {
-        key: 'account',
-        method: `${bankAccount.name} (${bankAccount.currency})`,
-        currency: bankAccount.currency,
-        bankAccountId: bankAccount.id
-      };
-    }
-    if (draftKey === 'cash-usd') {
-      return { key: 'cash-usd', method: 'Efectivo $', currency: 'USD', bankAccountId: null };
-    }
-    return { key: 'cash-ves', method: 'Efectivo Bs', currency: 'VES', bankAccountId: null };
-  }, [draftKey, bankAccount]);
+  const makeLine = (product: M2Product, quantity: number): CartLine => ({
+    sku: product.sku,
+    name: product.name,
+    unitPriceUsd: product.priceUsd,
+    pricePreviousUsd: product.pricePreviousUsd,
+    quantity: roundQty(quantity),
+    quantityBase: Math.max(0, Math.round(quantity * product.basePerUnit)),
+    stock: productAvailable(product),
+    unit: product.unit,
+    measureType: product.measureType,
+    basePerUnit: product.basePerUnit,
+    allowDecimal: product.allowDecimal,
+    discount: null
+  });
 
-  const addedPayments = useMemo(
-    () => allocatePayments(paymentLines, totalUsd, safeRate),
-    [paymentLines, totalUsd, safeRate]
-  );
-  const addedPaidUsd = roundMoney(
-    addedPayments.reduce((sum, payment) => sum + payment.appliedUsd, 0)
-  );
-  const addedChangeUsd = roundMoney(
-    addedPayments.reduce(
-      (sum, payment) =>
-        sum + (payment.currency === 'VES' ? payment.change / safeRate : payment.change),
-      0
-    )
-  );
-  const remainingUsd = roundMoney(Math.max(0, totalUsd - addedPaidUsd));
-  const isFullyCovered = addedPayments.length > 0 && addedPaidUsd + 0.02 >= totalUsd;
+  const openQuantity = (
+    sku: string,
+    from: 'catalog' | 'cart',
+    preset?: string
+  ) => {
+    const product = products.find((item) => item.sku === sku);
+    if (!product) return;
+    const line = cart.find((item) => item.sku === sku);
+    setQtyProduct(product);
+    setQtyReturn(from);
+    setQtyText(preset ?? (line ? formatQty(line.quantity) : ''));
+    setScreen('quantity');
+  };
 
-  // El monto pendiente se completa solo con lo que falta, en la moneda elegida,
-  // y se puede escribir a mano cuando el cajero lo necesite.
-  const draftAuto = draftOption.currency === 'VES'
-    ? roundMoney(remainingUsd * safeRate)
-    : remainingUsd;
-  const isDraftManual = draftText !== null;
-
-  const draftValue = parseAmount(draftText ?? draftAuto.toFixed(2));
-  const draftLine: AddedPayment | null =
-    draftValue > 0
-      ? {
-          id: 'draft',
-          method: draftOption.method,
-          currency: draftOption.currency,
-          bankAccountId: draftOption.bankAccountId,
-          amount: roundMoney(draftValue)
-        }
-      : null;
-
-  const submitSource = !isFullyCovered && draftLine ? [...paymentLines, draftLine] : paymentLines;
-  const submitPayments = allocatePayments(submitSource, totalUsd, safeRate);
-  const submitPaidUsd = roundMoney(
-    submitPayments.reduce((sum, payment) => sum + payment.appliedUsd, 0)
-  );
-  const submitRemainingUsd = roundMoney(Math.max(0, totalUsd - submitPaidUsd));
-  const submitChangeUsd = roundMoney(
-    submitPayments.reduce(
-      (sum, payment) =>
-        sum + (payment.currency === 'VES' ? payment.change / safeRate : payment.change),
-      0
-    )
-  );
-  const canCharge = submitPaidUsd + 0.02 >= totalUsd;
-
-  const addToCart = (product: M2Product) => {
-    if (product.stock <= 0) {
+  const pickProduct = (product: M2Product) => {
+    if (productAvailable(product) <= 0) {
       show(`"${product.name}" está agotado.`);
       return;
     }
-    setCart((prev) => {
-      const existing = prev.find((line) => line.sku === product.sku);
-      const step = isDecimalUnit(product.unit) ? 0.5 : 1;
-      if (existing) {
-        const nextQty = roundMoney(existing.quantity + step);
-        if (nextQty > existing.stock + 0.0001) {
-          show(`Solo hay ${formatQty(existing.stock)} ${product.unit.toLowerCase()} de "${product.name}".`);
-          return prev;
-        }
-        return prev.map((line) =>
-          line.sku === product.sku ? { ...line, quantity: nextQty } : line
-        );
+    if (product.allowDecimal) {
+      openQuantity(product.sku, 'catalog');
+      return;
+    }
+
+    const existing = cart.find((line) => line.sku === product.sku);
+    if (existing) {
+      const next = roundQty(existing.quantity + multiplier);
+      if (next > existing.stock + 0.0001) {
+        show(`Solo hay ${formatQty(existing.stock)} ${unitLabelFor(existing)} de "${product.name}".`);
+        return;
       }
-      return [
-        ...prev,
-        {
-          sku: product.sku,
-          name: product.name,
-          unitPriceUsd: product.priceUsd,
-          quantity: step,
-          stock: product.stock,
-          unit: product.unit
-        }
-      ];
-    });
+      setCart((prev) =>
+        prev.map((line) =>
+          line.sku === product.sku
+            ? { ...line, quantity: next, quantityBase: Math.round(next * line.basePerUnit) }
+            : line
+        )
+      );
+      return;
+    }
+
+    const available = productAvailable(product);
+    const quantity = Math.min(multiplier, Math.floor(available));
+    if (quantity <= 0) {
+      show(`"${product.name}" está agotado.`);
+      return;
+    }
+    setCart((prev) => [...prev, makeLine(product, quantity)]);
   };
 
-  const changeQuantity = (sku: string, direction: 1 | -1) => {
+  const confirmQuantity = () => {
+    if (!qtyProduct) return;
+    const quantity = roundQty(parseAmount(qtyText));
+    if (!(quantity > 0)) {
+      show('Escribe una cantidad mayor que cero.');
+      return;
+    }
+    const available = productAvailable(qtyProduct);
+    if (quantity > available + 0.0001) {
+      show(
+        `Solo hay ${formatBaseQuantity(qtyProduct.stockBase, qtyProduct.measureType)} de "${qtyProduct.name}".`
+      );
+      return;
+    }
+
+    const line = cart.find((item) => item.sku === qtyProduct.sku);
+    const nextLine = line
+      ? {
+          ...line,
+          quantity,
+          quantityBase: Math.max(0, Math.round(quantity * line.basePerUnit))
+        }
+      : makeLine(qtyProduct, quantity);
+
+    setCart((prev) =>
+      line ? prev.map((item) => (item.sku === qtyProduct.sku ? nextLine : item)) : [...prev, nextLine]
+    );
+    setQtyProduct(null);
+    setScreen(qtyReturn);
+  };
+
+  /* -------------------------------- Carrito ------------------------------- */
+
+  const stepLine = (sku: string, direction: 1 | -1) => {
     setCart((prev) =>
       prev
         .map((line) => {
           if (line.sku !== sku) return line;
-          const step = isDecimalUnit(line.unit) ? 0.5 : 1;
-          const nextQty = roundMoney(line.quantity + step * direction);
-          if (nextQty > line.stock + 0.0001) {
-            show(`Solo hay ${formatQty(line.stock)} disponibles de "${line.name}".`);
+          const step = line.allowDecimal ? 0.5 : 1;
+          const next = roundQty(line.quantity + step * direction);
+          if (next > line.stock + 0.0001) {
+            show(`Solo hay ${formatQty(line.stock)} ${unitLabelFor(line)} de "${line.name}".`);
             return line;
           }
-          return { ...line, quantity: nextQty };
+          return {
+            ...line,
+            quantity: next,
+            quantityBase: Math.max(0, Math.round(next * line.basePerUnit))
+          };
         })
         .filter((line) => line.quantity > 0)
     );
@@ -314,100 +513,255 @@ export function Mobile2Sell() {
     setCart((prev) => prev.filter((line) => line.sku !== sku));
   };
 
-  const addPayment = () => {
-    if (isFullyCovered) {
-      show('El pago ya está completo.');
-      return;
-    }
-    if (!(draftValue > 0)) {
-      show('Escribe el monto del pago.');
-      return;
-    }
-    setPaymentLines((prev) => [
-      ...prev,
-      {
-        id: `pay-${Date.now()}-${prev.length}`,
-        method: draftOption.method,
-        currency: draftOption.currency,
-        bankAccountId: draftOption.bankAccountId,
-        amount: roundMoney(draftValue)
-      }
-    ]);
-    // El siguiente pago vuelve a completarse solo con lo que falte.
-    setDraftText(null);
+  const openDiscountSheet = () => {
+    setDiscountTarget('cart');
+    setDiscountKind('percent');
+    setDiscountValue('');
+    setIsDiscountOpen(true);
   };
 
-  const removePayment = (id: string) => {
-    setPaymentLines((prev) => prev.filter((payment) => payment.id !== id));
-    setDraftText(null);
-  };
-
-  const openCheckout = () => {
-    if (cart.length === 0) {
-      show('Agrega productos antes de cobrar.');
+  const applyDiscount = () => {
+    const value = parseAmount(discountValue);
+    if (!(value > 0)) {
+      show('Escribe el descuento que quieres dar.');
       return;
     }
-    setMode('CONTADO');
-    setPaymentLines([]);
-    setDraftKey('cash-ves');
-    setDraftText(null);
-    setCustomerId('');
-    setCustomerSearch('');
-    setIsCheckoutOpen(true);
+    const discount: CartDiscount = { type: discountKind, value };
+    if (discountTarget === 'cart') {
+      setCartDiscount(discount);
+    } else {
+      setCart((prev) =>
+        prev.map((line) => (line.sku === discountTarget ? { ...line, discount } : line))
+      );
+    }
+    setIsDiscountOpen(false);
   };
+
+  const clearDiscount = () => {
+    if (discountTarget === 'cart') {
+      setCartDiscount(null);
+    } else {
+      setCart((prev) =>
+        prev.map((line) => (line.sku === discountTarget ? { ...line, discount: null } : line))
+      );
+    }
+    setIsDiscountOpen(false);
+  };
+
+  /* -------------------------------- Cobro --------------------------------- */
 
   const filteredCustomers = useMemo(() => {
     const term = customerSearch.trim().toLowerCase();
     const list = customers.filter(
-      (customer) =>
+      (item) =>
         !term ||
-        customer.name.toLowerCase().includes(term) ||
-        customer.docNumber.toLowerCase().includes(term) ||
-        customer.phone.includes(term)
+        item.name.toLowerCase().includes(term) ||
+        item.docNumber.toLowerCase().includes(term) ||
+        item.phone.includes(term)
     );
     return list.slice(0, 40);
   }, [customers, customerSearch]);
 
-  const selectedCustomer = customers.find((customer) => customer.id === customerId) || null;
-
-  const resetSaleForm = () => {
-    setCart([]);
-    setSearch('');
-    setIsCheckoutOpen(false);
-    setMode('CONTADO');
-    setPaymentLines([]);
-    setDraftKey('cash-ves');
-    setDraftText(null);
-    setCustomerId('');
+  const selectCustomer = (next: M2Customer | null) => {
+    setCustomer(next);
+    setIsCustomerSheetOpen(false);
+    setIsNewCustomerOpen(false);
     setCustomerSearch('');
   };
 
-  const scrollToTop = () => {
-    const scroller = screenRef.current?.parentElement;
-    if (scroller) scroller.scrollTop = 0;
+  const saveNewCustomer = async () => {
+    if (!newCustomerName.trim()) {
+      show('Escribe el nombre del cliente.');
+      return;
+    }
+    const result = await createQuickCustomer({
+      name: newCustomerName,
+      docNumber: newCustomerDoc,
+      phone: newCustomerPhone
+    });
+    if (!result.ok || !result.data) {
+      show(result.error || 'No se pudo guardar el cliente.');
+      return;
+    }
+    setCustomers((prev) => [result.data as M2Customer, ...prev]);
+    setCustomer(result.data);
+    setNewCustomerName('');
+    setNewCustomerDoc('');
+    setNewCustomerPhone('');
+    setIsNewCustomerOpen(false);
+    setIsCustomerSheetOpen(false);
+    show(`Cliente "${result.data.name}" guardado.`);
   };
 
-  const confirmSale = async () => {
-    if (mode === 'CONTADO' && !canCharge) {
-      show(`Falta por cobrar ${formatUsd(submitRemainingUsd)}.`);
+  const openReceived = (key: MethodKey) => {
+    if (!(remainingUsd > 0)) {
+      show('El pago ya está completo.');
       return;
     }
-    if (mode === 'CREDITO' && !customerId) {
-      show('Elige el cliente para anotar el fiado.');
+    setActiveMethod(key);
+    const method = PAY_METHODS.find((item) => item.key === key);
+    if (!method || key === 'advance') {
+      setIsAdvanceOpen(true);
+      return;
+    }
+    const account = accounts.find((item) => item.id === receivedAccountId) || accounts[0] || null;
+    const currency: 'USD' | 'VES' = key === 'cash' && account ? account.currency : 'VES';
+    setReceivedCurrency(currency);
+    setReceivedText(formatInputAmount(currency === 'VES' ? remainingUsd * safeRate : remainingUsd));
+    setReceivedFresh(true);
+    setScreen('received');
+  };
+
+  const switchReceivedCurrency = (next: 'USD' | 'VES') => {
+    if (next === receivedCurrency) return;
+    const value = parseAmount(receivedText);
+    const valueUsd = receivedCurrency === 'VES' ? value / safeRate : value;
+    setReceivedCurrency(next);
+    setReceivedText(formatInputAmount(next === 'VES' ? valueUsd * safeRate : valueUsd));
+    setReceivedFresh(true);
+  };
+
+  const receivedValue = parseAmount(receivedText);
+  const receivedUsd = roundMoney(
+    receivedCurrency === 'VES' ? receivedValue / safeRate : receivedValue
+  );
+  const receivedEnough = receivedUsd + 0.004 >= remainingUsd;
+  const receivedChangeUsd = roundMoney(Math.max(0, receivedUsd - remainingUsd));
+  const receivedChange = roundMoney(
+    receivedCurrency === 'VES' ? receivedChangeUsd * safeRate : receivedChangeUsd
+  );
+  const receivedMissingUsd = roundMoney(Math.max(0, remainingUsd - receivedUsd));
+  const receivedMissing = roundMoney(
+    receivedCurrency === 'VES' ? receivedMissingUsd * safeRate : receivedMissingUsd
+  );
+
+  const pressKey = (key: string) => {
+    if (key === 'back') {
+      setReceivedText((prev) => (receivedFresh ? '' : prev.slice(0, -1)));
+      setReceivedFresh(false);
+      return;
+    }
+    if (key === ',') {
+      setReceivedText((prev) => {
+        if (receivedFresh) return '0,';
+        if (prev.includes(',')) return prev;
+        return prev === '' ? '0,' : `${prev},`;
+      });
+      setReceivedFresh(false);
+      return;
+    }
+    setReceivedText((prev) => (receivedFresh ? key : `${prev}${key}`));
+    setReceivedFresh(false);
+  };
+
+  const currentMethod =
+    PAY_METHODS.find((item) => item.key === activeMethod) ||
+    (PAY_METHODS[0] as MethodInfo);
+
+  const addPaymentAndContinue = () => {
+    if (!(receivedUsd > 0)) {
+      show('Escribe el valor recibido.');
+      return;
+    }
+    if (!receivedEnough) {
+      const missingUsd = roundMoney(remainingUsd - receivedUsd);
+      const missing =
+        receivedCurrency === 'VES' ? roundMoney(missingUsd * safeRate) : missingUsd;
+      show(`Falta por cobrar ${formatMoney(missing, receivedCurrency)}.`);
       return;
     }
 
-    const salePayments: QuickSalePayment[] =
-      mode === 'CONTADO'
-        ? submitPayments
-            .filter((payment) => payment.appliedUsd > 0)
-            .map((payment) => ({
-              method: payment.method,
-              amountUsd: payment.appliedUsd,
-              currency: payment.currency,
-              bankAccountId: payment.bankAccountId
-            }))
-        : [];
+    const appliedUsd = roundMoney(Math.min(receivedUsd, remainingUsd));
+    const account = accounts.find((item) => item.id === receivedAccountId) || null;
+    const draft: SalePaymentDraft = {
+      id: `pay-${Date.now()}`,
+      method: currentMethod.label,
+      amountUsd: appliedUsd,
+      currency: receivedCurrency,
+      bankAccountId: currentMethod.key === 'cash' ? account?.id || null : null,
+      affectsTreasury: currentMethod.key === 'cash'
+    };
+
+    if (appliedUsd + 0.004 >= remainingUsd) {
+      void finalizeSale(draft, receivedChangeUsd);
+      return;
+    }
+
+    setPayments((prev) => [...prev, draft]);
+    setScreen('payments');
+    show(`Pago agregado. Falta ${formatUsd(roundMoney(remainingUsd - appliedUsd))}.`);
+  };
+
+  const addAdvancePayment = (advance: M2Advance) => {
+    if (!(advance.balanceUsd > 0)) {
+      show('Ese anticipo no tiene saldo disponible.');
+      return;
+    }
+    const amountUsd = roundMoney(Math.min(advance.balanceUsd, remainingUsd || totalUsd));
+    if (!(amountUsd > 0)) {
+      show('El cobro ya está completo.');
+      return;
+    }
+    setPayments((prev) => [
+      ...prev,
+      {
+        id: `adv-${Date.now()}`,
+        method: 'Saldo Cliente',
+        amountUsd,
+        currency: 'USD',
+        bankAccountId: null,
+        affectsTreasury: false,
+        advanceId: advance.id
+      }
+    ]);
+    if (!customer || customer.id !== advance.customerId) {
+      const known = customers.find((item) => item.id === advance.customerId);
+      setCustomer(
+        known || {
+          id: advance.customerId,
+          name: advance.customerName,
+          docNumber: '',
+          phone: ''
+        }
+      );
+    }
+    setIsAdvanceOpen(false);
+    // El saldo suele cubrir solo una parte: el siguiente paso vuelve al cobro
+    // normal (efectivo/cuenta) para completar lo que falta.
+    setActiveMethod('cash');
+    show(`Saldo del cliente aplicado por ${formatUsd(amountUsd)}.`);
+  };
+
+  const removePayment = (id: string) => {
+    setPayments((prev) => prev.filter((payment) => payment.id !== id));
+  };
+
+  /** `changeUsd` es el vuelto que el cajero ya entregó al cerrar el cobro. */
+  const finalizeSale = async (extra: SalePaymentDraft | null, changeUsd = 0) => {
+    if (isSubmitting) return;
+    if (cart.length === 0) {
+      show('El carrito está vacío.');
+      return;
+    }
+
+    const allPayments = extra ? [...payments, extra] : payments;
+    const advancePayments = allPayments.filter((payment) => payment.advanceId);
+    const normalPayments = allPayments.filter(
+      (payment) => !payment.advanceId && payment.amountUsd > 0
+    );
+    const totalPaid = roundMoney(
+      allPayments.reduce((sum, payment) => sum + payment.amountUsd, 0)
+    );
+    const needsCredit = creditMode || advancePayments.length > 0;
+
+    if ((creditMode || advancePayments.length > 0) && !customer) {
+      show('Elige el cliente para registrar la cuenta por cobrar.');
+      return;
+    }
+    if (!needsCredit && totalPaid + 0.02 < totalUsd) {
+      show(`Falta por cobrar ${formatUsd(roundMoney(totalUsd - totalPaid))}.`);
+      return;
+    }
 
     setIsSubmitting(true);
     const result = await createQuickSale({
@@ -415,390 +769,1246 @@ export function Mobile2Sell() {
         sku: line.sku,
         name: line.name,
         quantity: line.quantity,
-        unitPriceUsd: line.unitPriceUsd
+        unitPriceUsd: line.unitPriceUsd,
+        quantityBase: line.quantityBase
       })),
       rate: safeRate,
-      paymentType: mode,
-      customerId: mode === 'CREDITO' ? customerId : null,
-      payments: salePayments
+      paymentType: needsCredit ? 'CREDITO' : 'CONTADO',
+      customerId: customer?.id || null,
+      payments: normalPayments.map((payment) => ({
+        method: payment.method,
+        amountUsd: payment.amountUsd,
+        currency: payment.currency,
+        bankAccountId: payment.bankAccountId,
+        affectsTreasury: payment.affectsTreasury
+      })),
+      discountPercent
     });
-    setIsSubmitting(false);
 
     if (!result.success) {
+      setIsSubmitting(false);
       show(result.error || 'No se pudo registrar la venta.');
       return;
     }
 
+    let warning = result.warning || '';
+    if (advancePayments.length > 0) {
+      if (!result.saleId) {
+        warning = [warning, 'No se pudo aplicar el anticipo: la venta no devolvió su identificador.']
+          .filter(Boolean)
+          .join(' ');
+      } else {
+        const receivableId = await findReceivableBySale(result.saleId);
+        if (!receivableId) {
+          warning = [
+            warning,
+            'No se encontró la cuenta por cobrar para aplicar el anticipo.'
+          ]
+            .filter(Boolean)
+            .join(' ');
+        } else {
+          for (const payment of advancePayments) {
+            if (!payment.advanceId) continue;
+            const applied = await applyCustomerAdvance(
+              payment.advanceId,
+              receivableId,
+              payment.amountUsd
+            );
+            if (!applied.ok) {
+              warning = [warning, applied.error || 'No se pudo aplicar el anticipo.']
+                .filter(Boolean)
+                .join(' ');
+            }
+          }
+        }
+      }
+    }
+
+    const soldLines = cart;
     setProducts((prev) =>
       prev.map((product) => {
-        const sold = cart.find((line) => line.sku === product.sku);
-        return sold
-          ? { ...product, stock: Math.max(0, roundMoney(product.stock - sold.quantity)) }
-          : product;
+        const line = soldLines.find((item) => item.sku === product.sku);
+        if (!line) return product;
+        const stockBase = Math.max(0, product.stockBase - line.quantityBase);
+        return {
+          ...product,
+          stockBase,
+          stock: stockInUnits(product, stockBase)
+        };
       })
     );
-    resetSaleForm();
-    scrollToTop();
-    show(
-      mode === 'CREDITO'
-        ? `Fiado anotado (${result.docNumber}).`
-        : `Venta ${result.docNumber} cobrada.`
-    );
-    if (result.warning) {
-      window.setTimeout(() => show(result.warning as string), 3000);
-    }
+
+    setDone({
+      saleId: result.saleId || '',
+      docNumber: result.docNumber || '',
+      totalUsd,
+      customerName: customer?.name || '',
+      customerPhone: customer?.phone || '',
+      changeUsd: roundMoney(changeUsd),
+      warning
+    });
+    setCart([]);
+    setCartDiscount(null);
+    setPayments([]);
+    setCustomer(null);
+    setCreditMode(false);
+    setActiveMethod('cash');
+    setReceivedText('');
+    setReceivedAccountId('');
+    setQtyProduct(null);
+    setIsSubmitting(false);
+    setScreen('done');
   };
 
+  const handleAdvance = () => {
+    if (creditMode) {
+      void finalizeSale(null);
+      return;
+    }
+    if (remainingUsd <= 0.02) {
+      void finalizeSale(null);
+      return;
+    }
+    if (activeMethod === 'advance') {
+      setIsAdvanceOpen(true);
+      return;
+    }
+    openReceived(activeMethod);
+  };
+
+  /* ------------------------------- Producto ------------------------------- */
+
+  const saveNewProduct = async () => {
+    const price = parseAmount(productPrice);
+    const stock = parseAmount(productStock);
+    if (!productName.trim()) {
+      show('Escribe el nombre del producto.');
+      return;
+    }
+    if (!(price > 0)) {
+      show('Escribe un precio mayor que cero.');
+      return;
+    }
+    setIsSavingProduct(true);
+    const result = await createQuickProduct({
+      name: productName,
+      category: productCategory,
+      priceUsd: price,
+      stock: Number.isFinite(stock) ? stock : 0,
+      unit: productUnit
+    });
+    setIsSavingProduct(false);
+    if (!result.ok || !result.data) {
+      show(result.error || 'No se pudo guardar el producto.');
+      return;
+    }
+    setProducts((prev) => [result.data as M2Product, ...prev]);
+    setProductName('');
+    setProductPrice('');
+    setProductStock('');
+    setProductCategory('');
+    setProductUnit('Unidad');
+    setIsNewProductOpen(false);
+    show(`"${result.data.name}" agregado al catálogo.`);
+  };
+
+  /* -------------------------------- Pedido -------------------------------- */
+
+  /** Abre la hoja con los datos del cliente ya elegido (o vacíos). */
+  const openPark = () => {
+    setParkName(customer?.name || '');
+    setParkDoc(customer?.docNumber || '');
+    setParkPhone(customer?.phone || '');
+    setIsParkOpen(true);
+  };
+
+  const saveParked = async () => {
+    if (cart.length === 0) {
+      show('No hay productos en el carrito.');
+      return;
+    }
+    setIsSavingPark(true);
+    const result = await saveParkedOrder({
+      lines: cart.map((line) => ({
+        sku: line.sku,
+        name: line.name,
+        quantity: line.quantity,
+        unitPriceUsd: line.unitPriceUsd,
+        quantityBase: line.quantityBase
+      })),
+      customerName: parkName,
+      customerDoc: parkDoc,
+      customerPhone: parkPhone
+    });
+    setIsSavingPark(false);
+    if (!result.ok) {
+      show(result.error || 'No se pudo guardar el pedido.');
+      return;
+    }
+
+    setCart([]);
+    setCartDiscount(null);
+    setPayments([]);
+    setCustomer(null);
+    setCreditMode(false);
+    setIsParkOpen(false);
+    setParkName('');
+    setParkDoc('');
+    setParkPhone('');
+    setScreen('catalog');
+    show(`Pedido ${result.data} guardado.`);
+  };
+
+  const resetSale = () => {
+    setCart([]);
+    setCartDiscount(null);
+    setPayments([]);
+    setCustomer(null);
+    setCreditMode(false);
+    setActiveMethod('cash');
+    setDone(null);
+    setSearch('');
+    setActiveCategory('ALL');
+    setMultiplier(1);
+    setReceivedText('');
+    setReceivedAccountId('');
+    setQtyProduct(null);
+    setScreen('catalog');
+  };
+
+  const openReceipt = () => {
+    if (!done?.saleId) {
+      show('No se encontró el comprobante de esta venta.');
+      return;
+    }
+    navigate(`/ventas-flash/reporte/${done.saleId}`);
+  };
+
+  const doneWhatsapp = done
+    ? (() => {
+        const phone = whatsappNumber(done.customerPhone);
+        if (!phone) return '';
+        const text = `Hola ${done.customerName}, su compra quedó registrada. Total: ${formatBs(
+          roundMoney(done.totalUsd * safeRate)
+        )} (${formatUsd(done.totalUsd)}). ¡Gracias!`;
+        return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+      })()
+    : '';
+
+  /* -------------------------------- Render -------------------------------- */
+
+  const customerAction = (
+    <button
+      type="button"
+      className="m2-btn m2-btn--icon m2-btn--green"
+      onClick={() => setIsCustomerSheetOpen(true)}
+      aria-label="Incluir un cliente"
+      title="Incluir un cliente"
+    >
+      <UserPlus size={20} strokeWidth={2.4} />
+    </button>
+  );
+
   return (
-    <div className="m2-screen" ref={screenRef}>
-      <h1 className="m2-page-title">Venta rápida</h1>
+    <div className="m2-screen m2-sell" ref={rootRef}>
+      {/* ------------------------------ Catálogo ------------------------------ */}
+      {screen === 'catalog' ? (
+        <>
+          <SellHead title="Vender" action={customerAction} />
 
-      <div className="m2-search">
-        <span className="m2-search__icon" aria-hidden="true">
-          <Search size={20} />
-        </span>
-        <input
-          className="m2-input"
-          type="search"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Buscar producto o código"
-          aria-label="Buscar producto"
-        />
-      </div>
-
-      {error ? <M2Error message={error} /> : null}
-      {isLoading ? <M2Loading label="Cargando mercancía…" /> : null}
-
-      {!isLoading && filteredProducts.length === 0 ? (
-        <M2Empty
-          title="No hay productos"
-          hint={search.trim() ? 'Prueba con otro nombre o código.' : 'Registra mercancía para poder vender.'}
-        />
-      ) : null}
-
-      <div className="m2-stack">
-        {filteredProducts.map((product) => (
-          <button
-            key={product.sku}
-            type="button"
-            className="m2-product"
-            onClick={() => addToCart(product)}
-            disabled={product.stock <= 0}
-          >
-            <div className="m2-product__main">
-              <div className="m2-product__name">{product.name}</div>
-              <div className="m2-product__meta">
-                {product.stock > 0
-                  ? `${formatQty(product.stock)} ${product.unit.toLowerCase()} disponibles`
-                  : 'Agotado'}
-              </div>
+          <div className="m2-sell-tools">
+            <div className="m2-search">
+              <span className="m2-search__icon" aria-hidden="true">
+                <Search size={20} />
+              </span>
+              <input
+                className="m2-input"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Buscar producto o código"
+                aria-label="Buscar producto"
+              />
             </div>
-            <div className="m2-product__price">{formatUsd(product.priceUsd)}</div>
-          </button>
-        ))}
-      </div>
-
-      {cart.length > 0 ? (
-        <div className="m2-totalbar">
-          <div className="m2-totalbar__row">
-            <span className="m2-meta">
-              {formatQty(unitsCount)} {unitsCount === 1 ? 'artículo' : 'artículos'}
-            </span>
-            <span className="m2-amount m2-amount--lg">{formatUsd(totalUsd)}</span>
+            <button
+              type="button"
+              className="m2-sell-mult"
+              onClick={() => setMultiplier((prev) => (prev >= 9 ? 1 : prev + 1))}
+              aria-label="Cambiar el multiplicador de cantidad"
+              title="Multiplicador de cantidad"
+            >
+              {multiplier}x
+            </button>
+            <button
+              type="button"
+              className={`m2-sell-mult${activeCategory === 'FEATURED' ? ' is-active' : ''}`}
+              onClick={() => setActiveCategory((prev) => (prev === 'FEATURED' ? 'ALL' : 'FEATURED'))}
+              aria-label="Ver productos destacados"
+              title="Destacados"
+            >
+              <Star size={18} strokeWidth={2.4} />
+            </button>
           </div>
-          <button type="button" className="m2-btn m2-btn--green m2-btn--block m2-btn--cta" onClick={openCheckout}>
-            Cobrar {formatUsd(totalUsd)}
-          </button>
-        </div>
+
+          <div className="m2-sell-tabs" role="tablist" aria-label="Categorías">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === 'ALL'}
+              className={`m2-chip${activeCategory === 'ALL' ? ' is-active' : ''}`}
+              onClick={() => setActiveCategory('ALL')}
+            >
+              Todos
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === 'FEATURED'}
+              className={`m2-chip${activeCategory === 'FEATURED' ? ' is-active' : ''}`}
+              onClick={() => setActiveCategory('FEATURED')}
+            >
+              Destacados
+            </button>
+            {categories.map((category) => (
+              <button
+                key={category}
+                type="button"
+                role="tab"
+                aria-selected={activeCategory === category}
+                className={`m2-chip${activeCategory === category ? ' is-active' : ''}`}
+                onClick={() => setActiveCategory(category)}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+
+          {error ? <M2Error message={error} /> : null}
+          {isLoading ? <M2Loading label="Cargando mercancía…" /> : null}
+
+          {!isLoading && filteredProducts.length === 0 ? (
+            <M2Empty
+              title="No hay productos"
+              hint={
+                search.trim() || activeCategory !== 'ALL'
+                  ? 'Prueba con otra búsqueda o categoría.'
+                  : 'Registra mercancía o usa el recuadro + para crear un producto.'
+              }
+            />
+          ) : null}
+
+          <div className="m2-prodgrid">
+            {filteredProducts.map((product) => {
+              const quantity = quantityInCart(product.sku);
+              const available = productAvailable(product);
+              return (
+                <button
+                  key={product.sku}
+                  type="button"
+                  className="m2-prod"
+                  onClick={() => pickProduct(product)}
+                  disabled={available <= 0}
+                >
+                  <span className="m2-prod__media">
+                    {product.imageUrl ? (
+                      <img src={product.imageUrl} alt="" loading="lazy" />
+                    ) : (
+                      <Package size={28} strokeWidth={1.8} aria-hidden="true" />
+                    )}
+                    {product.isFeatured ? (
+                      <span className="m2-prod__star" aria-hidden="true">
+                        <Star size={13} strokeWidth={2.4} fill="currentColor" />
+                      </span>
+                    ) : null}
+                    {quantity > 0 ? (
+                      <span className="m2-prod__qty">{formatQty(quantity)}x</span>
+                    ) : null}
+                  </span>
+                  <span className="m2-prod__body">
+                    <span className="m2-prod__name">{product.name}</span>
+                    <span className="m2-prod__stock">
+                      {available > 0 ? formatBaseQuantity(product.stockBase, product.measureType) : 'Agotado'}
+                    </span>
+                    <span className="m2-prod__prices">
+                      {product.pricePreviousUsd ? (
+                        <span className="m2-prod__prev">{formatUsd(product.pricePreviousUsd)}</span>
+                      ) : null}
+                      <span className="m2-prod__price">{formatUsd(product.priceUsd)}</span>
+                    </span>
+                    <span className="m2-prod__bs">{formatBs(roundMoney(product.priceUsd * safeRate))}</span>
+                  </span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              className="m2-prod m2-prod--add"
+              onClick={() => setIsNewProductOpen(true)}
+            >
+              <span className="m2-prod__media m2-prod__media--add">
+                <Plus size={30} strokeWidth={2.2} aria-hidden="true" />
+              </span>
+              <span className="m2-prod__body">
+                <span className="m2-prod__name">Nuevo producto</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="m2-totalbar">
+            {cart.length === 0 ? (
+              <button type="button" className="m2-btn m2-btn--block m2-cartbar is-idle" disabled>
+                Ningún ítem
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="m2-btn m2-btn--green m2-btn--block m2-cartbar"
+                onClick={() => setScreen('cart')}
+              >
+                <span>
+                  {formatQty(itemsCount)} {itemsCount === 1 ? 'ítem' : 'ítems'} = {formatBs(totalBs)}
+                </span>
+                <ChevronRight size={20} strokeWidth={2.6} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </>
       ) : null}
 
-      {isCheckoutOpen ? (
-        <M2Sheet title="Cobrar" onClose={() => (isSubmitting ? null : setIsCheckoutOpen(false))}>
-          <div className="m2-list">
-            {cart.map((line) => (
-              <div key={line.sku} className="m2-row">
-                <div className="m2-row__main">
-                  <div className="m2-row__title">{line.name}</div>
-                  <div className="m2-row__sub">
-                    {formatUsd(line.unitPriceUsd)} × {formatQty(line.quantity)}
-                  </div>
+      {/* ------------------------------ Cantidad ------------------------------ */}
+      {screen === 'quantity' && qtyProduct ? (
+        <>
+          <M2PageHead
+            title={`Cantidad de ${qtyProduct.name}`}
+            onBack={() => {
+              setQtyProduct(null);
+              setScreen(qtyReturn);
+            }}
+          />
+
+          <div className="m2-qty">
+            <p className="m2-qty__prompt">Digite la cantidad a vender:</p>
+            <div className="m2-qty__display" aria-live="polite">
+              {qtyText || '0'}
+            </div>
+            <p className="m2-qty__meta">
+              {formatUsd(qtyProduct.priceUsd)} por {unitLabelFor(makeLine(qtyProduct, 1))} ·{' '}
+              {formatBaseQuantity(qtyProduct.stockBase, qtyProduct.measureType)} disponibles
+            </p>
+            <p className="m2-qty__meta">
+              {qtyProduct.allowDecimal
+                ? `Se vende por ${MEASURE_UNITS[qtyProduct.measureType].majorName} y admite decimales.`
+                : 'Se vende por unidades enteras.'}
+            </p>
+          </div>
+
+          <div className="m2-keypad" role="group" aria-label="Teclado numérico">
+            {KEYPAD.map((digit) => (
+              <button key={digit} type="button" className="m2-key" onClick={() => setQtyText((prev) => `${prev}${digit}`)}>
+                {digit}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="m2-key"
+              onClick={() => setQtyText((prev) => (prev.includes(',') ? prev : prev === '' ? '0,' : `${prev},`))}
+              disabled={!qtyProduct.allowDecimal}
+              aria-label="Separador decimal"
+            >
+              ,
+            </button>
+            <button type="button" className="m2-key" onClick={() => setQtyText((prev) => `${prev}0`)}>
+              0
+            </button>
+            <button
+              type="button"
+              className="m2-key"
+              onClick={() => setQtyText((prev) => prev.slice(0, -1))}
+              aria-label="Borrar último dígito"
+            >
+              <Delete size={22} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="m2-btn m2-btn--green m2-btn--block m2-btn--cta"
+            onClick={confirmQuantity}
+          >
+            Enviar al carrito
+          </button>
+        </>
+      ) : null}
+
+      {/* ------------------------------- Carrito ------------------------------ */}
+      {screen === 'cart' ? (
+        <>
+          <SellHead title="Carrito" onBack={() => setScreen('catalog')} action={customerAction} />
+
+          {customer ? (
+            <div className="m2-cartcustomer">
+              <div>
+                <div className="m2-row__title">{customer.name}</div>
+                <div className="m2-row__sub">
+                  {customer.docNumber || customer.phone || 'Cliente seleccionado'}
                 </div>
-                <div className="m2-stepper">
+              </div>
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet"
+                onClick={() => selectCustomer(null)}
+              >
+                Quitar
+              </button>
+            </div>
+          ) : null}
+
+          <div className="m2-cartlist">
+            {cart.map((line) => (
+              <div key={line.sku} className="m2-cartline">
+                <div className="m2-cartline__top">
                   <button
                     type="button"
-                    className="m2-stepper__btn"
-                    onClick={() => changeQuantity(line.sku, -1)}
-                    aria-label={`Quitar uno de ${line.name}`}
+                    className="m2-cartline__qty"
+                    onClick={() => openQuantity(line.sku, 'cart')}
+                    aria-label={`Editar la cantidad de ${line.name}`}
                   >
-                    <Minus size={16} strokeWidth={2.5} />
+                    {formatQty(line.quantity)}
+                    <span aria-hidden="true"> ×</span>
                   </button>
-                  <span className="m2-stepper__value">{formatQty(line.quantity)}</span>
-                  <button
-                    type="button"
-                    className="m2-stepper__btn"
-                    onClick={() => changeQuantity(line.sku, 1)}
-                    aria-label={`Agregar uno de ${line.name}`}
-                  >
-                    <Plus size={16} strokeWidth={2.5} />
-                  </button>
-                  <button
-                    type="button"
-                    className="m2-stepper__btn"
-                    onClick={() => removeLine(line.sku)}
-                    aria-label={`Quitar ${line.name}`}
-                  >
-                    <Trash size={16} strokeWidth={2.4} />
-                  </button>
+                  <div className="m2-cartline__main">
+                    <div className="m2-cartline__name">{line.name}</div>
+                    <div className="m2-cartline__prices">
+                      {line.pricePreviousUsd ? (
+                        <span className="m2-cartline__prev">{formatUsd(line.pricePreviousUsd)}</span>
+                      ) : null}
+                      <span>
+                        {formatUsd(line.unitPriceUsd)} / {unitLabelFor(line)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="m2-cartline__value">{formatUsd(lineNet(line))}</div>
+                </div>
+                <div className="m2-cartline__bottom">
+                  <div className="m2-cartline__flags">
+                    {line.discount ? (
+                      <span className="m2-badge m2-badge--warn">
+                        Descuento{' '}
+                        {line.discount.type === 'percent'
+                          ? `${formatQty(line.discount.value)} %`
+                          : formatUsd(line.discount.value)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="m2-stepper">
+                    <button
+                      type="button"
+                      className="m2-stepper__btn"
+                      onClick={() => stepLine(line.sku, -1)}
+                      aria-label={`Quitar uno de ${line.name}`}
+                    >
+                      <Minus size={16} strokeWidth={2.5} />
+                    </button>
+                    <button
+                      type="button"
+                      className="m2-stepper__value"
+                      onClick={() => openQuantity(line.sku, 'cart')}
+                      aria-label={`Editar la cantidad de ${line.name}`}
+                    >
+                      {formatQty(line.quantity)}
+                    </button>
+                    <button
+                      type="button"
+                      className="m2-stepper__btn"
+                      onClick={() => stepLine(line.sku, 1)}
+                      aria-label={`Agregar uno de ${line.name}`}
+                    >
+                      <Plus size={16} strokeWidth={2.5} />
+                    </button>
+                    <button
+                      type="button"
+                      className="m2-stepper__btn"
+                      onClick={() => removeLine(line.sku)}
+                      aria-label={`Quitar ${line.name}`}
+                    >
+                      <Trash size={16} strokeWidth={2.4} />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="m2-tabs m2-tabs--2" role="tablist" aria-label="Forma de cobro">
+          <div className="m2-carttotal">
+            <button type="button" className="m2-carttotal__link" onClick={openDiscountSheet}>
+              Dar descuento
+            </button>
+            {totalDiscountUsd > 0 ? (
+              <div className="m2-carttotal__row">
+                <span className="m2-meta">Descuento</span>
+                <span className="m2-amount m2-amount--sm m2-tone-down">
+                  − {formatUsd(discountUsd)}
+                </span>
+              </div>
+            ) : null}
+            <div className="m2-carttotal__row">
+              <span className="m2-carttotal__label">TOTAL:</span>
+              <span className="m2-carttotal__value">{formatBs(totalBs)}</span>
+            </div>
+            <div className="m2-carttotal__row">
+              <span className="m2-meta">En dólares</span>
+              <span className="m2-amount m2-amount--sm">{formatUsd(totalUsd)}</span>
+            </div>
+          </div>
+
+          <div className="m2-totalbar">
+            <div className="m2-cartbar-row">
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet m2-btn--icon"
+                onClick={openDiscountSheet}
+                aria-label="Descuento y opciones"
+                title="Descuento"
+              >
+                <Ellipsis size={20} strokeWidth={2.4} />
+              </button>
+              <button
+                type="button"
+                className="m2-btn m2-btn--green m2-cartbar"
+                onClick={() => setScreen('payments')}
+              >
+                <span>
+                  {formatQty(itemsCount)} {itemsCount === 1 ? 'ítem' : 'ítems'} = {formatBs(totalBs)}
+                </span>
+                <ChevronRight size={20} strokeWidth={2.6} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {/* ------------------------------- Pagos -------------------------------- */}
+      {screen === 'payments' ? (
+        <>
+          <SellHead title="Pagos" onBack={() => setScreen('cart')} action={customerAction} />
+
+          <div className="m2-payhead">
+            <p className="m2-payhead__amount">{formatBs(totalBs)}</p>
+            <p className="m2-payhead__alt">{formatUsd(totalUsd)}</p>
+            {totalDiscountUsd > 0 ? (
+              <p className="m2-payhead__note">Incluye descuento de {formatUsd(discountUsd)}</p>
+            ) : null}
+          </div>
+
+          <div className="m2-paytools">
             <button
               type="button"
-              role="tab"
-              aria-selected={mode === 'CONTADO'}
-              className={`m2-tab${mode === 'CONTADO' ? ' is-active' : ''}`}
-              onClick={() => setMode('CONTADO')}
+              className={`m2-btn m2-btn--quiet${customer ? ' m2-btn--yellow' : ''}`}
+              onClick={() => setIsCustomerSheetOpen(true)}
             >
-              Contado
+              <UserPlus size={17} strokeWidth={2.4} aria-hidden="true" />
+              {customer ? customer.name : 'Incluir un cliente'}
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={mode === 'CREDITO'}
-              className={`m2-tab${mode === 'CREDITO' ? ' is-active' : ''}`}
-              onClick={() => setMode('CREDITO')}
+              className={`m2-btn m2-btn--quiet${creditMode ? ' m2-btn--yellow' : ''}`}
+              onClick={() => setCreditMode((prev) => !prev)}
+              aria-pressed={creditMode}
             >
-              Fiado
+              Venta a crédito
             </button>
           </div>
 
-          {mode === 'CONTADO' ? (
-            <>
-              {addedPayments.length > 0 ? (
-                <div className="m2-field">
-                  <span className="m2-field__label">Pagos del cobro</span>
-                  <div className="m2-list">
-                    {addedPayments.map((payment) => (
-                      <div key={payment.id} className="m2-row">
-                        <div className="m2-row__main">
-                          <div className="m2-row__title">{payment.method}</div>
-                          <div className="m2-row__sub">
-                            {formatMoney(payment.amount, payment.currency)}
-                            {payment.change > 0
-                              ? ` · Vuelto ${formatMoney(payment.change, payment.currency)}`
-                              : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="m2-stepper__btn"
-                          onClick={() => removePayment(payment.id)}
-                          aria-label={`Quitar pago con ${payment.method}`}
-                        >
-                          <Trash size={16} strokeWidth={2.4} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+          {creditMode ? (
+            <p className="m2-paynote">
+              {customer
+                ? `El saldo quedará en cuentas por cobrar a nombre de ${customer.name}.`
+                : 'Para vender a crédito primero incluye un cliente.'}
+            </p>
+          ) : null}
 
-              <div className="m2-field">
-                <span className="m2-field__label">
-                  {isFullyCovered ? 'Pago completo' : 'Agregar forma de pago'}
-                </span>
-                <div className="m2-paygrid">
-                  <button
-                    type="button"
-                    className={`m2-pay${draftKey === 'cash-ves' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setDraftKey('cash-ves');
-                      setDraftText(null);
-                    }}
-                    aria-pressed={draftKey === 'cash-ves'}
-                    disabled={isFullyCovered}
-                  >
-                    <span className="m2-pay__label">Efectivo Bs</span>
-                    <span className="m2-pay__amount">Bolívares</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`m2-pay${draftKey === 'cash-usd' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setDraftKey('cash-usd');
-                      setDraftText(null);
-                    }}
-                    aria-pressed={draftKey === 'cash-usd'}
-                    disabled={isFullyCovered}
-                  >
-                    <span className="m2-pay__label">Efectivo $</span>
-                    <span className="m2-pay__amount">Dólares</span>
-                  </button>
-                  {bankAccount ? (
+          {payments.length > 0 ? (
+            <div className="m2-field">
+              <span className="m2-field__label">Pagos del cobro</span>
+              <div className="m2-list">
+                {payments.map((payment) => (
+                  <div key={payment.id} className="m2-row">
+                    <div className="m2-row__main">
+                      <div className="m2-row__title">{payment.method}</div>
+                      <div className="m2-row__sub">
+                        {formatMoney(
+                          payment.currency === 'VES'
+                            ? roundMoney(payment.amountUsd * safeRate)
+                            : payment.amountUsd,
+                          payment.currency
+                        )}
+                        {payment.bankAccountId
+                          ? ` · ${accounts.find((item) => item.id === payment.bankAccountId)?.name || 'Cuenta'}`
+                          : ''}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className={`m2-pay${draftKey === 'account' ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setDraftKey('account');
-                        setDraftText(null);
-                      }}
-                      aria-pressed={draftKey === 'account'}
-                      disabled={isFullyCovered}
+                      className="m2-stepper__btn"
+                      onClick={() => removePayment(payment.id)}
+                      aria-label={`Quitar pago con ${payment.method}`}
                     >
-                      <span className="m2-pay__label">{bankAccount.name}</span>
-                      <span className="m2-pay__amount">{bankAccount.currency}</span>
+                      <Trash size={16} strokeWidth={2.4} />
                     </button>
-                  ) : null}
-                </div>
+                  </div>
+                ))}
               </div>
+            </div>
+          ) : null}
 
-              {accounts.length > 1 ? (
-                <label className="m2-field">
-                  <span className="m2-field__label">Cuenta del pago</span>
-                  <select
-                    className="m2-select"
-                    value={bankAccount?.id || ''}
-                    disabled={isFullyCovered}
-                    onChange={(event) => {
-                      setBankId(event.target.value);
-                      setDraftKey('account');
-                      setDraftText(null);
-                    }}
-                  >
-                    {accounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} ({account.currency})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
+          <div className="m2-methodgrid" role="group" aria-label="Formas de pago">
+            {PAY_METHODS.map((method) => {
+              const Icon = method.icon;
+              const active = activeMethod === method.key;
+              return (
+                <button
+                  key={method.key}
+                  type="button"
+                  className={`m2-method${active ? ' is-active' : ''}`}
+                  onClick={() => setActiveMethod(method.key)}
+                  aria-pressed={active}
+                  disabled={creditMode}
+                >
+                  <Icon size={26} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{method.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-              <div className="m2-field">
-                <span className="m2-field__label">
-                  Monto del pago en {draftOption.currency === 'VES' ? 'bolívares' : 'dólares'}
-                </span>
-                <div className="m2-amountfield">
-                  <span className="m2-amountfield__tag">{draftOption.currency === 'VES' ? 'Bs.' : '$'}</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={draftText ?? draftAuto.toFixed(2)}
-                    disabled={isFullyCovered}
-                    onChange={(event) => setDraftText(event.target.value)}
-                    onFocus={(event) => event.currentTarget.select()}
-                    placeholder="0,00"
-                    aria-label="Monto del pago, se puede escribir a mano"
-                  />
-                </div>
-                <span className="m2-meta">
-                  {isFullyCovered
-                    ? 'El pago está completo. Puedes cobrar.'
-                    : canCharge
-                      ? submitChangeUsd > 0.004
-                        ? `Con este monto se completa el cobro. Vuelto ${formatUsd(submitChangeUsd)}.`
-                        : 'Con este monto se completa el cobro.'
-                      : `Aún falta ${formatUsd(submitRemainingUsd)}. Puedes repartirlo entre varias formas de pago.`}
-                </span>
-                {isDraftManual && !isFullyCovered ? (
-                  <button type="button" className="m2-linkbtn" onClick={() => setDraftText(null)}>
-                    Usar lo que falta
-                  </button>
-                ) : null}
+          {!creditMode ? (
+            <div className="m2-paybalance">
+              <div className="m2-inline">
+                <span className="m2-meta">Pagado</span>
+                <span className="m2-amount m2-amount--sm">{formatUsd(paidUsd)}</span>
               </div>
+              <div className="m2-inline">
+                <span className="m2-meta">{remainingUsd > 0.02 ? 'Falta' : 'Completo'}</span>
+                <span
+                  className={`m2-amount m2-amount--sm${remainingUsd > 0.02 ? ' m2-tone-down' : ''}`}
+                >
+                  {formatUsd(remainingUsd)}
+                </span>
+              </div>
+            </div>
+          ) : null}
 
+          <div className="m2-totalbar m2-paybar">
+            <button
+              type="button"
+              className="m2-btn m2-btn--block m2-btn--quiet"
+              onClick={openPark}
+              disabled={isSubmitting}
+            >
+              Guardar pedido
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--green m2-btn--block"
+              onClick={handleAdvance}
+              disabled={isSubmitting || (creditMode && !customer)}
+            >
+              {isSubmitting
+                ? 'Guardando…'
+                : creditMode
+                  ? `Vender a crédito ${formatUsd(totalUsd)}`
+                  : remainingUsd <= 0.02
+                    ? `Finalizar venta ${formatUsd(totalUsd)}`
+                    : 'Avanzar'}
+              <ChevronRight size={20} strokeWidth={2.6} aria-hidden="true" />
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {/* --------------------------- Valor recibido --------------------------- */}
+      {screen === 'received' ? (
+        <>
+          <SellHead
+            title={`Pagos: ${currentMethod.label}`}
+            onBack={() => setScreen('payments')}
+          />
+
+          <div className="m2-received">
+            <p className="m2-received__label">VALOR RECIBIDO</p>
+            <p className="m2-received__amount">
+              {formatMoney(receivedValue, receivedCurrency)}
+            </p>
+            <p className="m2-received__total">
+              Total a pagar: {formatMoney(roundMoney(remainingUsd * safeRate), 'VES')} ·{' '}
+              {formatUsd(remainingUsd)}
+            </p>
+
+            <div className="m2-received__currency">
               <button
                 type="button"
-                className="m2-btn m2-btn--quiet m2-btn--block"
-                onClick={addPayment}
-                disabled={isFullyCovered || draftValue <= 0}
+                className={`m2-chip${receivedCurrency === 'VES' ? ' is-active' : ''}`}
+                onClick={() => switchReceivedCurrency('VES')}
               >
-                + Agregar pago
+                Bolívares
               </button>
+              <button
+                type="button"
+                className={`m2-chip${receivedCurrency === 'USD' ? ' is-active' : ''}`}
+                onClick={() => switchReceivedCurrency('USD')}
+              >
+                Dólares
+              </button>
+              <button
+                type="button"
+                className="m2-linkbtn"
+                onClick={() =>
+                  setReceivedText(
+                    formatInputAmount(
+                      receivedCurrency === 'VES' ? remainingUsd * safeRate : remainingUsd
+                    )
+                  )
+                }
+              >
+                Usar total
+              </button>
+            </div>
 
-              <div className="m2-card">
-                <div className="m2-inline">
-                  <span className="m2-meta">Total</span>
-                  <span className="m2-amount m2-amount--md">{formatUsd(totalUsd)}</span>
-                </div>
-                <div className="m2-inline" style={{ marginTop: 6 }}>
-                  <span className="m2-meta">En bolívares</span>
-                  <span className="m2-amount m2-amount--sm">{formatBs(totalBs)}</span>
-                </div>
-                <div className="m2-inline" style={{ marginTop: 6 }}>
-                  <span className="m2-meta">Pagado</span>
-                  <span className="m2-amount m2-amount--md">{formatUsd(addedPaidUsd)}</span>
-                </div>
-                <div className="m2-inline" style={{ marginTop: 6 }}>
-                  <span className="m2-meta">{remainingUsd > 0.004 ? 'Falta' : 'Vuelto'}</span>
-                  <span
-                    className={`m2-amount m2-amount--md${remainingUsd > 0.004 ? ' m2-tone-down' : ''}`}
+            {currentMethod.key === 'cash' && accounts.length > 0 ? (
+              <div className="m2-received__accounts">
+                <span className="m2-field__label">¿Dónde entra el dinero?</span>
+                <div className="m2-chips">
+                  <button
+                    type="button"
+                    className={`m2-chip${receivedAccountId === '' ? ' is-active' : ''}`}
+                    onClick={() => setReceivedAccountId('')}
                   >
-                    {formatUsd(remainingUsd > 0.004 ? remainingUsd : addedChangeUsd)}
-                  </span>
+                    Caja
+                  </button>
+                  {accounts.map((account) => (
+                    <button
+                      key={account.id}
+                      type="button"
+                      className={`m2-chip${receivedAccountId === account.id ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setReceivedAccountId(account.id);
+                        switchReceivedCurrency(account.currency);
+                      }}
+                    >
+                      {account.name}
+                    </button>
+                  ))}
                 </div>
               </div>
-            </>
-          ) : (
-            <>
-              <label className="m2-field">
-                <span className="m2-field__label">Cliente del fiado</span>
-                <input
-                  className="m2-input"
-                  type="search"
-                  value={customerSearch}
-                  onChange={(event) => setCustomerSearch(event.target.value)}
-                  placeholder="Buscar por nombre o cédula"
-                />
-              </label>
+            ) : null}
 
-              <div className="m2-list" style={{ maxHeight: 260, overflowY: 'auto' }}>
-                {filteredCustomers.length === 0 ? (
-                  <M2Empty title="Sin clientes" hint="Registra clientes desde el panel para anotar fiados." />
-                ) : (
-                  filteredCustomers.map((customer) => (
-                    <button
-                      key={customer.id}
-                      type="button"
-                      className={`m2-product${customerId === customer.id ? ' is-selected' : ''}`}
-                      style={{
-                        marginBottom: 8,
-                        borderColor: customerId === customer.id ? 'var(--m2-line)' : undefined
-                      }}
-                      onClick={() => setCustomerId(customer.id)}
-                    >
-                      <div className="m2-product__main">
-                        <div className="m2-product__name">{customer.name}</div>
-                        <div className="m2-product__meta">{customer.docNumber || customer.phone || 'Sin documento'}</div>
-                      </div>
-                      {customerId === customer.id ? <span className="m2-badge m2-badge--ok">Elegido</span> : null}
-                    </button>
-                  ))
-                )}
-              </div>
+            <p className={`m2-received__change${receivedEnough ? '' : ' is-short'}`}>
+              {receivedEnough
+                ? `Vuelto: ${formatMoney(receivedChange, receivedCurrency)}`
+                : `Falta: ${formatMoney(receivedMissing, receivedCurrency)}`}
+            </p>
+          </div>
 
-              <p className="m2-meta">
-                Se anotará un fiado de {formatUsd(totalUsd)} a nombre de{' '}
-                <strong>{selectedCustomer ? selectedCustomer.name : '—'}</strong>.
-              </p>
-            </>
-          )}
+          <div className="m2-keypad" role="group" aria-label="Teclado numérico">
+            {KEYPAD.map((digit) => (
+              <button key={digit} type="button" className="m2-key" onClick={() => pressKey(digit)}>
+                {digit}
+              </button>
+            ))}
+            <button type="button" className="m2-key" onClick={() => pressKey(',')} aria-label="Separador decimal">
+              ,
+            </button>
+            <button type="button" className="m2-key" onClick={() => pressKey('0')}>
+              0
+            </button>
+            <button type="button" className="m2-key" onClick={() => pressKey('back')} aria-label="Borrar último dígito">
+              <Delete size={22} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          </div>
 
           <button
             type="button"
-            className="m2-btn m2-btn--primary m2-btn--block m2-btn--cta"
-            onClick={confirmSale}
+            className="m2-btn m2-btn--green m2-btn--block m2-btn--cta"
+            onClick={addPaymentAndContinue}
             disabled={isSubmitting}
           >
             {isSubmitting
               ? 'Guardando…'
-              : mode === 'CREDITO'
-                ? `Anotar fiado ${formatUsd(totalUsd)}`
-                : `Cobrar ${formatUsd(totalUsd)}`}
+              : `Finalizar ${formatMoney(receivedValue, receivedCurrency)}`}
+          </button>
+        </>
+      ) : null}
+
+      {/* -------------------------------- Hecho ------------------------------- */}
+      {screen === 'done' && done ? (
+        <>
+          <SellHead title="Hecho" />
+          <div className="m2-done">
+            <div className="m2-done__check" aria-hidden="true">
+              <Check size={64} strokeWidth={3.2} />
+            </div>
+            <p className="m2-done__title">Hecho</p>
+            <p className="m2-done__amount">{formatBs(roundMoney(done.totalUsd * safeRate))}</p>
+            <p className="m2-done__alt">{formatUsd(done.totalUsd)}</p>
+            {done.customerName ? (
+              <p className="m2-done__customer">{done.customerName}</p>
+            ) : null}
+            {done.changeUsd > 0 ? (
+              <p className="m2-done__customer">
+                Vuelto: {formatBs(roundMoney(done.changeUsd * safeRate))} ·{' '}
+                {formatUsd(done.changeUsd)}
+              </p>
+            ) : null}
+            {done.docNumber ? <p className="m2-meta">Comprobante {done.docNumber}</p> : null}
+            {done.warning ? <M2Error message={done.warning} /> : null}
+          </div>
+
+          {doneWhatsapp ? (
+            <a className="m2-done__wa" href={doneWhatsapp} target="_blank" rel="noreferrer">
+              <span aria-hidden="true">💬</span>
+              Hablar con cliente
+            </a>
+          ) : null}
+
+          <button type="button" className="m2-btn m2-btn--block" onClick={openReceipt}>
+            <Receipt size={20} strokeWidth={2.2} aria-hidden="true" />
+            Recibo
+          </button>
+          <button
+            type="button"
+            className="m2-btn m2-btn--green m2-btn--block m2-btn--cta"
+            onClick={resetSale}
+          >
+            Realizar nueva venta
+          </button>
+        </>
+      ) : null}
+
+      {/* ------------------------------- Hojas -------------------------------- */}
+
+      {isCustomerSheetOpen ? (
+        <M2Sheet
+          title="Incluir un cliente"
+          onClose={() => {
+            setIsCustomerSheetOpen(false);
+            setIsNewCustomerOpen(false);
+          }}
+        >
+          <div className="m2-search">
+            <span className="m2-search__icon" aria-hidden="true">
+              <Search size={20} />
+            </span>
+            <input
+              className="m2-input"
+              type="search"
+              value={customerSearch}
+              onChange={(event) => setCustomerSearch(event.target.value)}
+              placeholder="Buscar por nombre, cédula o teléfono"
+              aria-label="Buscar cliente"
+            />
+          </div>
+
+          <div className="m2-sheet-list">
+            <button
+              type="button"
+              className="m2-product"
+              onClick={() => selectCustomer(null)}
+            >
+              <div className="m2-product__main">
+                <div className="m2-product__name">Consumidor final</div>
+                <div className="m2-product__meta">Sin datos del cliente</div>
+              </div>
+            </button>
+            {filteredCustomers.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="m2-product"
+                onClick={() => selectCustomer(item)}
+              >
+                <div className="m2-product__main">
+                  <div className="m2-product__name">{item.name}</div>
+                  <div className="m2-product__meta">
+                    {item.docNumber || item.phone || 'Sin documento'}
+                  </div>
+                </div>
+                {customer?.id === item.id ? (
+                  <span className="m2-badge m2-badge--ok">Elegido</span>
+                ) : null}
+              </button>
+            ))}
+            {!isNewCustomerOpen && filteredCustomers.length === 0 ? (
+              <M2Empty title="Sin clientes" hint="Crea uno rápido aquí mismo." />
+            ) : null}
+          </div>
+
+          {isNewCustomerOpen ? (
+            <div className="m2-stack">
+              <label className="m2-field">
+                <span className="m2-field__label">Nombre del cliente</span>
+                <input
+                  className="m2-input"
+                  value={newCustomerName}
+                  onChange={(event) => setNewCustomerName(event.target.value)}
+                  placeholder="Ej. María Pérez"
+                />
+              </label>
+              <label className="m2-field">
+                <span className="m2-field__label">Cédula o RIF</span>
+                <input
+                  className="m2-input"
+                  value={newCustomerDoc}
+                  onChange={(event) => setNewCustomerDoc(event.target.value)}
+                  placeholder="Ej. V-12345678"
+                />
+              </label>
+              <label className="m2-field">
+                <span className="m2-field__label">Teléfono (para WhatsApp)</span>
+                <input
+                  className="m2-input"
+                  type="tel"
+                  value={newCustomerPhone}
+                  onChange={(event) => setNewCustomerPhone(event.target.value)}
+                  placeholder="Ej. 04141234567"
+                />
+              </label>
+              <div className="m2-actions-pair">
+                <button
+                  type="button"
+                  className="m2-btn m2-btn--quiet"
+                  onClick={() => setIsNewCustomerOpen(false)}
+                >
+                  Cancelar
+                </button>
+                <button type="button" className="m2-btn m2-btn--green" onClick={saveNewCustomer}>
+                  Guardar cliente
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="m2-btn m2-btn--block m2-btn--quiet"
+              onClick={() => setIsNewCustomerOpen(true)}
+            >
+              <UserPlus size={18} strokeWidth={2.4} aria-hidden="true" />
+              Crear cliente rápido
+            </button>
+          )}
+        </M2Sheet>
+      ) : null}
+
+      {isNewProductOpen ? (
+        <M2Sheet title="Nuevo producto" onClose={() => setIsNewProductOpen(false)}>
+          <label className="m2-field">
+            <span className="m2-field__label">Nombre</span>
+            <input
+              className="m2-input"
+              value={productName}
+              onChange={(event) => setProductName(event.target.value)}
+              placeholder="Ej. Harina de maíz 1 kg"
+            />
+          </label>
+          <div className="m2-actions-pair">
+            <label className="m2-field">
+              <span className="m2-field__label">Precio en dólares</span>
+              <input
+                className="m2-input"
+                inputMode="decimal"
+                value={productPrice}
+                onChange={(event) => setProductPrice(event.target.value)}
+                placeholder="0,00"
+              />
+            </label>
+            <label className="m2-field">
+              <span className="m2-field__label">Stock inicial</span>
+              <input
+                className="m2-input"
+                inputMode="decimal"
+                value={productStock}
+                onChange={(event) => setProductStock(event.target.value)}
+                placeholder="0"
+              />
+            </label>
+          </div>
+          <div className="m2-actions-pair">
+            <label className="m2-field">
+              <span className="m2-field__label">Categoría</span>
+              <input
+                className="m2-input"
+                value={productCategory}
+                onChange={(event) => setProductCategory(event.target.value)}
+                placeholder="General"
+                list="m2-categories"
+              />
+              <datalist id="m2-categories">
+                {categories.map((category) => (
+                  <option key={category} value={category} />
+                ))}
+              </datalist>
+            </label>
+            <label className="m2-field">
+              <span className="m2-field__label">Unidad de venta</span>
+              <select
+                className="m2-select"
+                value={productUnit}
+                onChange={(event) => setProductUnit(event.target.value)}
+              >
+                <option value="Unidad">Unidad</option>
+                <option value="kg">Kilogramo (kg)</option>
+                <option value="L">Litro (L)</option>
+                <option value="m">Metro (m)</option>
+              </select>
+            </label>
+          </div>
+          <button
+            type="button"
+            className="m2-btn m2-btn--green m2-btn--block"
+            onClick={saveNewProduct}
+            disabled={isSavingProduct}
+          >
+            {isSavingProduct ? 'Guardando…' : 'Guardar producto'}
+          </button>
+        </M2Sheet>
+      ) : null}
+
+      {isDiscountOpen ? (
+        <M2Sheet title="Dar descuento" onClose={() => setIsDiscountOpen(false)}>
+          <label className="m2-field">
+            <span className="m2-field__label">¿A qué se aplica?</span>
+            <select
+              className="m2-select"
+              value={discountTarget}
+              onChange={(event) => setDiscountTarget(event.target.value)}
+            >
+              <option value="cart">Todo el carrito</option>
+              {cart.map((line) => (
+                <option key={line.sku} value={line.sku}>
+                  {line.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="m2-tabs m2-tabs--2" role="tablist" aria-label="Tipo de descuento">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={discountKind === 'percent'}
+              className={`m2-tab${discountKind === 'percent' ? ' is-active' : ''}`}
+              onClick={() => setDiscountKind('percent')}
+            >
+              Porcentaje
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={discountKind === 'amount'}
+              className={`m2-tab${discountKind === 'amount' ? ' is-active' : ''}`}
+              onClick={() => setDiscountKind('amount')}
+            >
+              Monto fijo
+            </button>
+          </div>
+
+          <label className="m2-field">
+            <span className="m2-field__label">
+              {discountKind === 'percent' ? 'Porcentaje a descontar' : 'Monto en dólares'}
+            </span>
+            <div className="m2-amountfield">
+              <span className="m2-amountfield__tag">{discountKind === 'percent' ? '%' : '$'}</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={discountValue}
+                onChange={(event) => setDiscountValue(event.target.value)}
+                placeholder="0,00"
+              />
+            </div>
+          </label>
+
+          <div className="m2-actions-pair">
+            <button type="button" className="m2-btn m2-btn--quiet" onClick={clearDiscount}>
+              Quitar
+            </button>
+            <button type="button" className="m2-btn m2-btn--green" onClick={applyDiscount}>
+              Aplicar descuento
+            </button>
+          </div>
+        </M2Sheet>
+      ) : null}
+
+      {isAdvanceOpen ? (
+        <M2Sheet title="Saldo del cliente" onClose={() => setIsAdvanceOpen(false)}>
+          {advances.length === 0 ? (
+            <M2Empty
+              title="Sin anticipos"
+              hint="Cuando registres un anticipo de cliente podrás cobrar con él."
+            />
+          ) : (
+            <div className="m2-sheet-list">
+              {advances.map((advance) => (
+                <button
+                  key={advance.id}
+                  type="button"
+                  className="m2-product"
+                  onClick={() => addAdvancePayment(advance)}
+                >
+                  <div className="m2-product__main">
+                    <div className="m2-product__name">{advance.customerName}</div>
+                    <div className="m2-product__meta">
+                      Saldo disponible: {formatUsd(advance.balanceUsd)}
+                    </div>
+                  </div>
+                  <span className="m2-badge m2-badge--ok">Usar</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </M2Sheet>
+      ) : null}
+
+      {isParkOpen ? (
+        <M2Sheet title="Guardar pedido" onClose={() => setIsParkOpen(false)}>
+          <p className="m2-meta">
+            El pedido queda en espera: no descuenta stock ni cierra caja. El carrito se libera.
+          </p>
+          <label className="m2-field">
+            <span className="m2-field__label">Nombre del cliente</span>
+            <input
+              className="m2-input"
+              value={parkName}
+              onChange={(event) => setParkName(event.target.value)}
+              placeholder="Cliente sin registrar"
+            />
+          </label>
+          <label className="m2-field">
+            <span className="m2-field__label">Cédula o RIF</span>
+            <input
+              className="m2-input"
+              value={parkDoc}
+              onChange={(event) => setParkDoc(event.target.value)}
+              placeholder="Opcional"
+            />
+          </label>
+          <label className="m2-field">
+            <span className="m2-field__label">Teléfono</span>
+            <input
+              className="m2-input"
+              type="tel"
+              value={parkPhone}
+              onChange={(event) => setParkPhone(event.target.value)}
+              placeholder="Opcional"
+            />
+          </label>
+          <button
+            type="button"
+            className="m2-btn m2-btn--green m2-btn--block"
+            onClick={saveParked}
+            disabled={isSavingPark}
+          >
+            {isSavingPark ? 'Guardando…' : 'Guardar pedido'}
           </button>
         </M2Sheet>
       ) : null}

@@ -7,7 +7,14 @@
  */
 
 import { authenticatedFetch } from '../../lib/supabase/api';
-import { fetchProductsFromSupabase } from '../../lib/supabase/db';
+import { createProductInSupabase, fetchProductsFromSupabase, type DbProduct } from '../../lib/supabase/db';
+import {
+  BASE_PER_UNIT,
+  inferMeasureType,
+  normalizeMeasureType,
+  toBaseUnits,
+  type MeasureType
+} from '../../lib/inventory/measure';
 
 export type Period = 'day' | 'month' | 'year';
 
@@ -21,10 +28,22 @@ export interface M2Product {
   name: string;
   category: string;
   priceUsd: number;
+  /** Precio anterior expuesto por la base; null si no hay referencia real. */
+  pricePreviousUsd: number | null;
   costUsd: number;
   stock: number;
   minStock: number;
   unit: string;
+  imageUrl: string;
+  isFeatured: boolean;
+  measureType: MeasureType;
+  /** Stock en unidad mínima (g, ml, mm o unidades). */
+  stockBase: number;
+  /** Unidades mínimas por unidad mayor (1000 en kg/L/m, 1 en unidad). */
+  basePerUnit: number;
+  /** true si se vende por peso, volumen o longitud. */
+  allowDecimal: boolean;
+  barcode: string;
 }
 
 export interface M2Sale {
@@ -160,25 +179,112 @@ export function periodLabel(period: Period): string {
 
 /* -------------------------------- Productos ------------------------------- */
 
+/** La unidad escrita manda sobre el tipo guardado (tolera datos viejos de la 0048). */
+function resolveProductMeasure(unit: unknown, stored: unknown): MeasureType {
+  const fromUnit = inferMeasureType(typeof unit === 'string' ? unit : '');
+  if (fromUnit !== 'UNIDAD') return fromUnit;
+  return normalizeMeasureType(typeof stored === 'string' ? stored : '');
+}
+
+export function mapProduct(row: DbProduct): M2Product {
+  const measureType = resolveProductMeasure(row.unit, (row as any).measure_type);
+  const basePerUnit = Number((row as any).base_per_unit) > 0
+    ? Number((row as any).base_per_unit)
+    : BASE_PER_UNIT[measureType];
+  const stock = num(row.stock);
+  let stockBase =
+    (row as any).stock_base === null || (row as any).stock_base === undefined
+      ? toBaseUnits(stock, measureType)
+      : Math.max(0, Math.round(num((row as any).stock_base)));
+  // Fila creada antes de que existiera el trigger: hay stock visible pero la
+  // base quedó en cero. Solo se recompone si la escala es la esperada.
+  if (stockBase === 0 && stock > 0 && basePerUnit === BASE_PER_UNIT[measureType]) {
+    stockBase = toBaseUnits(stock, measureType);
+  }
+  const previous = num(
+    (row as any).price_previous_usd ?? (row as any).price_before_usd ?? (row as any).compare_price_usd
+  );
+
+  return {
+    sku: pick(row.sku),
+    name: pick(row.name, 'Producto'),
+    category: pick(row.category, 'General'),
+    priceUsd: num(row.price_usd),
+    pricePreviousUsd: previous > 0 ? previous : null,
+    costUsd: num(row.cost_usd),
+    stock,
+    minStock: num(row.min_stock),
+    unit: pick(row.unit, 'Unidad'),
+    imageUrl: pick((row as any).image_url),
+    isFeatured: Boolean((row as any).is_featured),
+    measureType,
+    stockBase,
+    basePerUnit,
+    allowDecimal: measureType !== 'UNIDAD',
+    barcode: pick(row.barcode)
+  };
+}
+
+/** Stock disponible en unidad mayor (kg, L, m o unidades). */
+export function productAvailable(product: M2Product): number {
+  if (!product.allowDecimal) return Math.max(0, Math.round(product.stockBase));
+  const perUnit = product.basePerUnit > 0 ? product.basePerUnit : BASE_PER_UNIT[product.measureType];
+  return Math.max(0, Math.round((product.stockBase / perUnit) * 1000) / 1000);
+}
+
 export async function loadProducts(): Promise<Result<M2Product[]>> {
   try {
     const rows = await fetchProductsFromSupabase();
     const list = (rows || [])
-      .map((p) => ({
-        sku: pick(p.sku),
-        name: pick(p.name, 'Producto'),
-        category: pick(p.category, 'General'),
-        priceUsd: num(p.price_usd),
-        costUsd: num(p.cost_usd),
-        stock: num(p.stock),
-        minStock: num(p.min_stock),
-        unit: pick(p.unit, 'Unidad')
-      }))
+      .filter((row) => String((row as any).status || 'Activo').trim().toLowerCase() !== 'inactivo')
+      .map(mapProduct)
       .filter((p) => p.sku && p.name);
     return { ok: true, data: list };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo cargar el inventario.' };
   }
+}
+
+export interface NewProductInput {
+  name: string;
+  category: string;
+  priceUsd: number;
+  stock: number;
+  unit: string;
+  costUsd?: number;
+  sku?: string;
+  isFeatured?: boolean;
+}
+
+/** Alta rápida desde el catálogo: guarda el producto en la tabla real y lo devuelve. */
+export async function createQuickProduct(input: NewProductInput): Promise<Result<M2Product>> {
+  const name = String(input.name || '').trim();
+  if (!name) return { ok: false, error: 'Escribe el nombre del producto.' };
+  if (!(input.priceUsd > 0)) return { ok: false, error: 'El precio debe ser mayor que cero.' };
+
+  const sku =
+    String(input.sku || '').trim() ||
+    `M2-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 90 + 10)}`;
+
+  const payload: DbProduct = {
+    sku,
+    name,
+    category: String(input.category || '').trim() || 'General',
+    cost_usd: roundMoney(input.costUsd || 0),
+    price_usd: roundMoney(input.priceUsd),
+    stock: Number.isFinite(input.stock) ? Math.max(0, input.stock) : 0,
+    min_stock: 0,
+    unit: String(input.unit || '').trim() || 'Unidad',
+    ...(input.isFeatured ? { is_featured: true } : {}),
+    status: 'Activo'
+  } as DbProduct;
+
+  const result = await createProductInSupabase(payload);
+  if (!result.success) {
+    return { ok: false, error: result.error || 'No se pudo guardar el producto.' };
+  }
+  const saved = result.data ? mapProduct(result.data) : mapProduct(payload);
+  return { ok: true, data: saved };
 }
 
 /* --------------------------------- Ventas --------------------------------- */
@@ -251,6 +357,8 @@ export interface SaleLineInput {
   name: string;
   quantity: number;
   unitPriceUsd: number;
+  /** Cantidad en unidad mínima (g, ml, mm) cuando el producto es fraccionado. */
+  quantityBase?: number;
 }
 
 export interface QuickSalePayment {
@@ -259,6 +367,11 @@ export interface QuickSalePayment {
   /** Moneda en la que pagó el cliente: en bolívares no se trata como dólares. */
   currency?: 'USD' | 'VES';
   bankAccountId?: string | null;
+  /**
+   * false = el pago solo queda en la tabla `payments` (Débito, Crédito,
+   * Link de Pago, Otros). El efectivo y las cuentas bancarias sí mueven tesorería.
+   */
+  affectsTreasury?: boolean;
 }
 
 export interface QuickSaleInput {
@@ -268,20 +381,33 @@ export interface QuickSaleInput {
   customerId?: string | null;
   /** Uno o varios pagos simultáneos (efectivo, dólares, cuentas). */
   payments?: QuickSalePayment[] | null;
+  /** Descuento ya resuelto por la caja: se envía el porcentaje y el monto que cuadra. */
+  discountPercent?: number;
+  discountUsd?: number;
 }
 
 export interface QuickSaleResult {
   success: boolean;
   docNumber?: string;
   saleId?: string;
+  controlNumber?: string | null;
   error?: string;
   warning?: string;
+  warnings?: string[];
+}
+
+/** Convierte un descuento en monto a porcentaje con 3 decimales (tope 100 %). */
+export function discountPercentFor(subtotal: number, discountUsd: number): number {
+  const base = roundMoney(subtotal);
+  if (!(base > 0) || !(discountUsd > 0)) return 0;
+  const percent = (discountUsd / base) * 100;
+  return Math.round(Math.min(100, Math.max(0, percent)) * 1000) / 1000;
 }
 
 /**
  * Registra una venta con el mismo contrato que el POS actual:
- * subtotal = suma de líneas, descuento = 0, impuestos = 0 y
- * total = base + impuestos. El servidor valida stock y descuenta inventario.
+ * subtotal = suma de líneas, descuento = porcentaje aplicado, impuestos = 0 y
+ * total = subtotal − descuento. El servidor valida stock y descuenta inventario.
  */
 export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleResult> {
   const subtotal = roundMoney(
@@ -291,15 +417,30 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     return { success: false, error: 'Agrega al menos un producto antes de cobrar.' };
   }
 
+  let percent = Math.min(100, Math.max(0, Number(input.discountPercent) || 0));
+  if (!(percent > 0) && Number(input.discountUsd) > 0) {
+    percent = discountPercentFor(subtotal, Number(input.discountUsd));
+  }
+  percent = Math.round(percent * 1000) / 1000;
+  const discountUsd = roundMoney(subtotal * (percent / 100));
+  const totalUsd = roundMoney(subtotal - discountUsd);
+  if (!(totalUsd > 0)) {
+    return { success: false, error: 'El total de la venta debe ser mayor que cero.' };
+  }
+
   const rate = input.rate > 0 ? input.rate : 1;
   const docNumber = await nextDocumentNumber('FACTURA');
 
   const items = input.lines.map((line) => {
     const lineTotal = roundMoney(line.quantity * line.unitPriceUsd);
+    const quantityBase = Number(line.quantityBase);
     return {
       sku: line.sku,
       name: line.name,
       quantity: line.quantity,
+      ...(Number.isFinite(quantityBase) && quantityBase > 0
+        ? { quantity_base: Math.round(quantityBase) }
+        : {}),
       unit_price_usd: roundMoney(line.unitPriceUsd),
       total_usd: lineTotal,
       total_ves: roundMoney(lineTotal * rate)
@@ -325,13 +466,13 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     customer_id: input.customerId || null,
     exchange_rate: rate,
     subtotal_usd: subtotal,
-    discount_percent: 0,
-    discount_usd: 0,
+    discount_percent: percent,
+    discount_usd: discountUsd,
     surcharge_usd: 0,
     tax_usd: 0,
     igtf_usd: 0,
-    total_usd: subtotal,
-    total_ves: roundMoney(subtotal * rate),
+    total_usd: totalUsd,
+    total_ves: roundMoney(totalUsd * rate),
     notes: 'Venta registrada desde Móvil 2'
   };
 
@@ -346,10 +487,11 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
       return { success: false, error: json?.error || 'No se pudo registrar la venta.' };
     }
 
-    // Tesorería: un movimiento por cada forma de pago, en su propia moneda.
+    // Tesorería: un movimiento por cada forma de pago que entra a caja o banco.
     // Si el cliente paga en bolívares, la cuenta recibe bolívares, no dólares.
-    let warning: string | undefined;
+    const warnings: string[] = Array.isArray(json?.warnings) ? json.warnings.map(String) : [];
     for (const payment of paymentInputs) {
+      if (payment.affectsTreasury === false) continue;
       const paymentCurrency: 'USD' | 'VES' = payment.currency === 'VES' ? 'VES' : 'USD';
       const paidUsd = roundMoney(payment.amountUsd);
       const treasuryAmount = paymentCurrency === 'VES' ? roundMoney(paidUsd * rate) : paidUsd;
@@ -371,11 +513,12 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
         });
         const movementJson = await movement.json().catch(() => null);
         if (!movement.ok || !movementJson?.success) {
-          warning =
-            movementJson?.error || 'La venta quedó registrada, pero un ingreso no llegó a tesorería.';
+          warnings.push(
+            movementJson?.error || 'La venta quedó registrada, pero un ingreso no llegó a tesorería.'
+          );
         }
       } catch {
-        warning = 'La venta quedó registrada, pero un ingreso no llegó a tesorería.';
+        warnings.push('La venta quedó registrada, pero un ingreso no llegó a tesorería.');
       }
     }
 
@@ -383,10 +526,192 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
       success: true,
       docNumber,
       saleId: json?.saleId || json?.data?.id,
-      warning
+      controlNumber: json?.controlNumber || null,
+      warnings,
+      warning: warnings.length > 0 ? warnings.join(' ') : undefined
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'No se pudo registrar la venta.' };
+  }
+}
+
+/* ---------------------- Clientes, pedidos y anticipos --------------------- */
+
+/** Alta rápida de cliente desde el cobro (queda en la tabla real de clientes). */
+export async function createQuickCustomer(input: {
+  name: string;
+  docNumber?: string;
+  phone?: string;
+}): Promise<Result<M2Customer>> {
+  const name = String(input.name || '').trim();
+  if (!name) return { ok: false, error: 'Escribe el nombre del cliente.' };
+
+  try {
+    const res = await authenticatedFetch('/api/customers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        doc_type: 'Natural (V / E)',
+        doc_number: String(input.docNumber || '').trim() || 'S/N',
+        phone: String(input.phone || '').trim(),
+        email: '',
+        credit_limit: 0,
+        address: '',
+        status: 'Activo',
+        orders_count: 0,
+        total_spent_usd: 0
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      return { ok: false, error: json?.error || 'No se pudo guardar el cliente.' };
+    }
+    const row = json.data;
+    return {
+      ok: true,
+      data: {
+        id: pick(row.id),
+        name: pick(row.name, name),
+        docNumber: pick(row.doc_number),
+        phone: pick(row.phone, input.phone || '')
+      }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar el cliente.' };
+  }
+}
+
+export interface ParkedOrderInput {
+  lines: SaleLineInput[];
+  customerName?: string;
+  customerDoc?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+}
+
+/**
+ * Guarda el pedido en `parked_invoices` sin descontar stock ni tocar caja.
+ * Devuelve el número de control con el que queda identificado.
+ */
+export async function saveParkedOrder(input: ParkedOrderInput): Promise<Result<string>> {
+  if (input.lines.length === 0) {
+    return { ok: false, error: 'No hay productos en el carrito.' };
+  }
+
+  const controlNumber = `PED-${Date.now().toString(36).toUpperCase()}`;
+  const totalUsd = roundMoney(
+    input.lines.reduce((sum, line) => sum + line.quantity * line.unitPriceUsd, 0)
+  );
+  const items = input.lines.map((line) => ({
+    id: line.sku,
+    sku: line.sku,
+    name: line.name,
+    priceUSD: roundMoney(line.unitPriceUsd),
+    priceMinor: roundMoney(line.unitPriceUsd),
+    quantity: line.quantity,
+    ...(line.quantityBase ? { quantityBase: Math.round(line.quantityBase) } : {}),
+    stock: 0,
+    unit: ''
+  }));
+
+  try {
+    const res = await authenticatedFetch('/api/parked-invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        control_number: controlNumber,
+        client_name: String(input.customerName || '').trim() || 'Cliente sin registrar',
+        client_rif: input.customerDoc ? String(input.customerDoc).trim() : null,
+        client_phone: input.customerPhone ? String(input.customerPhone).trim() : null,
+        client_address: input.customerAddress ? String(input.customerAddress).trim() : null,
+        items,
+        total_usd: totalUsd
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return {
+        ok: false,
+        error:
+          json?.error ||
+          'No se pudo guardar el pedido. Revisa que la migración de pedidos en espera esté aplicada.'
+      };
+    }
+    return { ok: true, data: controlNumber };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar el pedido.' };
+  }
+}
+
+export interface M2Advance {
+  id: string;
+  customerId: string;
+  customerName: string;
+  balanceUsd: number;
+}
+
+/** Anticipos con saldo disponibles para cobrar como «Saldo Cliente». */
+export async function loadCustomerAdvances(): Promise<Result<M2Advance[]>> {
+  const result = await readJson('/api/customer-advances');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows
+      .filter((row: any) => row?.id && row.status !== 'ANULADO' && num(row.balance_usd) > 0.005)
+      .map((row: any) => ({
+        id: pick(row.id),
+        customerId: pick(row.customer_id),
+        customerName: pick(row.customer_name ?? row.customers?.name, 'Cliente'),
+        balanceUsd: num(row.balance_usd)
+      }))
+  };
+}
+
+/** Busca la cuenta por cobrar creada por una venta a crédito. */
+export async function findReceivableBySale(saleId: string): Promise<string | null> {
+  if (!saleId) return null;
+  try {
+    const res = await authenticatedFetch('/api/accounts-receivable');
+    const json = await res.json().catch(() => null);
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const row = rows.find(
+      (item: any) => String(item.sale_id || item.saleId || '') === String(saleId)
+    );
+    return row?.id ? String(row.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Aplica un anticipo a la cuenta por cobrar de la venta recién creada. */
+export async function applyCustomerAdvance(
+  advanceId: string,
+  receivableId: string,
+  amountUsd: number
+): Promise<Result<null>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/customer-advances/${encodeURIComponent(advanceId)}/apply`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          receivable_id: receivableId,
+          amount_usd: roundMoney(amountUsd),
+          reference: 'VENTA-MOVIL2',
+          notes: 'Cobro con saldo a favor del cliente'
+        })
+      }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo aplicar el anticipo.' };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo aplicar el anticipo.' };
   }
 }
 

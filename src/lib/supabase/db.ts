@@ -83,6 +83,12 @@ export interface DbProduct {
   stock_base?: number | null;
   min_stock_base?: number | null;
   image_url?: string;
+  /** Destacado en tienda (migración 0039). */
+  is_featured?: boolean;
+  /** Precio anterior opcional; solo se muestra tachado si la base lo expone. */
+  price_previous_usd?: number;
+  price_before_usd?: number;
+  compare_price_usd?: number;
   status: string;
   created_at?: string;
 }
