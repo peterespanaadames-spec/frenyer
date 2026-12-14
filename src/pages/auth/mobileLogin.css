@@ -1,0 +1,209 @@
+/* ==========================================================================
+   Inicio de sesión móvil (La Ñapa)
+   Clases propias .ml-: no afectan al login de escritorio ni a Móvil 2.
+   ========================================================================== */
+
+.ml-screen {
+  /* El amarillo coincide con el fondo de bienvenida-la-ñapa.webp
+     (esquina rgb(242,234,59)); si se cambia la imagen, ajusta este color. */
+  background: #f2ea3b;
+  color: #141414;
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px calc(26px + env(safe-area-inset-bottom));
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  overflow-y: auto;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ml-screen,
+.ml-screen *,
+.ml-screen *::before,
+.ml-screen *::after {
+  box-sizing: border-box;
+}
+
+.ml-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.ml-back {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 2px solid #141414;
+  border-radius: 12px;
+  background: transparent;
+  color: #141414;
+  cursor: pointer;
+  transition: transform 100ms ease-out;
+}
+
+.ml-back:active {
+  transform: scale(0.94);
+}
+
+.ml-hero {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 0;
+}
+
+.ml-hero__img {
+  display: block;
+  width: min(78%, 290px);
+  max-height: min(24vh, 210px);
+  object-fit: contain;
+}
+
+.ml-title {
+  margin: 2px 0 16px;
+  font-size: clamp(28px, 8.2vw, 34px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #141414;
+}
+
+.ml-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 2px solid #d93829;
+  border-radius: 12px;
+  color: #b91c1c;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.ml-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ml-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ml-label {
+  font-size: 15px;
+  font-weight: 700;
+  color: #141414;
+}
+
+.ml-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px;
+  background: #ffffff;
+  border: 2px solid #141414;
+  border-radius: 12px;
+}
+
+.ml-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 52px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #141414;
+  font-family: inherit;
+  font-size: 17px;
+}
+
+.ml-input input::placeholder {
+  color: #a1a1aa;
+}
+
+.ml-eye {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #141414;
+  cursor: pointer;
+}
+
+.ml-submit {
+  min-height: 58px;
+  margin-top: 4px;
+  border: 2px solid #141414;
+  border-radius: 12px;
+  background: #1f1f1f;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+}
+
+.ml-submit:active {
+  transform: scale(0.98);
+}
+
+.ml-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ml-register {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #141414;
+}
+
+.ml-register button {
+  border: 0;
+  padding: 4px 2px;
+  min-height: 32px;
+  background: none;
+  color: #141414;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ml-back:focus-visible,
+.ml-eye:focus-visible,
+.ml-submit:focus-visible,
+.ml-register button:focus-visible {
+  outline: 3px solid #141414;
+  outline-offset: 2px;
+}
+
+.ml-input:focus-within {
+  outline: 3px solid #141414;
+  outline-offset: 1px;
+}
+
+@media (max-height: 700px) {
+  .ml-hero__img {
+    max-height: 16vh;
+  }
+}

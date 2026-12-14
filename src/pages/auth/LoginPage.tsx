@@ -5,6 +5,7 @@ import { isInternalRole } from '../../lib/auth/roles';
 import { getActiveExchangeRate } from '../../lib/currency';
 import { resolveMobileLanding, useIsMobileViewport } from '../../lib/mobileExperience';
 import { MobileWelcome } from './MobileWelcome';
+import { MobileLogin } from './MobileLogin';
 import {
   Sparkles,
   Mail,
@@ -260,6 +261,26 @@ export function LoginPage() {
   // En escritorio no cambia nada: sigue el diseño actual.
   if (isPhoneViewport && view === 'welcome') {
     return <MobileWelcome onStart={() => goTo('register')} onLogin={() => goTo('login')} />;
+  }
+
+  // En el teléfono, el inicio de sesión usa la variante amarilla de letras
+  // grandes. Escritorio y tablet (768 px o más) siguen con el diseño actual.
+  if (isPhoneViewport && view === 'login') {
+    return (
+      <MobileLogin
+        email={email}
+        onEmailChange={setEmail}
+        password={password}
+        onPasswordChange={setPassword}
+        showPassword={showPassword}
+        onTogglePassword={() => setShowPassword((visible) => !visible)}
+        loading={loading}
+        error={error}
+        onSubmit={handleSubmit}
+        onBack={() => goTo('welcome')}
+        onRegister={() => goTo('register')}
+      />
+    );
   }
 
   return (
