@@ -51,7 +51,7 @@ export function Mobile2Home() {
           </span>
           <span>Gastos</span>
         </button>
-        <button type="button" className="m2-action m2-action--dark" onClick={() => navigate('/movil2/ganancia')}>
+        <button type="button" className="m2-action m2-action--green" onClick={() => navigate('/movil2/ganancia')}>
           <span className="m2-action__icon">
             <TrendingUp size={22} strokeWidth={2.2} aria-hidden="true" />
           </span>

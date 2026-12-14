@@ -227,7 +227,7 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 
 ## Estado (2026-12-14, login móvil «La Ñapa»)
 - En pantallas de hasta 767 px, la vista de bienvenida del login (`LoginPage` → `MobileWelcome`) muestra pantalla amarilla completa: ilustración, rótulo «LA ÑAPA» y botones «Empezar ahora» (→ registro) y «Ya tengo una cuenta» (→ login). El login de escritorio no cambia.
-- La ilustración se busca en `public/la-napa-login.png`; si no existe, se dibuja la marca N con flecha en SVG. Para usar el arte original basta guardar la imagen con ese nombre (no hay que tocar código).
+- La ilustración se busca en `public/imagensystem/la-napa-login.png`; si no existe, se dibuja la marca N con flecha en SVG y el rótulo «LA ÑAPA» en HTML (si la imagen carga, el rótulo lo trae la propia ilustración). `index.html` la precarga solo en ≤767 px (`media`) y la usa con `fetchPriority="high"`, para que aparezca rápido. Para usar el arte original basta guardar la imagen con ese nombre (no hay que tocar código).
 - `useIsMobileViewport()` en `src/lib/mobileExperience.ts` centraliza el corte de 767 px (lo usan el login y `Mobile2Shell`).
 - Estilos aislados `.mw-*` en `src/pages/auth/mobileWelcome.css`. Verificado a 320/390/430/767 px sin desbordes y 768/1024 px con el login de escritorio intacto.
 
@@ -239,7 +239,7 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Login**: tras iniciar sesión, `?next=/movil*` manda a esa ruta; en teléfono va a `/movil2`, `/dashboard` (Móvil 1) o `/movil` (sin elección); en escritorio, igual que antes.
 - **Trampa `lucide-react` 1.61**: no existen `Home`, `Trash2`, `Inventory2`, `PointOfSale`, `ReceiptLong`, `Payments`, `Calculate`, `AlertCircle`, `Loader2` → usar `House`, `Trash`, `Package`, `ShoppingCart`, `Receipt`, `Wallet`, `Calculator`, `CircleAlert`, `LoaderCircle`.
 - **Solo teléfono (2026-12-14)**: `/movil2/*` se activa únicamente con `(max-width: 767px)`; en 768 px o más `Mobile2Shell` redirige a `/dashboard`. El cintillo superior usa letra más pequeña (etiqueta 10 px, tasa 20 px / 17 px en ≤370) y el botón «Cambiar tasa» es amarillo (`m2-btn--yellow`, 40 px de alto / 36 px en ≤370). Medido de 320 a 768: sin solapes ni desbordes.
-- **Inicio y perfil (2026-12-14)**: el cintillo muestra la fecha (`m2-topbar__date`). El inicio abre directo con los botones (sin «Mi bodega», sin fecha, sin «LA ÑAPA», sin nombre del negocio y sin las 4 tarjetas de resumen), «Cuentas» en negro y botón «Perfil» que abre `/movil2/perfil` (pantalla mínima: nombre, RIF y WhatsApp). Medido a 320/390/430 sin desbordes.
+- **Inicio y perfil (2026-12-14)**: el cintillo muestra la fecha (`m2-topbar__date`) y un botón rojo de salida (icono `LogOut`, 36–40 px) que cierra sesión y vuelve a `/`; «Cambiar tasa» sigue amarillo. El inicio abre directo con los botones (sin «Mi bodega», sin fecha, sin «LA ÑAPA», sin nombre del negocio y sin las 4 tarjetas de resumen), «Cuentas» en negro y botón «Perfil» que abre `/movil2/perfil` (pantalla mínima: nombre, RIF y WhatsApp). Medido a 320/390/430 sin desbordes.
 - **Verificación** (sin sesión real, con arnés temporal que monta las pantallas reales y responde API simulada): 8 pantallas + hojas de cobro, conteo, abono y gasto medidas a 320/360/390/430/768 px; `scrollWidth = ancho` en todas, cero objetivos táctiles < 28 px y la barra inferior nunca tapa el contenido. Build OK, lint limpio, 27/27 tests. Arnés y capturas eliminados tras medir.
 
 ## Estado (2026-12-12, cabecera del panel administrativo)
