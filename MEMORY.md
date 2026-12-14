@@ -227,7 +227,7 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 
 ## Estado (2026-12-14, login móvil «La Ñapa»)
 - En pantallas de hasta 767 px, la vista de bienvenida del login (`LoginPage` → `MobileWelcome`) muestra pantalla amarilla completa: ilustración, rótulo «LA ÑAPA» y botones «Empezar ahora» (→ registro) y «Ya tengo una cuenta» (→ login). El login de escritorio no cambia.
-- La ilustración se busca en `public/imagensystem/la-napa-login.png`; si no existe, se dibuja la marca N con flecha en SVG y el rótulo «LA ÑAPA» en HTML (si la imagen carga, el rótulo lo trae la propia ilustración). `index.html` la precarga solo en ≤767 px (`media`) y la usa con `fetchPriority="high"`, para que aparezca rápido. Para usar el arte original basta guardar la imagen con ese nombre (no hay que tocar código).
+- La ilustración vive en `imagensystem/entrada-1-2.webp` (raíz) y se importa desde `MobileWelcome`, así que Vite la sirve con hash y caché larga. Si no carga, se dibuja la marca N con flecha en SVG y el rótulo «LA ÑAPA» en HTML; si la imagen carga, el rótulo lo trae la propia ilustración y se oculta el de HTML. El fondo de la pantalla es `#F3EE30`, igual al amarillo de la imagen (si se cambia la imagen hay que ajustar ese color).
 - `useIsMobileViewport()` en `src/lib/mobileExperience.ts` centraliza el corte de 767 px (lo usan el login y `Mobile2Shell`).
 - Estilos aislados `.mw-*` en `src/pages/auth/mobileWelcome.css`. Verificado a 320/390/430/767 px sin desbordes y 768/1024 px con el login de escritorio intacto.
 

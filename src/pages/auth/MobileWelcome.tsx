@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
+import heroImage from '../../../imagensystem/entrada-1-2.webp';
 import './mobileWelcome.css';
 
 interface MobileWelcomeProps {
@@ -8,8 +9,7 @@ interface MobileWelcomeProps {
 }
 
 /**
- * Marca de La Ñapa mientras no exista la ilustración.
- * En cuanto `public/imagensystem/la-napa-login.png` esté disponible, se muestra la imagen.
+ * Marca de La Ñapa si la ilustración no llega a cargar.
  */
 function NapaMark() {
   return (
@@ -61,7 +61,7 @@ export function MobileWelcome({ onStart, onLogin }: MobileWelcomeProps) {
         ) : (
           <img
             className="mw-hero__image"
-            src="/imagensystem/la-napa-login.png"
+            src={heroImage}
             alt="Mascota de La Ñapa"
             fetchPriority="high"
             decoding="async"

@@ -4,9 +4,10 @@
    ========================================================================== */
 
 .mw-screen {
-  /* El amarillo coincide con el fondo de la ilustración; si se cambia la
+  /* El amarillo coincide con el fondo de la ilustración
+     (imagensystem/entrada-1-2.webp, esquina rgb(243,238,48)); si se cambia la
      imagen, ajusta este color al de su fondo para que no se note el borde. */
-  background: #f2ef3f;
+  background: #f3ee30;
   color: #141414;
   width: 100%;
   min-height: 100dvh;
@@ -19,6 +20,13 @@
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   overflow-y: auto;
   -webkit-font-smoothing: antialiased;
+}
+
+.mw-screen,
+.mw-screen *,
+.mw-screen *::before,
+.mw-screen *::after {
+  box-sizing: border-box;
 }
 
 .mw-hero {
