@@ -7718,27 +7718,40 @@ const isValidUuid = (val?: string | null): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
 // ---------------------------------------------------------------------------
-// Unidades fraccionadas (migración 0048): gramos, mililitros o unidades.
-// Si la base todavía no tiene las columnas nuevas, el servidor sigue usando
-// las columnas numéricas históricas sin romper la venta.
+// Unidades fraccionadas (migración 0048): gramos, mililitros, milímetros o
+// unidades. Si la base todavía no tiene las columnas nuevas, el servidor sigue
+// usando las columnas numéricas históricas sin romper la venta.
 // ---------------------------------------------------------------------------
-type MeasureType = 'UNIDAD' | 'PESO' | 'VOLUMEN';
+type MeasureType = 'UNIDAD' | 'PESO' | 'VOLUMEN' | 'LONGITUD';
 
 const MEASURE_BASE_PER_UNIT: Record<MeasureType, number> = {
   UNIDAD: 1,
   PESO: 1000,
-  VOLUMEN: 1000
+  VOLUMEN: 1000,
+  LONGITUD: 1000
 };
 
-function resolveMeasureType(measureType?: any, unit?: any): MeasureType {
-  const raw = String(measureType || '').trim().toUpperCase();
-  if (raw === 'PESO' || raw === 'VOLUMEN' || raw === 'UNIDAD') return raw as MeasureType;
+function measureTypeFromUnit(unit?: any): MeasureType {
   const normalized = String(unit || '').trim().toLowerCase();
   if (['kg', 'kilo', 'kilos', 'kilogramo', 'kilogramos', 'g', 'gr', 'gramo', 'gramos'].includes(normalized)) {
     return 'PESO';
   }
   if (['l', 'lt', 'litro', 'litros', 'ml', 'mililitro', 'mililitros'].includes(normalized)) {
     return 'VOLUMEN';
+  }
+  if (['m', 'mt', 'mts', 'metro', 'metros'].includes(normalized)) {
+    return 'LONGITUD';
+  }
+  return 'UNIDAD';
+}
+
+function resolveMeasureType(measureType?: any, unit?: any): MeasureType {
+  // La unidad manda cuando es fraccionada; evita datos viejos de la 0048.
+  const fromUnit = measureTypeFromUnit(unit);
+  if (fromUnit !== 'UNIDAD') return fromUnit;
+  const raw = String(measureType || '').trim().toUpperCase();
+  if (raw === 'PESO' || raw === 'VOLUMEN' || raw === 'LONGITUD' || raw === 'UNIDAD') {
+    return raw as MeasureType;
   }
   return 'UNIDAD';
 }
@@ -7771,8 +7784,8 @@ function formatBaseQuantity(value: number, type: MeasureType): string {
   }
   const major = Math.floor(absolute / 1000);
   const minor = absolute % 1000;
-  const majorUnit = type === 'PESO' ? 'kg' : 'L';
-  const minorUnit = type === 'PESO' ? 'g' : 'ml';
+  const majorUnit = type === 'PESO' ? 'kg' : type === 'LONGITUD' ? 'm' : 'L';
+  const minorUnit = type === 'PESO' ? 'g' : type === 'LONGITUD' ? 'mm' : 'ml';
   const parts: string[] = [];
   if (major > 0) parts.push(`${major} ${majorUnit}`);
   if (minor > 0) parts.push(`${minor} ${minorUnit}`);

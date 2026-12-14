@@ -50,8 +50,9 @@ import { getPrintSettings } from '../../../lib/printSettings';
 import { ReceiptPrintButtons } from '../../../components/print/ReceiptPrintButtons';
 import { ReceiptIntegrityBadge } from '../../../components/print/ReceiptIntegrityBadge';
 import type { ReceiptData } from '../../../lib/receiptPrint';
-import { isDecimalUnit, roundQuantity2, parseQuantityInput } from '../../../lib/inventory/units';
+import { isDecimalUnit, roundQuantity3, parseQuantity3Input } from '../../../lib/inventory/units';
 import {
+  BASE_PER_UNIT,
   fromBaseUnits,
   inferMeasureType,
   normalizeMeasureType,
@@ -575,9 +576,10 @@ export function Sales() {
           p.stock_base === undefined || p.stock_base === null
             ? undefined
             : Number(p.stock_base) || 0,
-        measureType: p.measure_type
-          ? normalizeMeasureType(p.measure_type)
-          : inferMeasureType(p.unit),
+        measureType:
+          inferMeasureType(p.unit) !== 'UNIDAD'
+            ? inferMeasureType(p.unit)
+            : normalizeMeasureType(p.measure_type),
         image: p.image_url,
         unit: p.unit || 'Unidad'
       })));
@@ -745,7 +747,7 @@ export function Sales() {
             }
             // Kilogramo/Metro: cantidades con decimales a 2 casillas
             const newQty = isDecimalUnit(item.unit)
-              ? roundQuantity2(currentQty + delta)
+              ? roundQuantity3(currentQty + delta)
               : currentQty + delta;
             if (newQty > item.stock + 0.0001) {
               setStockAlertModal({
@@ -767,23 +769,53 @@ export function Sales() {
   };
 
   /**
-   * Aplica la cantidad exacta elegida en el modal de fraccionados.
-   * La base viene en unidad mínima (g/ml) y la línea guarda la unidad mayor.
+   * Aplica la cantidad exacta elegida en la pantalla de captura.
+   * La base viene en unidad mínima (g/ml/mm) y la línea guarda la unidad mayor.
+   * Si el producto aún no está en el carrito, se agrega desde el catálogo.
    */
   const applyExactQuantity = (sku: string, base: number) => {
-    setCart(prev =>
-      prev.map(item => {
-        if (item.sku !== sku) return item;
-        const type = measureTypeOf(item);
-        const available = availableBaseOf(item);
-        const clamped = Math.min(Math.max(1, Math.round(base)), available);
-        if (clamped < 1) {
-          return item;
+    const cartItem = cart.find(item => item.sku === sku);
+    const product = cartItem || catalog.find(p => p.sku === sku) || null;
+    if (!product) {
+      setQuantityModalSku(null);
+      return;
+    }
+    const type = measureTypeOf(product);
+    const available = availableBaseOf(product);
+    const clamped = Math.min(Math.max(1, Math.round(base)), available);
+    if (clamped < 1) {
+      setQuantityModalSku(null);
+      return;
+    }
+    const quantity = type === 'UNIDAD' ? clamped : fromBaseUnits(clamped, type);
+
+    setCart(prev => {
+      const exists = prev.some(item => item.sku === sku);
+      if (exists) {
+        return prev.map(item => (item.sku === sku ? { ...item, quantity } : item));
+      }
+      const catalogProduct = catalog.find(p => p.sku === sku);
+      if (!catalogProduct) return prev;
+      return [
+        ...prev,
+        {
+          id: catalogProduct.sku,
+          sku: catalogProduct.sku,
+          name: catalogProduct.name,
+          priceUSD: catalogProduct.priceUSD,
+          priceMinor: catalogProduct.priceUSD,
+          priceWholesale: catalogProduct.priceWholesaleUSD,
+          priceCustom:
+            catalogProduct.priceCustomUSD > 0 ? catalogProduct.priceCustomUSD : catalogProduct.priceUSD,
+          priceMode: 'menor',
+          quantity,
+          stock: catalogProduct.stock,
+          stockBase: catalogProduct.stockBase,
+          measureType: catalogProduct.measureType,
+          unit: catalogProduct.unit
         }
-        const quantity = type === 'UNIDAD' ? clamped : fromBaseUnits(clamped, type);
-        return { ...item, quantity };
-      })
-    );
+      ];
+    });
     setQuantityModalSku(null);
   };
 
@@ -796,7 +828,7 @@ export function Sales() {
           }
           // Kilogramo/Metro: cantidades fraccionadas (ej. 0.5 kg, 1.25 m)
           if (isDecimalUnit(item.unit)) {
-            const parsed = parseQuantityInput(rawVal);
+            const parsed = parseQuantity3Input(rawVal);
             if (parsed <= 0) {
               return { ...item, quantity: 0.01 };
             }
@@ -851,7 +883,7 @@ export function Sales() {
           }
           // Kilogramo/Metro conservan sus decimales; el resto es entero
           if (isDecimalUnit(item.unit)) {
-            return { ...item, quantity: roundQuantity2(qty) };
+            return { ...item, quantity: roundQuantity3(qty) };
           }
           return { ...item, quantity: Math.floor(qty) };
         }
@@ -1618,10 +1650,26 @@ export function Sales() {
           ? (hasRotationData ? sortedByRotation.slice(0, 20) : shuffle(filteredProducts).slice(0, 20))
           : filteredProducts);
 
-  // Línea del carrito que tiene abierto el modal de cantidad exacta.
+  // Línea del carrito o producto del catálogo con la pantalla de captura abierta.
   const quantityModalItem = quantityModalSku
-    ? cart.find(item => item.sku === quantityModalSku) || null
+    ? cart.find(item => item.sku === quantityModalSku) ||
+      catalog.find(product => product.sku === quantityModalSku) ||
+      null
     : null;
+  const quantityModalInCart = quantityModalItem
+    ? cart.some(item => item.sku === quantityModalItem.sku)
+    : false;
+  const quantityModalInitialBase = quantityModalItem
+    ? quantityModalInCart
+      ? toBaseUnits(
+          Number((quantityModalItem as CartItem).quantity) || 0,
+          measureTypeOf(quantityModalItem)
+        )
+      : Math.min(
+          BASE_PER_UNIT[measureTypeOf(quantityModalItem)],
+          availableBaseOf(quantityModalItem)
+        )
+    : 0;
 
   // Datos del comprobante para las tres opciones de impresión (Carta/80/58 mm),
   // con QR verificable y sello de integridad encadenado.
@@ -1891,7 +1939,15 @@ export function Sales() {
                     <div
                       key={product.sku}
                       className="pos-product-card"
-                      onClick={() => addToCart(product)}
+                      onClick={() => {
+                        if (isOutOfStock) return;
+                        // Peso, volumen y longitud: captura exacta antes de enviar al carrito.
+                        if (measureTypeOf(product) !== 'UNIDAD') {
+                          setQuantityModalSku(product.sku);
+                        } else {
+                          addToCart(product);
+                        }
+                      }}
                       style={{
                         border: '1px solid var(--border)',
                         borderRadius: 10,
@@ -1971,6 +2027,31 @@ export function Sales() {
                             {isOutOfStock ? 'AGOTADO' : `${product.stock} disp.`}
                           </span>
                         </div>
+
+                        {measureTypeOf(product) !== 'UNIDAD' && (
+                          <span
+                            className="pos-product-measure"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              marginBottom: 5,
+                              padding: '1px 6px',
+                              borderRadius: 5,
+                              border: '1px solid #ddd6fe',
+                              background: '#f5f3ff',
+                              color: '#6d28d9',
+                              fontSize: 9.5,
+                              fontWeight: 800
+                            }}
+                          >
+                            {measureTypeOf(product) === 'PESO'
+                              ? 'Se vende por kg/g'
+                              : measureTypeOf(product) === 'VOLUMEN'
+                                ? 'Se vende por L/ml'
+                                : 'Se vende por m/mm'}
+                          </span>
+                        )}
 
                         <div className="pos-product-title" style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', lineHeight: 1.32, marginBottom: 6 }}>
                           {product.name}
@@ -2116,7 +2197,11 @@ export function Sales() {
                             >
                               {formatBaseQuantity(toBaseUnits(itemQty, measureTypeOf(item)), measureTypeOf(item))}
                               <span aria-hidden="true">·</span>
-                              {measureTypeOf(item) === 'PESO' ? 'Ajustar kg/g' : 'Ajustar L/ml'}
+                              {measureTypeOf(item) === 'PESO'
+                                ? 'Ajustar kg/g'
+                                : measureTypeOf(item) === 'VOLUMEN'
+                                  ? 'Ajustar L/ml'
+                                  : 'Ajustar m/mm'}
                             </button>
                           )}
 
@@ -4613,11 +4698,7 @@ export function Sales() {
         unitPriceUSD={Number(quantityModalItem?.priceUSD) || 0}
         exchangeRate={activeRate}
         availableBase={quantityModalItem ? availableBaseOf(quantityModalItem) : 0}
-        initialBase={
-          quantityModalItem
-            ? toBaseUnits(Number(quantityModalItem.quantity) || 0, measureTypeOf(quantityModalItem))
-            : 0
-        }
+        initialBase={quantityModalInitialBase}
         onClose={() => setQuantityModalSku(null)}
         onConfirm={(base) => {
           if (quantityModalItem) applyExactQuantity(quantityModalItem.sku, base);

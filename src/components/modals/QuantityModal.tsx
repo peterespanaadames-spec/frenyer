@@ -16,38 +16,55 @@ interface QuantityModalProps {
   productName: string;
   sku?: string;
   measureType: MeasureType;
-  /** Precio de la unidad mayor (1 kg, 1 L o 1 unidad). */
-  unitPriceUSD: number;
-  exchangeRate: number;
-  /** Existencia disponible en unidad mínima (g, ml o unidades). */
-  availableBase: number;
   /** Cantidad actual de la línea expresada en unidad mínima. */
   initialBase: number;
   onClose: () => void;
   onConfirm: (base: number) => void;
+  /** Texto del botón principal. Por defecto «Enviar al carrito» en venta. */
+  confirmLabel?: string;
+  title?: string;
+  /**
+   * sale: cobro en el POS (precio, subtotal y stock disponible).
+   * amount: captura para inventario (solo la cantidad).
+   */
+  variant?: 'sale' | 'amount';
+  /** Precio de la unidad mayor (1 kg, 1 L, 1 m o 1 unidad). */
+  unitPriceUSD?: number;
+  exchangeRate?: number;
+  /** Existencia disponible en unidad mínima. Sin valor = sin tope. */
+  availableBase?: number;
+  /** Permite confirmar cero (por ejemplo, stock mínimo). */
+  allowZero?: boolean;
 }
 
 /**
- * Selección exacta de cantidad para productos fraccionados.
- * Acepta kilos/gramos y litros/mililitros por separado, o un decimal (1.250).
- * El subtotal se calcula de forma proporcional y se confirma en unidad mínima
- * entera para que la venta descuente gramos o mililitros exactos.
+ * Pantalla de captura de cantidades fraccionadas.
+ * Acepta kilos/gramos, litros/mililitros y metros/milímetros por separado,
+ * o un decimal (1.250). Devuelve siempre la unidad mínima entera para que la
+ * venta o el ajuste de inventario descuenten gramos, mililitros o milímetros
+ * exactos.
  */
 export function QuantityModal({
   isOpen,
   productName,
   sku,
   measureType,
-  unitPriceUSD,
-  exchangeRate,
-  availableBase,
   initialBase,
   onClose,
-  onConfirm
+  onConfirm,
+  confirmLabel,
+  title,
+  variant = 'sale',
+  unitPriceUSD = 0,
+  exchangeRate = 0,
+  availableBase,
+  allowZero = false
 }: QuantityModalProps) {
   const isUnit = measureType === 'UNIDAD';
-  const majorUnit = measureType === 'PESO' ? 'kg' : measureType === 'VOLUMEN' ? 'L' : 'unidad';
-  const minorUnit = measureType === 'PESO' ? 'g' : 'ml';
+  const isSale = variant === 'sale';
+  const majorUnit = measureType === 'PESO' ? 'kg' : measureType === 'VOLUMEN' ? 'L' : 'm';
+  const minorUnit = measureType === 'PESO' ? 'g' : measureType === 'VOLUMEN' ? 'ml' : 'mm';
+  const hasStockLimit = availableBase !== undefined && availableBase !== null;
 
   const [majorText, setMajorText] = useState('0');
   const [minorText, setMinorText] = useState('0');
@@ -55,7 +72,7 @@ export function QuantityModal({
   const [lastEdited, setLastEdited] = useState<'parts' | 'decimal'>('decimal');
   const [error, setError] = useState<string | null>(null);
 
-  // Al abrir (o cambiar de producto) se parte de la cantidad actual del carrito.
+  // Al abrir (o cambiar de producto) se parte de la cantidad actual.
   useEffect(() => {
     if (!isOpen) return;
     const start = Math.max(0, Math.round(Number(initialBase) || 0));
@@ -67,7 +84,7 @@ export function QuantityModal({
     setError(null);
   }, [isOpen, initialBase, measureType]);
 
-  // Cierre con Escape: mismo comportamiento que el resto de modales del POS.
+  // Cierre con Escape: mismo comportamiento que el resto de pantallas del POS.
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -97,11 +114,13 @@ export function QuantityModal({
   }, [base, measureType, unitPriceUSD]);
 
   const subtotalVES = useMemo(
-    () => convertUSDtoVES(subtotalUSD, exchangeRate),
+    () => convertUSDtoVES(subtotalUSD, exchangeRate || 0),
     [exchangeRate, subtotalUSD]
   );
 
-  const maxBase = Math.max(0, Math.round(Number(availableBase) || 0));
+  const maxBase = hasStockLimit ? Math.max(0, Math.round(Number(availableBase) || 0)) : Infinity;
+  const overStock = hasStockLimit && base > maxBase;
+  const belowMinimum = allowZero ? base < 0 : base <= 0;
 
   const handlePartsChange = (nextMajor: string, nextMinor: string) => {
     setMajorText(nextMajor);
@@ -128,11 +147,15 @@ export function QuantityModal({
   };
 
   const handleConfirm = () => {
-    if (base <= 0) {
-      setError('Ingresa una cantidad mayor que cero.');
+    if (belowMinimum) {
+      setError(
+        allowZero
+          ? 'La cantidad no puede ser negativa.'
+          : 'Ingresa una cantidad mayor que cero.'
+      );
       return;
     }
-    if (base > maxBase) {
+    if (overStock) {
       setError(
         `Solo hay ${formatBaseQuantity(maxBase, measureType)} disponibles de "${productName}".`
       );
@@ -143,8 +166,10 @@ export function QuantityModal({
 
   if (!isOpen) return null;
 
+  const defaultConfirmLabel = isSale ? 'Enviar al carrito' : 'Usar cantidad';
+
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay quantity-modal-overlay" onClick={onClose}>
       <div
         className="modal-container quantity-modal"
         role="dialog"
@@ -158,7 +183,9 @@ export function QuantityModal({
               <Scale size={20} />
             </div>
             <div>
-              <h3 id="quantity-modal-title">Cantidad exacta</h3>
+              <h3 id="quantity-modal-title">
+                {title || (isSale ? 'Cantidad exacta' : 'Cantidad en inventario')}
+              </h3>
               <p>
                 {productName}
                 {sku ? ` · ${sku}` : ''}
@@ -183,7 +210,7 @@ export function QuantityModal({
               className="input"
               type="number"
               inputMode="numeric"
-              min="1"
+              min="0"
               step="1"
               autoFocus
               value={decimalText}
@@ -246,19 +273,36 @@ export function QuantityModal({
 
         <div className="quantity-modal__summary">
           <div>
-            <span className="muted small">Cantidad a vender</span>
+            <span className="muted small">Cantidad</span>
             <b>{formatBaseQuantity(base, measureType)}</b>
           </div>
-          <div className="quantity-modal__totals">
-            <span className="muted small">Subtotal</span>
-            <b>{formatUSD(subtotalUSD)}</b>
-            <span className="muted small">{formatVES(subtotalVES)}</span>
-          </div>
+          {isSale ? (
+            <div className="quantity-modal__totals">
+              <span className="muted small">Subtotal</span>
+              <b>{formatUSD(subtotalUSD)}</b>
+              <span className="muted small">{formatVES(subtotalVES)}</span>
+            </div>
+          ) : (
+            <div className="quantity-modal__totals">
+              <span className="muted small">En {isUnit ? 'unidades' : majorUnit}</span>
+              <b>
+                {isUnit ? base : `${baseToDecimalText(base, measureType)} ${majorUnit}`}
+              </b>
+            </div>
+          )}
         </div>
 
-        <p className="quantity-modal__stock muted small">
-          Disponible en inventario: {formatBaseQuantity(maxBase, measureType)}
-        </p>
+        {hasStockLimit && (
+          <p className="quantity-modal__stock muted small">
+            Disponible en inventario: {formatBaseQuantity(maxBase, measureType)}
+          </p>
+        )}
+
+        {isSale && (
+          <p className="quantity-modal__price muted small">
+            Precio por {isUnit ? 'unidad' : majorUnit}: {formatUSD(unitPriceUSD)}
+          </p>
+        )}
 
         {error && (
           <p className="quantity-modal__error" role="alert">
@@ -270,8 +314,8 @@ export function QuantityModal({
           <Button variant="secondary" onClick={onClose}>
             Cancelar
           </Button>
-          <Button variant="primary" onClick={handleConfirm} disabled={base <= 0 || base > maxBase}>
-            Aplicar cantidad
+          <Button variant="primary" onClick={handleConfirm} disabled={belowMinimum || overStock}>
+            {confirmLabel || defaultConfirmLabel}
           </Button>
         </div>
       </div>

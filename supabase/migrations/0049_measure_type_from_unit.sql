@@ -13,6 +13,7 @@
 -- Regla:
 --   - Unidad de peso (kg, g, kilo, gramo...)  -> measure_type = PESO, base 1000.
 --   - Unidad de volumen (L, ml, litro...)     -> measure_type = VOLUMEN, base 1000.
+--   - Unidad de longitud (m, mt, metro...)    -> measure_type = LONGITUD, base 1000.
 --   - Otra unidad -> se respeta el measure_type informado (o UNIDAD por defecto).
 --   - Si el tipo o la base cambian en una edición, stock_base se recalcula desde
 --     el stock visible (unidad mayor) para no arrastrar valores de otra escala.
@@ -35,12 +36,15 @@ as $$
     when translate(lower(btrim(coalesce(p_unit, ''))), 'áéíóúü', 'aeiouu') in
       ('l', 'lt', 'litro', 'litros', 'ml', 'mililitro', 'mililitros')
       then 'VOLUMEN'
+    when translate(lower(btrim(coalesce(p_unit, ''))), 'áéíóúü', 'aeiouu') in
+      ('m', 'mt', 'mts', 'metro', 'metros')
+      then 'LONGITUD'
     else 'UNIDAD'
   end;
 $$;
 
 comment on function public.measure_type_from_unit(text) is
-  'Devuelve PESO, VOLUMEN o UNIDAD a partir de la unidad de venta del producto.';
+  'Devuelve PESO, VOLUMEN, LONGITUD o UNIDAD a partir de la unidad de venta del producto.';
 
 -- ------------------------------------------------------------------------------
 -- 2. Trigger de sincronía con deducción de tipo
@@ -57,12 +61,12 @@ begin
   if tg_op = 'INSERT' then
     if inferred <> 'UNIDAD' then
       new.measure_type := inferred;
-    elsif new.measure_type is null or new.measure_type not in ('UNIDAD', 'PESO', 'VOLUMEN') then
+    elsif new.measure_type is null or new.measure_type not in ('UNIDAD', 'PESO', 'VOLUMEN', 'LONGITUD') then
       new.measure_type := 'UNIDAD';
     end if;
 
     new.base_per_unit := case
-      when new.measure_type in ('PESO', 'VOLUMEN') then 1000
+      when new.measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000
       else 1
     end;
 
@@ -92,12 +96,12 @@ begin
     new.measure_type := 'UNIDAD';
   end if;
 
-  if new.measure_type is null or new.measure_type not in ('UNIDAD', 'PESO', 'VOLUMEN') then
+  if new.measure_type is null or new.measure_type not in ('UNIDAD', 'PESO', 'VOLUMEN', 'LONGITUD') then
     new.measure_type := 'UNIDAD';
   end if;
 
   new.base_per_unit := case
-    when new.measure_type in ('PESO', 'VOLUMEN') then 1000
+    when new.measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000
     else 1
   end;
 
@@ -135,9 +139,9 @@ where public.measure_type_from_unit(unit) <> 'UNIDAD'
   and measure_type is distinct from public.measure_type_from_unit(unit);
 
 update public.products
-set base_per_unit = case when measure_type in ('PESO', 'VOLUMEN') then 1000 else 1 end
+set base_per_unit = case when measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000 else 1 end
 where base_per_unit is distinct from case
-  when measure_type in ('PESO', 'VOLUMEN') then 1000
+  when measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000
   else 1
 end;
 

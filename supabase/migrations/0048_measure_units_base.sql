@@ -4,7 +4,8 @@
 -- ==============================================================================
 -- Objetivo:
 --   Guardar el stock y las cantidades vendidas en la unidad mínima entera:
---   gramos (PESO), mililitros (VOLUMEN) o unidades (UNIDAD) en columnas BIGINT,
+--   gramos (PESO), mililitros (VOLUMEN), milímetros (LONGITUD) o unidades
+--   (UNIDAD) en columnas BIGINT,
 --   manteniendo el precio base por unidad mayor (1 kg, 1 L o 1 unidad).
 --
 -- Diseño compatible:
@@ -29,12 +30,12 @@ alter table public.products
 alter table public.products drop constraint if exists products_measure_type_check;
 alter table public.products
   add constraint products_measure_type_check
-  check (measure_type in ('UNIDAD', 'PESO', 'VOLUMEN'));
+  check (measure_type in ('UNIDAD', 'PESO', 'VOLUMEN', 'LONGITUD'));
 
 comment on column public.products.measure_type is
-  'Tipo de medida: UNIDAD (unidades), PESO (kg/g) o VOLUMEN (L/ml).';
+  'Tipo de medida: UNIDAD (unidades), PESO (kg/g), VOLUMEN (L/ml) o LONGITUD (m/mm).';
 comment on column public.products.base_per_unit is
-  'Unidades mínimas por unidad mayor: 1000 para PESO (g/kg) y VOLUMEN (ml/L), 1 para UNIDAD.';
+  'Unidades mínimas por unidad mayor: 1000 para PESO (g/kg), VOLUMEN (ml/L) y LONGITUD (mm/m), 1 para UNIDAD.';
 comment on column public.products.stock_base is
   'Stock en unidad mínima entera: gramos, mililitros o unidades.';
 comment on column public.products.min_stock_base is
@@ -72,12 +73,15 @@ set measure_type = case
   when lower(trim(coalesce(unit, ''))) in
     ('l', 'lt', 'litro', 'litros', 'ml', 'mililitro', 'mililitros')
     then 'VOLUMEN'
+  when lower(trim(coalesce(unit, ''))) in
+    ('m', 'mt', 'mts', 'metro', 'metros')
+    then 'LONGITUD'
   else 'UNIDAD'
 end
 where measure_type = 'UNIDAD';
 
 update public.products
-set base_per_unit = case when measure_type in ('PESO', 'VOLUMEN') then 1000 else 1 end;
+set base_per_unit = case when measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000 else 1 end;
 
 -- Stock existente: el numérico está en unidad mayor (kg/L/unidad).
 update public.products
@@ -138,7 +142,7 @@ as $$
 begin
   if new.base_per_unit is null or new.base_per_unit <= 0 then
     new.base_per_unit := case
-      when new.measure_type in ('PESO', 'VOLUMEN') then 1000
+      when new.measure_type in ('PESO', 'VOLUMEN', 'LONGITUD') then 1000
       else 1
     end;
   end if;

@@ -1,24 +1,27 @@
 /**
- * Unidades de medida fraccionadas (peso y volumen).
+ * Unidades de medida fraccionadas (peso, volumen y longitud).
  *
  * El inventario guarda las cantidades en su unidad mínima entera:
- * gramos para PESO, mililitros para VOLUMEN y unidades para UNIDAD.
- * El precio base sigue siendo el de la unidad mayor (1 kg, 1 L o 1 unidad).
+ * gramos para PESO, mililitros para VOLUMEN, milímetros para LONGITUD y
+ * unidades para UNIDAD. El precio base sigue siendo el de la unidad mayor
+ * (1 kg, 1 L, 1 m o 1 unidad).
  */
 
-export type MeasureType = 'UNIDAD' | 'PESO' | 'VOLUMEN';
+export type MeasureType = 'UNIDAD' | 'PESO' | 'VOLUMEN' | 'LONGITUD';
 
-/** Cuántas unidades mínimas tiene una unidad mayor (1 kg = 1000 g, 1 L = 1000 ml). */
+/** Cuántas unidades mínimas tiene una unidad mayor (1 kg = 1000 g, 1 L = 1000 ml, 1 m = 1000 mm). */
 export const BASE_PER_UNIT: Record<MeasureType, number> = {
   UNIDAD: 1,
   PESO: 1000,
-  VOLUMEN: 1000
+  VOLUMEN: 1000,
+  LONGITUD: 1000
 };
 
 export const MEASURE_UNITS: Record<MeasureType, { major: string; minor: string; majorName: string }> = {
   UNIDAD: { major: 'unidad', minor: '', majorName: 'unidad' },
   PESO: { major: 'kg', minor: 'g', majorName: 'kilogramo' },
-  VOLUMEN: { major: 'L', minor: 'ml', majorName: 'litro' }
+  VOLUMEN: { major: 'L', minor: 'ml', majorName: 'litro' },
+  LONGITUD: { major: 'm', minor: 'mm', majorName: 'metro' }
 };
 
 /** Acepta el valor tal como venga de la base («PESO», «peso», «WEIGHT»). */
@@ -26,12 +29,13 @@ export function normalizeMeasureType(value?: string | null): MeasureType {
   const raw = String(value ?? '').trim().toUpperCase();
   if (raw === 'PESO' || raw === 'WEIGHT' || raw === 'MASA') return 'PESO';
   if (raw === 'VOLUMEN' || raw === 'VOLUME' || raw === 'LIQUIDO') return 'VOLUMEN';
+  if (raw === 'LONGITUD' || raw === 'LENGTH' || raw === 'LARGO') return 'LONGITUD';
   return 'UNIDAD';
 }
 
 /**
  * Deduce el tipo a partir del texto libre de la unidad del producto.
- * Solo gramos/kilogramos y litros/mililitros; el metro sigue siendo UNIDAD.
+ * Reconoce kilogramos/gramos, litros/mililitros y metros.
  */
 export function inferMeasureType(unit?: string | null): MeasureType {
   const normalized = String(unit ?? '')
@@ -45,6 +49,9 @@ export function inferMeasureType(unit?: string | null): MeasureType {
   }
   if (['l', 'lt', 'litro', 'litros', 'ml', 'mililitro', 'mililitros'].includes(normalized)) {
     return 'VOLUMEN';
+  }
+  if (['m', 'mt', 'mts', 'metro', 'metros'].includes(normalized)) {
+    return 'LONGITUD';
   }
   return 'UNIDAD';
 }
@@ -68,7 +75,8 @@ export function fromBaseUnits(base: number, type: MeasureType): number {
 export function splitBaseUnits(base: number, type: MeasureType): { major: number; minor: number } {
   const value = Math.abs(Math.round(Number(base) || 0));
   if (type === 'UNIDAD') return { major: value, minor: 0 };
-  return { major: Math.floor(value / 1000), minor: value % 1000 };
+  const perUnit = BASE_PER_UNIT[type];
+  return { major: Math.floor(value / perUnit), minor: value % perUnit };
 }
 
 /** Texto legible: 500600 -> «500 kg 600 g»; 1500 ml -> «1 L 500 ml». */
@@ -94,7 +102,7 @@ export function formatBaseQuantity(base: number, type: MeasureType, options?: { 
 /** Texto para un campo editable: 1250 g -> «1.25» kg. */
 export function baseToDecimalText(base: number, type: MeasureType): string {
   if (type === 'UNIDAD') return String(Math.round(Number(base) || 0));
-  const value = Math.round(Number(base) || 0) / 1000;
+  const value = Math.round(Number(base) || 0) / BASE_PER_UNIT[type];
   return value
     .toFixed(3)
     .replace(/\.?0+$/, '')
@@ -122,8 +130,9 @@ export function parseDecimal(raw: string): number | null {
 
 /**
  * Interpreta lo que escribe el cajero y devuelve la unidad mínima entera.
- * Acepta «1.250», «1,25 kg», «1 kg 250 g», «250 g», «2 L 300 ml» o «500 ml».
- * Un número solo se entiende en la unidad mayor (kg o L), igual que el POS.
+ * Acepta «1.250», «1,25 kg», «1 kg 250 g», «250 g», «2 L 300 ml»,
+ * «2 m 350 mm» o «500 mm». Un número solo se entiende en la unidad mayor
+ * (kg, L o m), igual que el POS.
  */
 export function parseQuantityToBase(text: string, type: MeasureType): number | null {
   const raw = String(text ?? '').trim();
@@ -140,7 +149,7 @@ export function parseQuantityToBase(text: string, type: MeasureType): number | n
     .replace(/[\u0300-\u036f]/g, '');
   const { major: majorUnit, minor: minorUnit } = MEASURE_UNITS[type];
   const majorPattern = majorUnit.toLowerCase();
-  const minorPattern = minorUnit === 'ml' ? 'ml' : 'g';
+  const minorPattern = minorUnit.toLowerCase();
 
   // «1 kg 250 g» o «2 L 300 ml»
   const combined = normalized.match(

@@ -32,8 +32,19 @@ export function roundQuantity2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Limita una cantidad a 3 decimales (gramos, mililitros o milímetros exactos). */
+export function roundQuantity3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
 /** Convierte un valor de input a cantidad válida (número, 2 decimales). */
 export function parseQuantityInput(raw: string): number {
   const parsed = parseFloat(raw);
   return isNaN(parsed) ? 0 : roundQuantity2(parsed);
+}
+
+/** Convierte un valor de input a cantidad válida (número, 3 decimales). */
+export function parseQuantity3Input(raw: string): number {
+  const parsed = parseFloat(raw);
+  return isNaN(parsed) ? 0 : roundQuantity3(parsed);
 }

@@ -35,7 +35,9 @@ import { MobileFormSection } from '../../../components/mobile/MobileForm';
 import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/currency';
-import { isDecimalUnit, roundQuantity2, parseQuantityInput } from '../../../lib/inventory/units';
+import { isDecimalUnit, roundQuantity3, parseQuantity3Input } from '../../../lib/inventory/units';
+import { baseToDecimalText, inferMeasureType, toBaseUnits } from '../../../lib/inventory/measure';
+import { QuantityModal } from '../../../components/modals/QuantityModal';
 import {
   compressProductImage,
   formatBytes,
@@ -340,6 +342,9 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
   const [adjustAmount, setAdjustAmount] = useState('1');
   const [adjustType, setAdjustType] = useState<'add' | 'deduct' | 'set'>('add');
 
+  // Pantalla de captura de cantidades fraccionadas en inventario.
+  const [measureTarget, setMeasureTarget] = useState<'stock' | 'minStock' | 'adjust' | null>(null);
+
   // Menú rápido del producto en móvil (ajustar stock / historial / editar)
   const [mobileSheetProduct, setMobileSheetProduct] = useState<Product | null>(null);
 
@@ -605,8 +610,8 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       price_wholesale_usd: parseFloat(newPriceWholesale) || 0,
       price_custom_usd: parseFloat(newPriceCustom) || 0,
       // Kilogramo/Metro admiten existencia con decimales (ej. 1.25 kg)
-      stock: isDecimalUnit(newUnit) ? parseQuantityInput(newStock) : (parseInt(newStock) || 0),
-      min_stock: isDecimalUnit(newUnit) ? parseQuantityInput(newMinStock) : (parseInt(newMinStock) || 0),
+      stock: isDecimalUnit(newUnit) ? parseQuantity3Input(newStock) : (parseInt(newStock) || 0),
+      min_stock: isDecimalUnit(newUnit) ? parseQuantity3Input(newMinStock) : (parseInt(newMinStock) || 0),
       status: newStatus,
       // null explícito = foto quitada; el servidor borra la anterior del bucket.
       image_url: (finalImageUrl ?? null) as any
@@ -721,7 +726,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     if (!adjustingProduct) return;
     // Kilogramo/Metro admiten ajuste con decimales (ej. +0.5 kg)
     const numberAmount = isDecimalUnit(adjustingProduct.unit)
-      ? parseQuantityInput(adjustAmount)
+      ? parseQuantity3Input(adjustAmount)
       : parseInt(adjustAmount, 10);
     if (isNaN(numberAmount) || numberAmount < 0) {
       showToast('Ingrese una cantidad válida.', 'info');
@@ -747,7 +752,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     }
 
     // Kilogramo/Metro: evita colas flotantes (4.500000001) al sumar decimales
-    finalStock = roundQuantity2(finalStock);
+    finalStock = roundQuantity3(finalStock);
 
     // Actualizar directamente en base de datos y registrar en Kárdex
     const res = await recordInventoryAdjustmentInSupabase({
@@ -893,6 +898,38 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       showToast('Error al generar la plantilla Excel.', 'info');
     }
   };
+
+  // Pantalla de captura abierta desde el formulario o desde el ajuste rápido.
+  // Solo captura la cantidad: no limita por stock porque los ajustes pueden aumentar.
+  const measureModal = (() => {
+    if (!measureTarget) return null;
+    if (measureTarget === 'adjust') {
+      if (!adjustingProduct) return null;
+      const type = inferMeasureType(adjustingProduct.unit);
+      return {
+        type,
+        productName: adjustingProduct.name,
+        sku: adjustingProduct.sku,
+        title: 'Cantidad del ajuste',
+        initialBase: toBaseUnits(parseQuantity3Input(adjustAmount), type),
+        apply: (base: number) => setAdjustAmount(baseToDecimalText(base, type))
+      };
+    }
+    const type = inferMeasureType(newUnit);
+    const rawValue = measureTarget === 'stock' ? newStock : newMinStock;
+    return {
+      type,
+      productName: newName.trim() || 'Producto sin nombre',
+      sku: undefined as string | undefined,
+      title: measureTarget === 'stock' ? 'Existencia en inventario' : 'Stock mínimo',
+      initialBase: toBaseUnits(parseQuantity3Input(rawValue), type),
+      apply: (base: number) => {
+        const text = baseToDecimalText(base, type);
+        if (measureTarget === 'stock') setNewStock(text);
+        else setNewMinStock(text);
+      }
+    };
+  })();
 
   return (
     <div className="content">
@@ -1789,8 +1826,23 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                 </div>
 
                 <div className="field">
-                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'block' }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     Stock
+                    <button
+                      type="button"
+                      className="inv-measure-btn"
+                      onClick={() => setMeasureTarget('stock')}
+                      title="Capturar el stock en kg/g, L/ml o m/mm"
+                      disabled={!!editingSku}
+                    >
+                      {inferMeasureType(newUnit) === 'PESO'
+                        ? 'kg/g'
+                        : inferMeasureType(newUnit) === 'VOLUMEN'
+                          ? 'L/ml'
+                          : inferMeasureType(newUnit) === 'LONGITUD'
+                            ? 'm/mm'
+                            : 'unidades'}
+                    </button>
                   </label>
                   <input
                     className="input"
@@ -1808,8 +1860,22 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
               {/* Row 6: Stock mínimo & Estado */}
               <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div className="field">
-                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'block' }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     Stock mínimo
+                    <button
+                      type="button"
+                      className="inv-measure-btn"
+                      onClick={() => setMeasureTarget('minStock')}
+                      title="Capturar el stock mínimo en kg/g, L/ml o m/mm"
+                    >
+                      {inferMeasureType(newUnit) === 'PESO'
+                        ? 'kg/g'
+                        : inferMeasureType(newUnit) === 'VOLUMEN'
+                          ? 'L/ml'
+                          : inferMeasureType(newUnit) === 'LONGITUD'
+                            ? 'm/mm'
+                            : 'unidades'}
+                    </button>
                   </label>
                   <input
                     className="input"
@@ -2426,7 +2492,23 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
               </div>
 
               <div className="field">
-                <label>Cantidad de Ajuste</label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  Cantidad de Ajuste
+                  <button
+                    type="button"
+                    className="inv-measure-btn"
+                    onClick={() => setMeasureTarget('adjust')}
+                    title="Capturar la cantidad en kg/g, L/ml o m/mm"
+                  >
+                    {inferMeasureType(adjustingProduct.unit) === 'PESO'
+                      ? 'kg/g'
+                      : inferMeasureType(adjustingProduct.unit) === 'VOLUMEN'
+                        ? 'L/ml'
+                        : inferMeasureType(adjustingProduct.unit) === 'LONGITUD'
+                          ? 'm/mm'
+                          : 'unidades'}
+                  </button>
+                </label>
                 <input
                   type="number"
                   className="input"
@@ -2450,6 +2532,25 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
             </div>
           </div>
         </div>
+      )}
+
+      {/* Pantalla de captura de cantidades fraccionadas (kg/g · L/ml · m/mm) */}
+      {measureModal && (
+        <QuantityModal
+          isOpen
+          variant="amount"
+          title={measureModal.title}
+          productName={measureModal.productName}
+          sku={measureModal.sku}
+          measureType={measureModal.type}
+          initialBase={measureModal.initialBase}
+          allowZero
+          onClose={() => setMeasureTarget(null)}
+          onConfirm={(base) => {
+            measureModal.apply(base);
+            setMeasureTarget(null);
+          }}
+        />
       )}
 
       {/* Menú rápido del producto (solo móvil): acciones esenciales */}
