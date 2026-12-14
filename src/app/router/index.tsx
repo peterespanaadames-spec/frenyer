@@ -27,6 +27,7 @@ export const router = createBrowserRouter([
       { path: 'gastos', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Expenses').then(m => ({ Component: m.Mobile2Expenses }))) },
       { path: 'ganancia', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profit').then(m => ({ Component: m.Mobile2Profit }))) },
       { path: 'cuenta', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Account').then(m => ({ Component: m.Mobile2Account }))) },
+      { path: 'perfil', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profile').then(m => ({ Component: m.Mobile2Profile }))) },
     ],
   },
   {

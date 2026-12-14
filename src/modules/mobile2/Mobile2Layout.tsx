@@ -67,6 +67,13 @@ export function Mobile2Layout() {
   const [isRateOpen, setIsRateOpen] = useState(false);
   const [rateDraft, setRateDraft] = useState('');
 
+  const todayLabel = new Date().toLocaleDateString('es-VE', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  });
+
   // La tasa se refresca al abrir, igual que hace el POS actual.
   useEffect(() => {
     let active = true;
@@ -118,6 +125,7 @@ export function Mobile2Layout() {
         <div>
           <span className="m2-topbar__label">Tasa del día</span>
           <p className="m2-topbar__value">{formatBs(rate)}</p>
+          <span className="m2-topbar__date">{todayLabel}</span>
         </div>
         <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
           Cambiar tasa
