@@ -2250,6 +2250,29 @@ button.m2-stepper__value {
   border-top: 1px dashed var(--m2-soft);
 }
 
+.m2-receipt__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--m2-soft);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--m2-muted);
+}
+
+.m2-receipt__qr img {
+  display: block;
+  width: 176px;
+  height: 176px;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
 .m2-receipt__foot {
   padding-top: 8px;
   text-align: center;

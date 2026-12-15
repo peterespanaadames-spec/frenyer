@@ -5,7 +5,7 @@
 
 import { jsPDF } from 'jspdf';
 import type { ReceiptData } from '../../lib/receiptPrint';
-import { receiptDocLabel } from '../../lib/receiptPrint';
+import { getReceiptQrDataUrl, receiptDocLabel } from '../../lib/receiptPrint';
 
 const usd = (value: number) => `$ ${(Number(value) || 0).toFixed(2)}`;
 const ves = (value: number) =>
@@ -54,7 +54,7 @@ const MARGIN = 14;
 const MAX_W = PAGE_W - MARGIN * 2;
 const BOTTOM = PAGE_H - 14;
 
-export function buildReceiptPdf(data: ReceiptData): jsPDF {
+export async function buildReceiptPdf(data: ReceiptData): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   let y = MARGIN;
 
@@ -192,9 +192,43 @@ export function buildReceiptPdf(data: ReceiptData): jsPDF {
   y += 3;
   rule(true);
   const link = receiptLink(data.saleId);
+  if (link) {
+    let qrDataUrl: string | null = null;
+    try {
+      qrDataUrl = await getReceiptQrDataUrl(data, 360);
+    } catch {
+      qrDataUrl = null;
+    }
+
+    if (qrDataUrl) {
+      const qrSize = 34;
+      if (y + qrSize + 14 > BOTTOM) {
+        doc.addPage();
+        y = MARGIN;
+      }
+      doc.addImage(qrDataUrl, 'PNG', (PAGE_W - qrSize) / 2, y, qrSize, qrSize);
+      y += qrSize + 1;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(113, 113, 122);
+      doc.text('Escanea para verificar tu comprobante', PAGE_W / 2, y, { align: 'center' });
+      y += 4.5;
+
+      doc.setTextColor(37, 99, 235);
+      const linkLines: string[] = doc.splitTextToSize(link, MAX_W);
+      for (const line of linkLines) {
+        ensure(4.2);
+        doc.text(line, PAGE_W / 2, y, { align: 'center' });
+        y += 4.2;
+      }
+      y += 2;
+    } else {
+      text(link, 8, 'normal', [37, 99, 235], 4.5);
+    }
+  }
   text('¡Gracias por su compra!', 10, 'bold', [24, 24, 27], 5);
   if (data.footerNote) text(data.footerNote, 9, 'normal', [113, 113, 122], 4.5);
-  if (link) text(link, 8, 'normal', [37, 99, 235], 4.5);
 
   return doc;
 }
@@ -204,8 +238,9 @@ function pdfFileName(data: ReceiptData): string {
   return `recibo-${doc}.pdf`;
 }
 
-export function downloadReceiptPdf(data: ReceiptData): void {
-  buildReceiptPdf(data).save(pdfFileName(data));
+export async function downloadReceiptPdf(data: ReceiptData): Promise<void> {
+  const doc = await buildReceiptPdf(data);
+  doc.save(pdfFileName(data));
 }
 
 /**
@@ -219,7 +254,8 @@ export async function shareReceipt(
 ): Promise<'shared' | 'whatsapp'> {
   const message = receiptMessage(data, link);
   try {
-    const file = new File([buildReceiptPdf(data).output('blob')], pdfFileName(data), {
+    const doc = await buildReceiptPdf(data);
+    const file = new File([doc.output('blob')], pdfFileName(data), {
       type: 'application/pdf'
     });
     const nav = navigator as Navigator & {

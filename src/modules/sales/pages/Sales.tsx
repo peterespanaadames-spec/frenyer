@@ -164,7 +164,19 @@ interface PaymentEntry {
   amountUSD: number;
   amountVES: number;
   bank_account_id?: string;
+  /** Abono cubierto con el saldo a favor del cliente (no entra a banco). */
+  isCustomerAdvance?: boolean;
 }
+
+interface CustomerAdvance {
+  id: string;
+  customerId: string;
+  customerName: string;
+  docNumber: string;
+  balanceUsd: number;
+}
+
+const CUSTOMER_ADVANCE_METHOD_ID = '__CUSTOMER_ADVANCE__';
 
 /**
  * Stock y tope de cantidad de un ítem de Venta Libre: 12 unidades.
@@ -258,6 +270,7 @@ export function Sales() {
   // Step 1: Customer Data
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [dbAccounts, setDbAccounts] = useState<any[]>([]);
+  const [customerAdvances, setCustomerAdvances] = useState<CustomerAdvance[]>([]);
   // Rotación real por SKU (unidades vendidas en ventas COMPLETADAS)
   const [productRotation, setProductRotation] = useState<Record<string, number>>({});
   const [customerSearch, setCustomerSearch] = useState('');
@@ -497,6 +510,49 @@ export function Sales() {
   const [initialCapitalAmountVES, setInitialCapitalAmountVES] = useState('');
   const [initialCapitalReference, setInitialCapitalReference] = useState('');
 
+  // Anticipos del cliente cuya cédula coincide con la venta (método «Saldo Cliente»).
+  const matchingCustomerAdvances = (() => {
+    const target = normalizeDocForMatch(clientRif);
+    if (!target) return [] as CustomerAdvance[];
+    return customerAdvances.filter((advance) => {
+      const advDoc = normalizeDocForMatch(advance.docNumber);
+      if (!advDoc) return false;
+      return advDoc === target || advDoc.replace(/^[VE]/, '') === target.replace(/^[VE]/, '');
+    });
+  })();
+  const customerAdvanceAvailableUSD =
+    Math.round(matchingCustomerAdvances.reduce((sum, advance) => sum + advance.balanceUsd, 0) * 100) / 100;
+  const hasCustomerAdvance = customerAdvanceAvailableUSD > 0.005;
+  const advanceUsedUSD =
+    Math.round(
+      payments
+        .filter((payment) => payment.isCustomerAdvance)
+        .reduce((sum, payment) => sum + payment.amountUSD, 0) * 100
+    ) / 100;
+  const advanceRemainingUSD = Math.max(
+    0,
+    Math.round((customerAdvanceAvailableUSD - advanceUsedUSD) * 100) / 100
+  );
+
+  // Si el cliente cambia o se queda sin saldo, se retiran los abonos de Saldo Cliente.
+  useEffect(() => {
+    if (hasCustomerAdvance) return;
+    setPayments((prev) => {
+      if (!prev.some((payment) => payment.isCustomerAdvance)) return prev;
+      return prev.filter((payment) => !payment.isCustomerAdvance);
+    });
+    setCurrentPaymentMethod((prev) =>
+      prev === CUSTOMER_ADVANCE_METHOD_ID ? (dbAccounts[0]?.id || '') : prev
+    );
+  }, [hasCustomerAdvance, dbAccounts]);
+
+  // Sin cuentas bancarias registradas, el Saldo Cliente queda seleccionado solo.
+  useEffect(() => {
+    if (!hasCustomerAdvance || dbAccounts.length > 0 || currentPaymentMethod) return;
+    setCurrentPaymentMethod(CUSTOMER_ADVANCE_METHOD_ID);
+    setIsIgtfApplied(false);
+  }, [hasCustomerAdvance, dbAccounts.length, currentPaymentMethod]);
+
   // Step 3: Document Type & Emission
   const [documentType, setDocumentType] = useState<'FACTURA' | 'NOTA' | 'ESPERA'>('FACTURA');
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -541,7 +597,7 @@ export function Sales() {
       .catch(() => {});
 
     const ts = Date.now();
-    const [dbProds, dbCusts, accountsRes, bcvRes, dbParked] = await Promise.all([
+    const [dbProds, dbCusts, accountsRes, bcvRes, dbParked, advancesRes] = await Promise.all([
       fetchProductsFromSupabase(),
       fetchCustomersFromSupabase(),
       authenticatedFetch(`/api/bank-accounts?t=${ts}`).then(async (r) => { 
@@ -553,7 +609,13 @@ export function Sales() {
         return await fetchBankAccountsFromSupabase(); 
       }),
       fetch(`/api/bcv/rates?t=${ts}`).then(r => r.json()).catch(() => null),
-      fetchParkedInvoicesFromSupabase()
+      fetchParkedInvoicesFromSupabase(),
+      authenticatedFetch(`/api/customer-advances?t=${ts}`)
+        .then(async (r) => {
+          const json = await r.json().catch(() => null);
+          return json && json.success !== false ? json : null;
+        })
+        .catch(() => null)
     ]);
 
     if (bcvRes) {
@@ -592,6 +654,19 @@ export function Sales() {
         email: c.email,
         address: c.address
       })));
+
+    const advanceRows: any[] = Array.isArray(advancesRes?.data) ? advancesRes.data : [];
+    setCustomerAdvances(
+      advanceRows
+        .filter((row) => row?.id && row.status !== 'ANULADO' && Number(row.balance_usd) > 0.005)
+        .map((row) => ({
+          id: String(row.id),
+          customerId: String(row.customer_id || ''),
+          customerName: row.customer_name || row.customers?.name || 'Cliente',
+          docNumber: String(row.customers?.doc_number || ''),
+          balanceUsd: Math.round((Number(row.balance_usd) || 0) * 100) / 100
+        }))
+    );
 
     // Facturas/pedidos en espera persistidos (sobreviven recargas y cierres)
     setParkedInvoices((dbParked || []).map(p => ({
@@ -1020,16 +1095,23 @@ export function Sales() {
     const newIgtfAmountUSD = newIgtfApplied ? newBaseUSD * 0.03 : 0;
     const newGrandTotalUSD = Math.round((newBaseUSD + newTaxAmountUSD + newIgtfAmountUSD + surcharge) * 100) / 100;
 
+    // Calculate remaining difference after previously confirmed abonos
+    const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
+    const newRemainingUSD = Math.max(0, Math.round((newGrandTotalUSD - currentPaid) * 100) / 100);
+
+    if (currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID && hasCustomerAdvance) {
+      const applyUSD = Math.min(newRemainingUSD, advanceRemainingUSD);
+      setCurrentPaymentAmountUSD(applyUSD.toFixed(2));
+      setCurrentPaymentAmountVES(convertUSDtoVES(applyUSD, activeRate).toFixed(2));
+      return;
+    }
+
     const acc = opts?.accOverride || dbAccounts.find(a => a.id === currentPaymentMethod) || dbAccounts[0] || {
       id: 'ACC-CASH-DEFAULT',
       bank_name: 'Efectivo / Caja Mostrador',
       currency: 'USD'
     };
     const isVES = acc.currency === 'VES';
-
-    // Calculate remaining difference after previously confirmed abonos
-    const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
-    const newRemainingUSD = Math.max(0, Math.round((newGrandTotalUSD - currentPaid) * 100) / 100);
     const newRemainingVES = convertUSDtoVES(newRemainingUSD, activeRate);
 
     if (isVES) {
@@ -1067,14 +1149,19 @@ export function Sales() {
       }
     }
 
-    const defaultAccount = dbAccounts.length > 0 ? dbAccounts[0] : {
-      id: 'ACC-CASH-DEFAULT',
-      bank_name: 'Efectivo / Caja Mostrador',
-      currency: 'USD'
-    };
+    const defaultAccount = dbAccounts.length > 0
+      ? dbAccounts[0]
+      : hasCustomerAdvance
+        ? null
+        : {
+            id: 'ACC-CASH-DEFAULT',
+            bank_name: 'Efectivo / Caja Mostrador',
+            currency: 'USD'
+          };
 
-    setCurrentPaymentMethod(defaultAccount.id);
-    const isUSDAccount = defaultAccount.currency === 'USD';
+    const usingCustomerAdvance = !defaultAccount;
+    setCurrentPaymentMethod(defaultAccount ? defaultAccount.id : CUSTOMER_ADVANCE_METHOD_ID);
+    const isUSDAccount = defaultAccount ? defaultAccount.currency === 'USD' : false;
     setIsIgtfApplied(isUSDAccount);
 
     const calcTaxUSD = isTaxSubject ? taxableBaseUSD * 0.16 : 0;
@@ -1085,7 +1172,11 @@ export function Sales() {
     // Multi-abonos system: initialize payments as empty list of confirmed abonos
     setPayments([]);
 
-    if (defaultAccount.currency === 'VES') {
+    if (usingCustomerAdvance) {
+      const applyUSD = Math.min(calcTotalUSD, advanceRemainingUSD);
+      setCurrentPaymentAmountUSD(applyUSD.toFixed(2));
+      setCurrentPaymentAmountVES(convertUSDtoVES(applyUSD, activeRate).toFixed(2));
+    } else if (defaultAccount && defaultAccount.currency === 'VES') {
       setCurrentPaymentAmountVES(calcTotalVES.toFixed(2));
       setCurrentPaymentAmountUSD(calcTotalUSD.toFixed(2));
     } else {
@@ -1107,6 +1198,73 @@ export function Sales() {
 
   // Add multiple payment entry (Abonar a cuenta)
   const handleAddPayment = () => {
+    if (currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID) {
+      if (!hasCustomerAdvance) {
+        showToast('El cliente no tiene saldo a favor disponible.', 'info');
+        return;
+      }
+      let requestedUSD = parseFloat(currentPaymentAmountUSD) || 0;
+      if (requestedUSD <= 0 && parseFloat(currentPaymentAmountVES) > 0) {
+        requestedUSD = Math.round((parseFloat(currentPaymentAmountVES) / activeRate) * 100) / 100;
+      }
+      if (isNaN(requestedUSD) || requestedUSD <= 0) {
+        showToast('Ingrese un monto válido de Saldo Cliente a aplicar.', 'info');
+        return;
+      }
+
+      const currentTotalPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
+      const currRemaining = Math.max(0, Math.round((grandTotalUSD - currentTotalPaid) * 100) / 100);
+      if (currRemaining <= 0.001) {
+        showToast('El monto total de la venta ya ha sido completado.', 'info');
+        return;
+      }
+      if (advanceRemainingUSD <= 0.004) {
+        showToast('El cliente ya no tiene saldo a favor disponible.', 'info');
+        return;
+      }
+
+      const amountUSD = Math.round(Math.min(requestedUSD, advanceRemainingUSD, currRemaining) * 100) / 100;
+      if (!(amountUSD > 0)) {
+        showToast('Ingrese un monto válido de Saldo Cliente a aplicar.', 'info');
+        return;
+      }
+      if (requestedUSD > advanceRemainingUSD + 0.01) {
+        showToast(`Solo hay ${formatUSD(advanceRemainingUSD)} de saldo a favor; se aplicó el disponible.`, 'info');
+      }
+      const amountVES = convertUSDtoVES(amountUSD, activeRate);
+
+      const newPayment: PaymentEntry = {
+        id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        method: 'Saldo Cliente (USD)',
+        amountUSD,
+        amountVES,
+        isCustomerAdvance: true
+      };
+
+      const nextPayments = [...payments, newPayment];
+      setPayments(nextPayments);
+
+      const newTotalPaid = Math.round((currentTotalPaid + amountUSD) * 100) / 100;
+      const newRemainingUSD = Math.max(0, Math.round((grandTotalUSD - newTotalPaid) * 100) / 100);
+      const availableLeft = Math.max(0, Math.round((advanceRemainingUSD - amountUSD) * 100) / 100);
+
+      if (newRemainingUSD <= 0.01) {
+        setCurrentPaymentAmountUSD('0.00');
+        setCurrentPaymentAmountVES('0.00');
+        showToast(`¡Saldo Cliente de ${formatUSD(amountUSD)} aplicado! Total cubierto al 100%.`);
+      } else if (availableLeft > 0.004) {
+        const applyNext = Math.min(newRemainingUSD, availableLeft);
+        setCurrentPaymentAmountUSD(applyNext.toFixed(2));
+        setCurrentPaymentAmountVES(convertUSDtoVES(applyNext, activeRate).toFixed(2));
+        showToast(`Saldo Cliente aplicado (${formatUSD(amountUSD)}). Restante por distribuir: ${formatUSD(newRemainingUSD)}.`);
+      } else {
+        setCurrentPaymentAmountUSD('0.00');
+        setCurrentPaymentAmountVES('0.00');
+        showToast(`Saldo Cliente aplicado (${formatUSD(amountUSD)}). Restante por cubrir con otro método: ${formatUSD(newRemainingUSD)}.`);
+      }
+      return;
+    }
+
     const acc = dbAccounts.find(a => a.id === currentPaymentMethod) || {
       id: 'ACC-CASH-DEFAULT',
       bank_name: 'Efectivo / Caja Mostrador',
@@ -1197,7 +1355,17 @@ export function Sales() {
     const newRemainingUSD = Math.max(0, Math.round((grandTotalUSD - newTotalPaid) * 100) / 100);
 
     const acc = dbAccounts.find(a => a.id === currentPaymentMethod);
-    if (acc?.currency === 'VES') {
+    if (currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID && hasCustomerAdvance) {
+      const usedAfter = Math.round(
+        nextPayments
+          .filter((p) => p.isCustomerAdvance)
+          .reduce((sum, p) => sum + p.amountUSD, 0) * 100
+      ) / 100;
+      const availableAfter = Math.max(0, Math.round((customerAdvanceAvailableUSD - usedAfter) * 100) / 100);
+      const applyUSD = Math.min(newRemainingUSD, availableAfter);
+      setCurrentPaymentAmountUSD(applyUSD.toFixed(2));
+      setCurrentPaymentAmountVES(convertUSDtoVES(applyUSD, activeRate).toFixed(2));
+    } else if (acc?.currency === 'VES') {
       const nextVES = convertUSDtoVES(newRemainingUSD, activeRate);
       setCurrentPaymentAmountVES(nextVES.toFixed(2));
       setCurrentPaymentAmountUSD(newRemainingUSD.toFixed(2));
@@ -1304,6 +1472,19 @@ export function Sales() {
         }
       }
 
+      const advancePayments = payments.filter((payment) => payment.isCustomerAdvance);
+      const forcedCreditByAdvance = paymentType === 'CONTADO' && advancePayments.length > 0;
+      const effectiveSalePaymentType: 'CONTADO' | 'CREDITO' = forcedCreditByAdvance
+        ? 'CREDITO'
+        : paymentType;
+      const advancePaymentsTotalUSD =
+        Math.round(advancePayments.reduce((sum, payment) => sum + payment.amountUSD, 0) * 100) / 100;
+
+      const matchedCustomer = findCustomerByDoc(clientRif);
+      const customerId =
+        matchedCustomer?.id ||
+        (forcedCreditByAdvance ? matchingCustomerAdvances[0]?.customerId : undefined);
+
       // Validation for credit sales (Accounts Receivable CxC)
       if (paymentType === 'CREDITO') {
         if (!clientName.trim() || clientName === 'Consumidor final') {
@@ -1329,15 +1510,41 @@ export function Sales() {
         }
       }
 
+      // Venta al contado cubierta con Saldo Cliente: se asienta como CxC para cruzar el anticipo.
+      if (forcedCreditByAdvance) {
+        if (!clientName.trim() || clientName === 'Consumidor final') {
+          showToast('Para usar Saldo Cliente debe ingresar un nombre de cliente real (no Consumidor Final).', 'info');
+          setCheckoutStep(1);
+          return;
+        }
+        if (!clientRif.trim()) {
+          showToast('Para usar Saldo Cliente se requiere la Cédula o RIF del cliente.', 'info');
+          setCheckoutStep(1);
+          return;
+        }
+        if (!customerId) {
+          showToast('El Saldo Cliente requiere un cliente registrado con cédula válida.', 'info');
+          setCheckoutStep(1);
+          return;
+        }
+        if (!(advancePaymentsTotalUSD > 0)) {
+          showToast('El monto de Saldo Cliente aplicado debe ser mayor a cero.', 'info');
+          return;
+        }
+        if (advancePaymentsTotalUSD > customerAdvanceAvailableUSD + 0.01) {
+          showToast(
+            `El Saldo Cliente aplicado (${formatUSD(advancePaymentsTotalUSD)}) supera el saldo a favor disponible (${formatUSD(customerAdvanceAvailableUSD)}).`,
+            'info'
+          );
+          return;
+        }
+      }
+
       const docCorrelative = invoiceNumber.trim();
       if (!docCorrelative) {
         showToast('No se pudo obtener el correlativo de la venta desde Supabase.', 'info');
         return;
       }
-
-      // Get the customer ID matching the clientRif
-      const matchedCustomer = customers.find(c => c.rif === clientRif);
-      const customerId = matchedCustomer?.id || undefined;
 
       // 1. Record Sale in Supabase live database
       const saleItemsPayload = cart.map(item => {
@@ -1376,14 +1583,17 @@ export function Sales() {
       let targetBankForCredit: any = null;
 
       if (paymentType === 'CONTADO') {
-        paymentsPayload = payments.map(p => ({
-          method: p.method,
-          amount_usd: p.amountUSD,
-          amount_ves: p.amountVES,
-          exchange_rate: activeRate,
-          bank_account_id: p.bank_account_id || null,
-          reference: docCorrelative
-        }));
+        // Los abonos de Saldo Cliente no entran a banco: se cruzan contra la CxC de la venta.
+        paymentsPayload = payments
+          .filter(p => !p.isCustomerAdvance)
+          .map(p => ({
+            method: p.method,
+            amount_usd: p.amountUSD,
+            amount_ves: p.amountVES,
+            exchange_rate: activeRate,
+            bank_account_id: p.bank_account_id || null,
+            reference: docCorrelative
+          }));
       } else if (paymentType === 'CREDITO' && hasInitialCapitalDownPayment) {
         targetBankForCredit = dbAccounts.find(a => a.id === (initialCapitalBankId || dbAccounts[0]?.id));
         const numUSD = parseFloat(initialCapitalAmountUSD) || 0;
@@ -1418,7 +1628,7 @@ export function Sales() {
           doc_type: documentType,
           doc_number: docCorrelative,
           status: 'COMPLETADA',
-          payment_type: paymentType,
+          payment_type: effectiveSalePaymentType,
           exchange_rate: activeRate,
           is_future_rate: isFutureRateActive,
           rate_source: currentRateSource,
@@ -1495,6 +1705,57 @@ export function Sales() {
         window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
       }
 
+      // 2.1 Cruzar el Saldo Cliente aplicado contra la cuenta por cobrar de la venta
+      const advanceErrors: string[] = [];
+      if (forcedCreditByAdvance && advancePaymentsTotalUSD > 0) {
+        try {
+          if (!saleResult.saleId) throw new Error('La venta no devolvió su identificador.');
+          const recRes = await authenticatedFetch('/api/accounts-receivable');
+          const recJson = await recRes.json().catch(() => null);
+          const recRows: any[] = Array.isArray(recJson?.data) ? recJson.data : [];
+          const recRow = recRows.find(
+            (item: any) => String(item?.sale_id || item?.saleId || '') === String(saleResult.saleId)
+          );
+          const receivableId = recRow?.id ? String(recRow.id) : '';
+          if (!receivableId) {
+            throw new Error('No se encontró la cuenta por cobrar de la venta para aplicar el Saldo Cliente.');
+          }
+
+          let pendingAdvanceUSD = advancePaymentsTotalUSD;
+          for (const advance of matchingCustomerAdvances) {
+            if (pendingAdvanceUSD <= 0.004) break;
+            const portion = Math.round(Math.min(pendingAdvanceUSD, advance.balanceUsd) * 100) / 100;
+            if (portion <= 0.004) continue;
+            const applyRes = await authenticatedFetch(
+              `/api/customer-advances/${encodeURIComponent(advance.id)}/apply`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  receivable_id: receivableId,
+                  amount_usd: portion,
+                  reference: docCorrelative,
+                  notes: `Cobro POS con Saldo Cliente - ${docCorrelative}`
+                })
+              }
+            );
+            const applyJson = await applyRes.json().catch(() => null);
+            if (!applyRes.ok || !applyJson?.success) {
+              advanceErrors.push(applyJson?.error || 'No se pudo aplicar el Saldo Cliente.');
+            } else {
+              pendingAdvanceUSD = Math.round((pendingAdvanceUSD - portion) * 100) / 100;
+            }
+          }
+          if (pendingAdvanceUSD > 0.004 && advanceErrors.length === 0) {
+            advanceErrors.push(`Quedaron ${formatUSD(pendingAdvanceUSD)} de Saldo Cliente sin aplicar.`);
+          }
+        } catch (error) {
+          advanceErrors.push(
+            error instanceof Error ? error.message : 'No se pudo aplicar el Saldo Cliente.'
+          );
+        }
+      }
+
       // 2. Deduct inventory stocks locally in state
       setCatalog(prev =>
         prev.map(prod => {
@@ -1539,18 +1800,24 @@ export function Sales() {
         igtfUSD: igtfAmountUSD,
         saleId: saleResult.saleId,
         controlNumber: saleResult.controlNumber ?? undefined,
-        paymentCondition: paymentType,
+        paymentCondition: effectiveSalePaymentType,
         currencyLabel: 'Bs. / USD',
         issuedAt: new Date().toISOString(),
         assignedAt: new Date().toISOString(),
         integrityHash: saleResult.integrityHash ?? undefined,
         previousHash: saleResult.previousHash ?? undefined,
         chainSeq: saleResult.chainSeq ?? null,
-        payments: paymentsPayload.map(p => ({
-          method: p.method,
-          amountUSD: p.amount_usd,
-          amountVES: p.amount_ves
-        }))
+        payments: paymentType === 'CONTADO'
+          ? payments.map(p => ({
+              method: p.method,
+              amountUSD: p.amountUSD,
+              amountVES: p.amountVES
+            }))
+          : paymentsPayload.map(p => ({
+              method: p.method,
+              amountUSD: p.amount_usd,
+              amountVES: p.amount_ves
+            }))
       });
 
 // Reset cart and checkout
@@ -1566,12 +1833,14 @@ export function Sales() {
       setInitialCapitalAmountUSD('');
       setInitialCapitalAmountVES('');
       setInitialCapitalReference('');
+      setPayments([]);
       resetCustomerForm();
+      const saleAdjustmentErrors = [...bankMovementErrors, ...advanceErrors];
       showToast(
-        bankMovementErrors.length > 0
-          ? `La venta se registró, pero falló un movimiento bancario: ${bankMovementErrors[0]}`
+        saleAdjustmentErrors.length > 0
+          ? `La venta se registró, pero no se completó un ajuste: ${saleAdjustmentErrors[0]}`
           : `${documentType === 'FACTURA' ? 'Factura' : 'Nota'} ${docCorrelative} emitida exitosamente.`,
-        bankMovementErrors.length > 0 ? 'info' : undefined
+        saleAdjustmentErrors.length > 0 ? 'info' : undefined
       );
 
       // Reload database data (updates stocks, bank balances, and next invoice number in real time)
@@ -2908,7 +3177,7 @@ export function Sales() {
 
                 {/* Calculation Toggles */}
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, cursor: 'pointer' }}>
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 30, fontSize: 12, cursor: 'pointer' }}>
                     <span>Sujeto a IVA (16%)</span>
                     <input
                       type="checkbox"
@@ -2923,19 +3192,24 @@ export function Sales() {
 
                   {(() => {
                     const selectedAcc = dbAccounts.find(a => a.id === currentPaymentMethod);
-                    const isUSDAccount = !selectedAcc || selectedAcc.currency === 'USD';
+                    const isAdvanceSelected =
+                      currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID && hasCustomerAdvance;
+                    const isUSDAccount =
+                      !isAdvanceSelected && (!selectedAcc || selectedAcc.currency === 'USD');
 
-                    if (!isUSDAccount) {
+                    if (isAdvanceSelected || !isUSDAccount) {
                       return (
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#94a3b8' }}>
                           <span>Aplicar IGTF (3%)</span>
-                          <span style={{ fontStyle: 'italic', fontSize: 10, background: '#f1f5f9', padding: '2px 6px', borderRadius: 4 }}>No aplica en pagos Bs.</span>
+                          <span style={{ fontStyle: 'italic', fontSize: 10, background: '#f1f5f9', padding: '2px 6px', borderRadius: 4 }}>
+                            {isAdvanceSelected ? 'No aplica con Saldo Cliente.' : 'No aplica en pagos Bs.'}
+                          </span>
                         </div>
                       );
                     }
 
                     return (
-                      <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, cursor: 'pointer' }}>
+                      <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 30, fontSize: 12, cursor: 'pointer' }}>
                         <span>Aplicar IGTF (3%)</span>
                         <input
                           type="checkbox"
@@ -2962,6 +3236,7 @@ export function Sales() {
                     onClick={() => setPaymentType('CONTADO')}
                     style={{
                       padding: 10,
+                      minHeight: 34,
                       borderRadius: PAYMENT_PALETTE.pill,
                       border: paymentType === 'CONTADO' ? `2px solid ${PAYMENT_PALETTE.ink}` : `1px solid ${PAYMENT_PALETTE.secondaryBorder}`,
                       background: paymentType === 'CONTADO' ? PAYMENT_PALETTE.anthracite : '#E2E8F0',
@@ -2978,6 +3253,7 @@ export function Sales() {
                     onClick={() => setPaymentType('CREDITO')}
                     style={{
                       padding: 10,
+                      minHeight: 34,
                       borderRadius: PAYMENT_PALETTE.pill,
                       border: paymentType === 'CREDITO' ? `2px solid ${PAYMENT_PALETTE.ink}` : `1px solid ${PAYMENT_PALETTE.secondaryBorder}`,
                       background: paymentType === 'CREDITO' ? PAYMENT_PALETTE.anthracite : '#E2E8F0',
@@ -2999,7 +3275,7 @@ export function Sales() {
                       <div className="form-grid">
                         <div className="field">
                           <label>Cuenta Bancaria / Forma de Pago *</label>
-                          {dbAccounts.length === 0 ? (
+                          {dbAccounts.length === 0 && !hasCustomerAdvance ? (
                             <div style={{ color: '#b91c1c', background: '#fef2f2', border: '1px solid #fca5a5', padding: '10px 14px', borderRadius: 8, fontSize: 11, fontWeight: 700 }}>
                               ⚠️ No hay cuentas bancarias activas registradas en Supabase. Registre una en "Cuentas Bancarias".
                             </div>
@@ -3010,16 +3286,25 @@ export function Sales() {
                               onChange={(e) => {
                                 const newId = e.target.value;
                                 setCurrentPaymentMethod(newId);
+                                const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
+                                const calcTax = isTaxSubject ? taxableBaseUSD * 0.16 : 0;
+                                if (newId === CUSTOMER_ADVANCE_METHOD_ID) {
+                                  setIsIgtfApplied(false);
+                                  const updatedGrandTotal = Math.round((taxableBaseUSD + calcTax + surchargeUSDNum) * 100) / 100;
+                                  const diffUSD = Math.max(0, Math.round((updatedGrandTotal - currentPaid) * 100) / 100);
+                                  const applyUSD = Math.min(diffUSD, advanceRemainingUSD);
+                                  setCurrentPaymentAmountUSD(applyUSD.toFixed(2));
+                                  setCurrentPaymentAmountVES(convertUSDtoVES(applyUSD, activeRate).toFixed(2));
+                                  return;
+                                }
                                 const acc = dbAccounts.find(a => a.id === newId);
                                 if (acc) {
                                   const isUSDAccount = acc.currency === 'USD';
                                   setIsIgtfApplied(isUSDAccount);
                                   // CRITICAL: Preserve all existing abonos in payments!
                                   // Calculate remaining difference for the selected account
-                                  const currentPaid = Math.round(payments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
-                                  const calcTax = isTaxSubject ? taxableBaseUSD * 0.16 : 0;
                                   const calcIgtf = isUSDAccount ? taxableBaseUSD * 0.03 : 0;
-                                  const updatedGrandTotal = Math.round((taxableBaseUSD + calcTax + calcIgtf) * 100) / 100;
+                                  const updatedGrandTotal = Math.round((taxableBaseUSD + calcTax + calcIgtf + surchargeUSDNum) * 100) / 100;
                                   const diffUSD = Math.max(0, Math.round((updatedGrandTotal - currentPaid) * 100) / 100);
                                   const diffVES = convertUSDtoVES(diffUSD, activeRate);
 
@@ -3038,12 +3323,59 @@ export function Sales() {
                                   {acc.bank_name} ({acc.currency}) - Saldo: {acc.currency === 'VES' ? formatVES(acc.balance) : formatUSD(acc.balance, '$ ')}
                                 </option>
                               ))}
+                              {hasCustomerAdvance && (
+                                <option value={CUSTOMER_ADVANCE_METHOD_ID}>
+                                  Saldo Cliente — {formatUSD(customerAdvanceAvailableUSD)} a favor ({clientRif.trim()})
+                                </option>
+                              )}
                             </select>
                           )}
                         </div>
 
                         {/* Currency-dependent input field */}
                         {(() => {
+                          if (currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID && hasCustomerAdvance) {
+                            const pendingBase = remainingUSD > 0 ? remainingUSD : grandTotalUSD;
+                            const maxApplyUSD = Math.min(pendingBase, advanceRemainingUSD);
+                            return (
+                              <div className="field">
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <label>Monto a aplicar con Saldo Cliente ($ USD) *</label>
+                                  {advanceRemainingUSD > 0.004 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const applyUSD = Math.min(remainingUSD > 0 ? remainingUSD : grandTotalUSD, advanceRemainingUSD);
+                                        setCurrentPaymentAmountUSD(applyUSD.toFixed(2));
+                                        setCurrentPaymentAmountVES(convertUSDtoVES(applyUSD, activeRate).toFixed(2));
+                                      }}
+                                      style={{ background: 'none', border: 'none', color: 'var(--brand-700)', fontSize: 11, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
+                                    >
+                                      Llenar restante (hasta $ {maxApplyUSD.toFixed(2)})
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  className="input"
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  max={advanceRemainingUSD}
+                                  value={currentPaymentAmountUSD}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setCurrentPaymentAmountUSD(val);
+                                    const num = parseFloat(val) || 0;
+                                    setCurrentPaymentAmountVES(convertUSDtoVES(num, activeRate).toFixed(2));
+                                  }}
+                                  placeholder={maxApplyUSD.toFixed(2)}
+                                />
+                                <span className="muted small" style={{ fontSize: 11, marginTop: 2 }}>
+                                  Saldo a favor disponible: <b>{formatUSD(advanceRemainingUSD)}</b>. Se descuenta del anticipo del cliente y no entra a ninguna cuenta bancaria.
+                                </span>
+                              </div>
+                            );
+                          }
                           const currentAcc = dbAccounts.find(a => a.id === currentPaymentMethod);
                           const isVES = currentAcc?.currency === 'VES';
                           return isVES ? (
@@ -3117,6 +3449,14 @@ export function Sales() {
 
                       <div className="pos-method-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         {(() => {
+                          if (currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID && hasCustomerAdvance) {
+                            const applyUSD = Math.min(parseFloat(currentPaymentAmountUSD) || 0, advanceRemainingUSD);
+                            return (
+                              <span className="pos-rate-pill" style={{ background: PAYMENT_PALETTE.yellow, color: PAYMENT_PALETTE.inkBody, fontSize: 11, fontWeight: 700, padding: '6px 12px', borderRadius: PAYMENT_PALETTE.pill, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                Saldo Cliente a aplicar: <b>{formatUSD(applyUSD)}</b> (disponible {formatUSD(advanceRemainingUSD)})
+                              </span>
+                            );
+                          }
                           const currentAcc = dbAccounts.find(a => a.id === currentPaymentMethod);
                           const isVES = currentAcc?.currency === 'VES';
                           return (
@@ -3600,28 +3940,53 @@ export function Sales() {
                     onClick={() => {
                       if (paymentType === 'CONTADO') {
                         let finalPayments = [...payments];
+                        const isAdvanceMethod = currentPaymentMethod === CUSTOMER_ADVANCE_METHOD_ID;
 
-                        // Si no hay ningún abono guardado previamente, usar la cuenta seleccionada para registrar el pago completo
+                        // Si no hay ningún abono guardado previamente, usar el método seleccionado.
                         if (finalPayments.length === 0 && currentPaymentMethod) {
-                          const acc = dbAccounts.find(a => a.id === currentPaymentMethod);
-                          const isVES = acc?.currency === 'VES';
-                          const numVES = parseFloat(currentPaymentAmountVES) || 0;
-                          const numUSD = parseFloat(currentPaymentAmountUSD) || 0;
+                          if (isAdvanceMethod) {
+                            if (!hasCustomerAdvance) {
+                              showToast('El cliente no tiene saldo a favor disponible.', 'info');
+                              return;
+                            }
+                            const availableApply = Math.min(grandTotalUSD, advanceRemainingUSD);
+                            if (availableApply + 0.004 < grandTotalUSD) {
+                              showToast(
+                                `El Saldo Cliente cubre ${formatUSD(availableApply)} de ${formatUSD(grandTotalUSD)}. Aplica ese monto con "+ Abonar a cuenta" y cubre el restante con otro método.`,
+                                'info'
+                              );
+                              return;
+                            }
+                            const singlePayment: PaymentEntry = {
+                              id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                              method: 'Saldo Cliente (USD)',
+                              amountUSD: availableApply,
+                              amountVES: convertUSDtoVES(availableApply, activeRate),
+                              isCustomerAdvance: true
+                            };
+                            finalPayments = [singlePayment];
+                            setPayments(finalPayments);
+                          } else {
+                            const acc = dbAccounts.find(a => a.id === currentPaymentMethod);
+                            const isVES = acc?.currency === 'VES';
+                            const numVES = parseFloat(currentPaymentAmountVES) || 0;
+                            const numUSD = parseFloat(currentPaymentAmountUSD) || 0;
 
-                          const pUSD = isVES
-                            ? (numVES > 0 ? Math.round((numVES / activeRate) * 100) / 100 : grandTotalUSD)
-                            : (numUSD > 0 ? numUSD : grandTotalUSD);
-                          const pVES = isVES ? (numVES > 0 ? numVES : convertUSDtoVES(pUSD, activeRate)) : convertUSDtoVES(pUSD, activeRate);
+                            const pUSD = isVES
+                              ? (numVES > 0 ? Math.round((numVES / activeRate) * 100) / 100 : grandTotalUSD)
+                              : (numUSD > 0 ? numUSD : grandTotalUSD);
+                            const pVES = isVES ? (numVES > 0 ? numVES : convertUSDtoVES(pUSD, activeRate)) : convertUSDtoVES(pUSD, activeRate);
 
-                          const singlePayment: PaymentEntry = {
-                            id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                            method: acc ? `${acc.bank_name} (${acc.currency})` : 'Efectivo / Caja Mostrador (USD)',
-                            amountUSD: pUSD,
-                            amountVES: pVES,
-                            bank_account_id: acc?.id || 'ACC-CASH-DEFAULT'
-                          };
-                          finalPayments = [singlePayment];
-                          setPayments(finalPayments);
+                            const singlePayment: PaymentEntry = {
+                              id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                              method: acc ? `${acc.bank_name} (${acc.currency})` : 'Efectivo / Caja Mostrador (USD)',
+                              amountUSD: pUSD,
+                              amountVES: pVES,
+                              bank_account_id: acc?.id || 'ACC-CASH-DEFAULT'
+                            };
+                            finalPayments = [singlePayment];
+                            setPayments(finalPayments);
+                          }
                         }
 
                         const currentTotalPaid = Math.round(finalPayments.reduce((sum, p) => sum + p.amountUSD, 0) * 100) / 100;
@@ -3629,26 +3994,57 @@ export function Sales() {
 
                         // Si aún queda una diferencia por cubrir
                         if (currRemaining > 0.05) {
-                          const acc = dbAccounts.find(a => a.id === currentPaymentMethod);
-                          const isVES = acc?.currency === 'VES';
-                          const enteredUSD = isVES
-                            ? (parseFloat(currentPaymentAmountVES) ? Math.round((parseFloat(currentPaymentAmountVES) / activeRate) * 100) / 100 : 0)
-                            : (parseFloat(currentPaymentAmountUSD) || 0);
-
-                          // Si el monto en pantalla corresponde a la diferencia restante, abonarlo automáticamente y continuar
-                          if (Math.abs(enteredUSD - currRemaining) <= 0.05 && enteredUSD > 0) {
-                            const autoPayment: PaymentEntry = {
-                              id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                              method: acc ? `${acc.bank_name} (${acc.currency})` : 'Cuenta Bancaria',
-                              amountUSD: currRemaining,
-                              amountVES: isVES ? convertUSDtoVES(currRemaining, activeRate) : convertUSDtoVES(currRemaining, activeRate),
-                              bank_account_id: acc?.id || 'ACC-CASH-DEFAULT'
-                            };
-                            finalPayments = [...finalPayments, autoPayment];
-                            setPayments(finalPayments);
+                          if (isAdvanceMethod) {
+                            if (!hasCustomerAdvance) {
+                              showToast('El cliente no tiene saldo a favor disponible.', 'info');
+                              return;
+                            }
+                            const enteredAdvance = parseFloat(currentPaymentAmountUSD) || 0;
+                            if (!(enteredAdvance > 0)) {
+                              showToast('Ingresa el monto de Saldo Cliente a aplicar.', 'info');
+                              return;
+                            }
+                            if (enteredAdvance > advanceRemainingUSD + 0.01) {
+                              showToast(`El cliente solo tiene ${formatUSD(advanceRemainingUSD)} de saldo a favor disponible.`, 'info');
+                              return;
+                            }
+                            if (Math.abs(enteredAdvance - currRemaining) <= 0.05 || enteredAdvance + 0.004 >= currRemaining) {
+                              const applyUSD = Math.min(enteredAdvance, currRemaining, advanceRemainingUSD);
+                              const autoPayment: PaymentEntry = {
+                                id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                                method: 'Saldo Cliente (USD)',
+                                amountUSD: applyUSD,
+                                amountVES: convertUSDtoVES(applyUSD, activeRate),
+                                isCustomerAdvance: true
+                              };
+                              finalPayments = [...finalPayments, autoPayment];
+                              setPayments(finalPayments);
+                            } else {
+                              showToast(`Falta cubrir ${formatUSD(currRemaining)} del total. Aplica el Saldo Cliente con "+ Abonar a cuenta" o completa el monto para cubrir el restante.`, 'info');
+                              return;
+                            }
                           } else {
-                            showToast(`Falta cubrir ${formatUSD(currRemaining)} del total. Añada el abono restante con "+ Abonar a cuenta" o seleccione Crédito.`, 'info');
-                            return;
+                            const acc = dbAccounts.find(a => a.id === currentPaymentMethod);
+                            const isVES = acc?.currency === 'VES';
+                            const enteredUSD = isVES
+                              ? (parseFloat(currentPaymentAmountVES) ? Math.round((parseFloat(currentPaymentAmountVES) / activeRate) * 100) / 100 : 0)
+                              : (parseFloat(currentPaymentAmountUSD) || 0);
+
+                            // Si el monto en pantalla corresponde a la diferencia restante, abonarlo automáticamente y continuar
+                            if (Math.abs(enteredUSD - currRemaining) <= 0.05 && enteredUSD > 0) {
+                              const autoPayment: PaymentEntry = {
+                                id: `ABONO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                                method: acc ? `${acc.bank_name} (${acc.currency})` : 'Cuenta Bancaria',
+                                amountUSD: currRemaining,
+                                amountVES: isVES ? convertUSDtoVES(currRemaining, activeRate) : convertUSDtoVES(currRemaining, activeRate),
+                                bank_account_id: acc?.id || 'ACC-CASH-DEFAULT'
+                              };
+                              finalPayments = [...finalPayments, autoPayment];
+                              setPayments(finalPayments);
+                            } else {
+                              showToast(`Falta cubrir ${formatUSD(currRemaining)} del total. Añada el abono restante con "+ Abonar a cuenta" o seleccione Crédito.`, 'info');
+                              return;
+                            }
                           }
                         }
                       } else if (paymentType === 'CREDITO') {
@@ -3908,7 +4304,7 @@ export function Sales() {
                     <div style={{ background: '#f8fafc', padding: '8px 12px', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#475569' }}>
                         <span>Abonos asignados:</span>
-                        <span>{payments.length} {payments.length === 1 ? 'cuenta' : 'cuentas'}</span>
+                        <span>{payments.length} {payments.length === 1 ? 'método' : 'métodos'}</span>
                       </div>
                       {payments.map((p, idx) => (
                         <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#334155' }}>
@@ -3916,6 +4312,14 @@ export function Sales() {
                           <b>{formatUSD(p.amountUSD)} <span className="muted small">({formatVES(p.amountVES)})</span></b>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {paymentType === 'CONTADO' && payments.some(p => p.isCustomerAdvance) && (
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 6, padding: '8px 12px', fontSize: 11, color: '#166534', marginTop: 4 }}>
+                      <b>Saldo Cliente aplicado:</b>{' '}
+                      {formatUSD(payments.filter(p => p.isCustomerAdvance).reduce((sum, p) => sum + p.amountUSD, 0))}.
+                      La venta se asentará como cuenta por cobrar y el anticipo se cruzará automáticamente al finalizar.
                     </div>
                   )}
 

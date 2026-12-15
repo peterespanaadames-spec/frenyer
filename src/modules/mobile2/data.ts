@@ -648,6 +648,7 @@ export interface M2Advance {
   id: string;
   customerId: string;
   customerName: string;
+  docNumber: string;
   balanceUsd: number;
 }
 
@@ -664,6 +665,7 @@ export async function loadCustomerAdvances(): Promise<Result<M2Advance[]>> {
         id: pick(row.id),
         customerId: pick(row.customer_id),
         customerName: pick(row.customer_name ?? row.customers?.name, 'Cliente'),
+        docNumber: pick(row.customers?.doc_number),
         balanceUsd: num(row.balance_usd)
       }))
   };

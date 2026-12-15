@@ -7,7 +7,6 @@ import {
   baseToDecimalText,
   formatBaseQuantity,
   parseDecimal,
-  splitBaseUnits,
   type MeasureType
 } from '../../lib/inventory/measure';
 
@@ -39,10 +38,9 @@ interface QuantityModalProps {
 
 /**
  * Pantalla de captura de cantidades fraccionadas.
- * Acepta kilos/gramos, litros/mililitros y metros/milímetros por separado,
- * o un decimal (1.250). Devuelve siempre la unidad mínima entera para que la
- * venta o el ajuste de inventario descuenten gramos, mililitros o milímetros
- * exactos.
+ * Un solo campo en la unidad mayor (kg, L, m o unidades) que acepta coma o
+ * punto decimal. Devuelve siempre la unidad mínima entera para que la venta o
+ * el ajuste de inventario descuenten gramos, mililitros o milímetros exactos.
  */
 export function QuantityModal({
   isOpen,
@@ -62,25 +60,17 @@ export function QuantityModal({
 }: QuantityModalProps) {
   const isUnit = measureType === 'UNIDAD';
   const isSale = variant === 'sale';
-  const majorUnit = measureType === 'PESO' ? 'kg' : measureType === 'VOLUMEN' ? 'L' : 'm';
-  const minorUnit = measureType === 'PESO' ? 'g' : measureType === 'VOLUMEN' ? 'ml' : 'mm';
+  const majorUnit = measureType === 'PESO' ? 'kg' : measureType === 'VOLUMEN' ? 'L' : measureType === 'LONGITUD' ? 'm' : 'unidad';
   const hasStockLimit = availableBase !== undefined && availableBase !== null;
 
-  const [majorText, setMajorText] = useState('0');
-  const [minorText, setMinorText] = useState('0');
-  const [decimalText, setDecimalText] = useState('0');
-  const [lastEdited, setLastEdited] = useState<'parts' | 'decimal'>('decimal');
+  const [quantityText, setQuantityText] = useState('0');
   const [error, setError] = useState<string | null>(null);
 
   // Al abrir (o cambiar de producto) se parte de la cantidad actual.
   useEffect(() => {
     if (!isOpen) return;
     const start = Math.max(0, Math.round(Number(initialBase) || 0));
-    const parts = splitBaseUnits(start, measureType);
-    setMajorText(String(parts.major));
-    setMinorText(String(parts.minor));
-    setDecimalText(baseToDecimalText(start, measureType));
-    setLastEdited('decimal');
+    setQuantityText(baseToDecimalText(start, measureType));
     setError(null);
   }, [isOpen, initialBase, measureType]);
 
@@ -95,18 +85,11 @@ export function QuantityModal({
   }, [isOpen, onClose]);
 
   const base = useMemo(() => {
-    if (isUnit) {
-      const value = parseDecimal(decimalText);
-      return value === null ? 0 : Math.round(value);
-    }
-    if (lastEdited === 'decimal') {
-      const value = parseDecimal(decimalText);
-      return value === null ? 0 : Math.round(value * BASE_PER_UNIT[measureType]);
-    }
-    const major = parseDecimal(majorText) ?? 0;
-    const minor = parseDecimal(minorText) ?? 0;
-    return Math.max(0, Math.round(major * BASE_PER_UNIT[measureType] + minor));
-  }, [decimalText, isUnit, lastEdited, majorText, measureType, minorText]);
+    const value = parseDecimal(quantityText);
+    if (value === null) return 0;
+    if (isUnit) return Math.round(value);
+    return Math.round(value * BASE_PER_UNIT[measureType]);
+  }, [isUnit, measureType, quantityText]);
 
   const subtotalUSD = useMemo(() => {
     const perUnit = BASE_PER_UNIT[measureType];
@@ -122,28 +105,9 @@ export function QuantityModal({
   const overStock = hasStockLimit && base > maxBase;
   const belowMinimum = allowZero ? base < 0 : base <= 0;
 
-  const handlePartsChange = (nextMajor: string, nextMinor: string) => {
-    setMajorText(nextMajor);
-    setMinorText(nextMinor);
-    setLastEdited('parts');
+  const handleQuantityChange = (value: string) => {
+    setQuantityText(value);
     setError(null);
-    const major = parseDecimal(nextMajor) ?? 0;
-    const minor = parseDecimal(nextMinor) ?? 0;
-    const nextBase = Math.max(0, Math.round(major * BASE_PER_UNIT[measureType] + minor));
-    setDecimalText(baseToDecimalText(nextBase, measureType));
-  };
-
-  const handleDecimalChange = (value: string) => {
-    setDecimalText(value);
-    setLastEdited('decimal');
-    setError(null);
-    const parsed = parseDecimal(value);
-    const nextBase = parsed === null ? 0 : Math.round(parsed * BASE_PER_UNIT[measureType]);
-    if (!isUnit) {
-      const parts = splitBaseUnits(nextBase, measureType);
-      setMajorText(String(parts.major));
-      setMinorText(String(parts.minor));
-    }
   };
 
   const handleConfirm = () => {
@@ -202,74 +166,27 @@ export function QuantityModal({
           </button>
         </div>
 
-        {isUnit ? (
-          <div className="field">
-            <label htmlFor="quantity-units">Unidades</label>
-            <input
-              id="quantity-units"
-              className="input"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              step="1"
-              autoFocus
-              value={decimalText}
-              onChange={(event) => handleDecimalChange(event.target.value)}
-              onFocus={(event) => event.target.select()}
-            />
-          </div>
-        ) : (
-          <>
-            <div className="quantity-modal__units">
-              <div className="field">
-                <label htmlFor="quantity-major">Cantidad ({majorUnit})</label>
-                <input
-                  id="quantity-major"
-                  className="input"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  autoFocus
-                  value={majorText}
-                  onChange={(event) => handlePartsChange(event.target.value, minorText)}
-                  onFocus={(event) => event.target.select()}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="quantity-minor">Resto ({minorUnit})</label>
-                <input
-                  id="quantity-minor"
-                  className="input"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  value={minorText}
-                  onChange={(event) => handlePartsChange(majorText, event.target.value)}
-                  onFocus={(event) => event.target.select()}
-                />
-              </div>
-            </div>
-
-            <div className="quantity-modal__decimal field">
-              <label htmlFor="quantity-decimal">
-                {lastEdited === 'parts'
-                  ? `Equivale en ${majorUnit} (también puedes escribirlo aquí)`
-                  : `Escribe la cantidad en ${majorUnit} (ej. 1.250)`}
-              </label>
-              <input
-                id="quantity-decimal"
-                className="input"
-                type="text"
-                inputMode="decimal"
-                value={decimalText}
-                onChange={(event) => handleDecimalChange(event.target.value)}
-                onFocus={(event) => event.target.select()}
-              />
-            </div>
-          </>
-        )}
+        <div className="field quantity-modal__single">
+          <label htmlFor="quantity-value">
+            {isUnit ? 'Unidades' : `Cantidad (${majorUnit})`}
+          </label>
+          <input
+            id="quantity-value"
+            className="input"
+            type="text"
+            inputMode={isUnit ? 'numeric' : 'decimal'}
+            autoFocus
+            value={quantityText}
+            placeholder={isUnit ? '1' : '1,250'}
+            onChange={(event) => handleQuantityChange(event.target.value)}
+            onFocus={(event) => event.target.select()}
+          />
+          {!isUnit ? (
+            <span className="muted small" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
+              Escribe la cantidad en {majorUnit}; admite coma o punto (ej. 1,250).
+            </span>
+          ) : null}
+        </div>
 
         <div className="quantity-modal__summary">
           <div>

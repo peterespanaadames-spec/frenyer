@@ -284,6 +284,10 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **PDF** (`src/modules/mobile2/receipt.ts`): jsPDF con texto real en A4 (no captura de pantalla), 8.5 KB y 1 página en la prueba. **Imprimir** reutiliza `printReceipt` (80 mm). **Enlace** intenta `navigator.share` con el PDF adjunto y el texto; si no hay soporte, abre WhatsApp con el mensaje y `origin/verificar/:id`. El teléfono se normaliza a 58 + 10 dígitos.
 - **Verificación 2026-12-14** (arnés temporal eliminado, API simulada): a 320/390/430 px sin desbordes y sin objetivos < 28 px; en `/movil2/vender` no hay topbar ni nav (en el inicio sí siguen), el PDF se genera, el enlace de WhatsApp sale con `584141234567` y, al pulsar «Recibo» desde Hecho, se abre la nueva pantalla. `tsc`, lint, 40/40 tests y build limpios.
 
+## Estado (2026-12-15, verificación de la 0049 en Supabase)
+- Tras el aviso «ya lo apliqué», la 0049 **sigue sin reflejarse** en `knyqrwpaksawuxoqcayu`: la RPC `measure_type_from_unit` responde 404 (`PGRST202`, no está en el schema cache) y productos de prueba creados con unidad «Kilogramo», «Litro» y «Metro» se guardaron como `UNIDAD`/base 1 (trigger de la 0048). Los 4 temporales (`TST49-*`) se borraron (GET → 404).
+- Hay que confirmar que el SQL se ejecutó en el proyecto `knyqrwpaksawuxoqcayu` (no en otro) y, si fue allí, revisar el error del SQL Editor; después ejecutar `NOTIFY pgrst, 'reload schema'`. Sin cambios de código.
+
 ## Estado (2026-12-14, cobro de Móvil 2: cuentas, fiado y saldo del cliente)
 - **Cabeceras**: se quitó el botón de cliente de Vender, Carrito y Pagos; el cliente se elige en Pagos («Incluir un cliente») o se quita desde el carrito.
 - **Métodos**: Efectivo, Débito, Crédito, **Fiado**, Saldo Cliente, Link de Pago y Otros. «Fiado» activa la venta a crédito (sustituye al interruptor «Venta a crédito») y cualquier otro método la desactiva; la nota y el botón verde siguen indicando la CxC.
@@ -308,6 +312,16 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.
 - Verificado con la CSS real a 1400/1024/768 px: grupo pegado al borde derecho (28 px de padding) y botón con fondo `rgb(220,38,38)` y texto blanco. A ≤767 px la topbar no se muestra (manda `MobileHeader`) y no hay desbordes.
+
+## Estado (2026-12-15, fraccionados en un campo, Saldo Cliente web, recibo QR y cobro Móvil 2)
+- **Web — fraccionados (`QuantityModal.tsx`)**: la cantidad de productos por peso/volumen/longitud se captura y ve en **un solo campo** (`#quantity-value`, coma o punto decimal, tope por stock disponible, subtotal USD/VES); reemplaza los tres campos anteriores y sirve igual a `Sales.tsx` e `Inventory.tsx`.
+- **Web — Saldo Cliente (`Sales.tsx`)**: en cobro al contado, si la cédula del cliente tiene anticipos con saldo (`normalizeDoc` V/E), el selector «Cuenta Bancaria / Forma de Pago» ofrece «Saldo Cliente» (`__CUSTOMER_ADVANCE__`, sin IGTF ni movimiento bancario). La venta se envía como `payment_type: 'CREDITO'` para crear la CxC; los abonos bancarios van en `paymentsPayload` y tras `recordSaleInSupabase` se aplican los anticipos a la CxC (`/api/customer-advances/:id/apply`, repartidos entre anticipos del cliente). Cubrir el total con Saldo Cliente no exige teléfono ni dirección.
+- **Móvil 2 — pagos (`Sell.tsx`)**: `MethodKey` sin `cash`; tarjetas = cuentas bancarias activas (`acc:<id>`) + «Fiado» + «Saldo Cliente» (solo si el cliente tiene anticipos). Hasta **3 formas distintas** de pago para cubrir el total; con 3 pagos las tarjetas quedan deshabilitadas y se avisa «Máximo 3 formas de pago por venta…». «Valor recibido» ya no ofrece Caja/Efectivo.
+- **Móvil 2 — recibo con QR (`receipt.ts`, `Receipt.tsx`)**: reutiliza `getReceiptQrDataUrl` en pantalla (imagen 176×176 con leyenda) y en el PDF A4 (QR 34 mm + enlace, `buildReceiptPdf`/descarga/compartir ahora asíncronos). Imprimir sigue con QR por `receiptPrint`.
+- **Móvil/RESPONSIVE**: targets del cobro y modos de pago web ≥28 px (botones de modo con `minHeight: 34` y filas de checkbox con `minHeight: 30`); desborde falso de Móvil 2 en arnés por falta de `.m2-app`; con el layout real no hay desbordes a 320/390/430 px.
+- **Verificación 2026-12-15** (arnés Playwright temporal ya eliminado, 178/178 PASS): cantidad en un campo (1,25 → 1250; 2,5 → 2500; sobre-stock bloquea; stock exacto permite), POS multiabono Saldo Cliente $3 + Banesco $1.12 (venta CREDITO, apply $3, 1 movimiento bancario), cobertura total $2 sin banco/teléfono/dirección, sin opción para cliente sin anticipo; Móvil 2 flujo A (Banesco $1 + Saldo $3 + Mercantil Bs. 80 → venta CREDITO, 2 movimientos, apply $3), flujo B (3 pagos bloquea tarjetas), flujos C/D (Pedro Fiado y aviso sin cliente); recibo QR cargado y PDF con imagen y enlace; sin desbordes ni targets < 28 px en 320/390/430. `tsc`, lint, tests y build OK.
+- **Pendiente**: confirmar/aplicar 0049 en Supabase; commit y publicación en `frenyer/main` solo con orden explícita (`origin` intacto).
+
 
 
 

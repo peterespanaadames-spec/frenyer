@@ -5,6 +5,7 @@ import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { getPrintSettings } from '../../../lib/printSettings';
 import {
+  getReceiptQrDataUrl,
   printReceipt,
   receiptDocLabel,
   type ReceiptData
@@ -156,6 +157,7 @@ export function Mobile2Receipt() {
 
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -174,6 +176,25 @@ export function Mobile2Receipt() {
       active = false;
     };
   }, [id]);
+
+  useEffect(() => {
+    if (!sale?.id) {
+      setQrDataUrl(null);
+      return;
+    }
+    let active = true;
+    setQrDataUrl(null);
+    getReceiptQrDataUrl({ saleId: sale.id }, 360)
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sale?.id]);
 
   const receiptData: ReceiptData | null = useMemo(() => {
     if (!sale) return null;
@@ -222,10 +243,14 @@ export function Mobile2Receipt() {
     };
   }, [sale]);
 
-  const onPdf = () => {
+  const onPdf = async () => {
     if (!receiptData) return;
-    downloadReceiptPdf(receiptData);
-    show('PDF generado. Revísalo en tus descargas.');
+    try {
+      await downloadReceiptPdf(receiptData);
+      show('PDF generado. Revísalo en tus descargas.');
+    } catch (error: any) {
+      show(error?.message || 'No se pudo generar el PDF.');
+    }
   };
 
   const onPrint = () => {
@@ -383,11 +408,24 @@ export function Mobile2Receipt() {
             ) : null}
 
             {sale.notes ? <p className="m2-meta">{sale.notes}</p> : null}
+
+            {qrDataUrl ? (
+              <div className="m2-receipt__qr">
+                <img
+                  src={qrDataUrl}
+                  alt="Código QR para verificar el comprobante"
+                  width={176}
+                  height={176}
+                />
+                <span>Escanea para verificar tu comprobante</span>
+              </div>
+            ) : null}
+
             <p className="m2-receipt__foot">¡Gracias por su compra!</p>
           </div>
 
           <div className="m2-receipt__actions">
-            <button type="button" className="m2-btn m2-btn--yellow" onClick={onPdf}>
+            <button type="button" className="m2-btn m2-btn--yellow" onClick={() => void onPdf()}>
               <Download size={19} strokeWidth={2.3} aria-hidden="true" />
               PDF
             </button>

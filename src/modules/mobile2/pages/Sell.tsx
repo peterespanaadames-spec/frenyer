@@ -58,7 +58,7 @@ import {
 /* -------------------------------- Tipos ---------------------------------- */
 
 type Screen = 'catalog' | 'quantity' | 'cart' | 'payments' | 'received' | 'done';
-type MethodKey = 'cash' | 'fiado' | 'advance' | `acc:${string}`;
+type MethodKey = 'fiado' | 'advance' | `acc:${string}`;
 type DiscountKind = 'percent' | 'amount';
 type DiscountTarget = 'cart' | string;
 
@@ -86,6 +86,7 @@ interface CartLine {
 interface SalePaymentDraft {
   id: string;
   method: string;
+  methodKey: MethodKey;
   amountUsd: number;
   currency: 'USD' | 'VES';
   bankAccountId: string | null;
@@ -151,6 +152,16 @@ const parseAmount = (text: string): number => {
 
 const formatMoney = (amount: number, currency: 'USD' | 'VES') =>
   currency === 'VES' ? formatBs(amount) : formatUsd(amount);
+
+/** Normaliza cédulas/RIF para emparejar al cliente con sus anticipos. */
+const normalizeDoc = (value: string) => String(value || '').trim().toUpperCase().replace(/[\s.\-–]/g, '');
+
+const docMatches = (left: string, right: string) => {
+  const a = normalizeDoc(left);
+  const b = normalizeDoc(right);
+  if (!a || !b) return false;
+  return a === b || a.replace(/^[VE]/, '') === b.replace(/^[VE]/, '');
+};
 
 const unitLabelFor = (line: CartLine) =>
   line.allowDecimal ? MEASURE_UNITS[line.measureType].major : 'u.';
@@ -237,7 +248,7 @@ export function Mobile2Sell() {
   const [creditMode, setCreditMode] = useState(false);
 
   const [payments, setPayments] = useState<SalePaymentDraft[]>([]);
-  const [activeMethod, setActiveMethod] = useState<MethodKey>('cash');
+  const [activeMethod, setActiveMethod] = useState<MethodKey | ''>('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [done, setDone] = useState<DoneState | null>(null);
@@ -301,6 +312,8 @@ export function Mobile2Sell() {
       if (accountResult.ok) setAccounts(accountResult.data || []);
       if (customerResult.ok) setCustomers(customerResult.data || []);
       if (advanceResult.ok) setAdvances(advanceResult.data || []);
+      const firstAccount = accountResult.ok ? (accountResult.data || [])[0] : null;
+      setActiveMethod(firstAccount ? `acc:${firstAccount.id}` : 'fiado');
       setIsLoading(false);
     };
     void load();
@@ -552,19 +565,24 @@ export function Mobile2Sell() {
     return list.slice(0, 40);
   }, [customers, customerSearch]);
 
-  /** Solo el saldo a favor del cliente que se está facturando. */
+  /** Solo el saldo a favor del cliente cuya cédula coincide con el cobro. */
   const customerAdvances = useMemo(
-    () => (customer ? advances.filter((item) => item.customerId === customer.id) : []),
+    () =>
+      customer
+        ? advances.filter(
+            (item) =>
+              item.customerId === customer.id || docMatches(item.docNumber, customer.docNumber)
+          )
+        : [],
     [advances, customer]
   );
 
   /**
-   * Tarjetas del cobro: efectivo, una por cada cuenta bancaria registrada,
-   * fiado y saldo del cliente (este último solo si hay cliente).
+   * Tarjetas del cobro: una por cada cuenta bancaria registrada, fiado y
+   * saldo del cliente (este último solo si su cédula tiene anticipos).
    */
   const payMethods = useMemo<MethodInfo[]>(() => {
     const list: MethodInfo[] = [
-      { key: 'cash', label: 'Efectivo', icon: Banknote },
       ...accounts.map((account) => ({
         key: `acc:${account.id}` as const,
         label: account.name,
@@ -572,9 +590,41 @@ export function Mobile2Sell() {
       })),
       { key: 'fiado', label: 'Fiado', icon: Receipt }
     ];
-    if (customer) list.push({ key: 'advance', label: 'Saldo Cliente', icon: Wallet });
+    if (customerAdvances.length > 0) {
+      list.push({ key: 'advance', label: 'Saldo Cliente', icon: Wallet });
+    }
     return list;
-  }, [accounts, customer]);
+  }, [accounts, customerAdvances]);
+
+  const usedMethodKeys = useMemo(
+    () => new Set<string>(payments.map((payment) => payment.methodKey)),
+    [payments]
+  );
+
+  /** Siguiente método disponible sin repetir y respetando el máximo de 3. */
+  const nextMethodAfter = (list: SalePaymentDraft[]): MethodKey | '' => {
+    if (list.length >= 3) return '';
+    const used = new Set<string>(list.map((payment) => payment.methodKey));
+    const account = accounts.find((item) => !used.has(`acc:${item.id}`));
+    if (account) return `acc:${account.id}`;
+    if (customerAdvances.length > 0 && !used.has('advance')) return 'advance';
+    if (!used.has('fiado')) return 'fiado';
+    return '';
+  };
+
+  // Mantiene una forma de pago activa que exista y no se haya usado aún.
+  useEffect(() => {
+    if (isLoading) return;
+    if (
+      activeMethod &&
+      payMethods.some((item) => item.key === activeMethod) &&
+      !usedMethodKeys.has(activeMethod)
+    ) {
+      return;
+    }
+    const next = payMethods.find((item) => !usedMethodKeys.has(item.key));
+    setActiveMethod(next ? next.key : '');
+  }, [activeMethod, isLoading, payMethods, usedMethodKeys]);
 
   const selectCustomer = (next: M2Customer | null) => {
     setCustomer(next);
@@ -612,26 +662,38 @@ export function Mobile2Sell() {
       setCreditMode(true);
       return;
     }
+    if (payments.length >= 3) {
+      show('Puedes combinar como máximo 3 formas de pago por venta.');
+      return;
+    }
+    if (usedMethodKeys.has(key)) {
+      show('Esa forma de pago ya está usada en este cobro.');
+      return;
+    }
     if (!(remainingUsd > 0)) {
       show('El pago ya está completo.');
       return;
     }
     if (key === 'advance') {
-      if (!customer) {
-        show('Incluye el cliente para usar su saldo.');
-        setIsCustomerSheetOpen(true);
+      if (!customer || customerAdvances.length === 0) {
+        show('Elige un cliente con saldo a favor.');
+        if (!customer) setIsCustomerSheetOpen(true);
         return;
       }
       setActiveMethod(key);
       setIsAdvanceOpen(true);
       return;
     }
-    setActiveMethod(key);
     const account = key.startsWith('acc:')
       ? accounts.find((item) => `acc:${item.id}` === key) || null
       : null;
-    setReceivedAccountId(account?.id || '');
-    const currency: 'USD' | 'VES' = account ? account.currency : 'VES';
+    if (!account) {
+      show('Elige una cuenta bancaria registrada.');
+      return;
+    }
+    setActiveMethod(key);
+    setReceivedAccountId(account.id);
+    const currency: 'USD' | 'VES' = account.currency;
     setReceivedCurrency(currency);
     setReceivedText(formatInputAmount(currency === 'VES' ? remainingUsd * safeRate : remainingUsd));
     setReceivedFresh(true);
@@ -686,6 +748,26 @@ export function Mobile2Sell() {
     (payMethods[0] as MethodInfo);
 
   const addPaymentAndContinue = () => {
+    if (
+      !currentMethod ||
+      currentMethod.key === 'fiado' ||
+      currentMethod.key === 'advance'
+    ) {
+      show('Elige una cuenta bancaria registrada.');
+      return;
+    }
+    if (payments.length >= 3) {
+      show('Puedes combinar como máximo 3 formas de pago por venta.');
+      return;
+    }
+    if (usedMethodKeys.has(currentMethod.key)) {
+      show('Esa forma de pago ya está usada en este cobro.');
+      return;
+    }
+    if (!receivedAccount) {
+      show('Elige una cuenta bancaria registrada.');
+      return;
+    }
     if (!(receivedUsd > 0)) {
       show('Escribe el valor recibido.');
       return;
@@ -700,10 +782,11 @@ export function Mobile2Sell() {
     const draft: SalePaymentDraft = {
       id: `pay-${Date.now()}`,
       method: currentMethod.label,
+      methodKey: currentMethod.key,
       amountUsd: appliedUsd,
       currency: receivedCurrency,
-      bankAccountId: receivedAccount?.id || null,
-      // Todo cobro que pasa por aquí entra a caja o a la cuenta elegida.
+      bankAccountId: receivedAccount.id,
+      // Todo cobro que pasa por aquí entra a la cuenta bancaria elegida.
       affectsTreasury: true
     };
 
@@ -712,13 +795,22 @@ export function Mobile2Sell() {
       return;
     }
 
-    setPayments((prev) => [...prev, draft]);
-    setActiveMethod('cash');
+    const nextPayments = [...payments, draft];
+    setPayments(nextPayments);
+    setActiveMethod(nextMethodAfter(nextPayments));
     setScreen('payments');
     show(`Pago agregado. Falta ${formatUsd(roundMoney(remainingUsd - appliedUsd))}.`);
   };
 
   const addAdvancePayment = (advance: M2Advance) => {
+    if (payments.length >= 3) {
+      show('Puedes combinar como máximo 3 formas de pago por venta.');
+      return;
+    }
+    if (usedMethodKeys.has('advance')) {
+      show('Ya aplicaste Saldo Cliente en este cobro.');
+      return;
+    }
     if (!(advance.balanceUsd > 0)) {
       show('Ese anticipo no tiene saldo disponible.');
       return;
@@ -728,34 +820,41 @@ export function Mobile2Sell() {
       show('El cobro ya está completo.');
       return;
     }
-    setPayments((prev) => [
-      ...prev,
+    const nextPayments: SalePaymentDraft[] = [
+      ...payments,
       {
         id: `adv-${Date.now()}`,
         method: 'Saldo Cliente',
+        methodKey: 'advance',
         amountUsd,
         currency: 'USD',
         bankAccountId: null,
         affectsTreasury: false,
         advanceId: advance.id
       }
-    ]);
+    ];
+    setPayments(nextPayments);
     if (!customer || customer.id !== advance.customerId) {
       const known = customers.find((item) => item.id === advance.customerId);
       setCustomer(
         known || {
           id: advance.customerId,
           name: advance.customerName,
-          docNumber: '',
+          docNumber: advance.docNumber || '',
           phone: ''
         }
       );
     }
     setIsAdvanceOpen(false);
-    // El saldo suele cubrir solo una parte: el siguiente paso vuelve al cobro
-    // normal (efectivo/cuenta) para completar lo que falta.
-    setActiveMethod('cash');
-    show(`Saldo del cliente aplicado por ${formatUsd(amountUsd)}.`);
+    setActiveMethod(nextMethodAfter(nextPayments));
+    const restUsd = roundMoney(
+      Math.max(0, totalUsd - nextPayments.reduce((sum, payment) => sum + payment.amountUsd, 0))
+    );
+    show(
+      restUsd > 0.02
+        ? `Saldo del cliente aplicado por ${formatUsd(amountUsd)}. Falta ${formatUsd(restUsd)}.`
+        : `Saldo del cliente aplicado por ${formatUsd(amountUsd)}.`
+    );
   };
 
   const removePayment = (id: string) => {
@@ -771,6 +870,10 @@ export function Mobile2Sell() {
     }
 
     const allPayments = extra ? [...payments, extra] : payments;
+    if (allPayments.length > 3) {
+      show('Puedes combinar como máximo 3 formas de pago por venta.');
+      return;
+    }
     const advancePayments = allPayments.filter((payment) => payment.advanceId);
     const normalPayments = allPayments.filter(
       (payment) => !payment.advanceId && payment.amountUsd > 0
@@ -878,7 +981,7 @@ export function Mobile2Sell() {
     setPayments([]);
     setCustomer(null);
     setCreditMode(false);
-    setActiveMethod('cash');
+    setActiveMethod('');
     setReceivedText('');
     setReceivedAccountId('');
     setQtyProduct(null);
@@ -895,13 +998,25 @@ export function Mobile2Sell() {
       void finalizeSale(null);
       return;
     }
+    if (payments.length >= 3) {
+      show('Puedes combinar como máximo 3 formas de pago por venta.');
+      return;
+    }
     if (activeMethod === 'advance') {
-      if (!customer) {
-        show('Incluye el cliente para usar su saldo.');
-        setIsCustomerSheetOpen(true);
+      if (!customer || customerAdvances.length === 0) {
+        show('Elige un cliente con saldo a favor.');
+        if (!customer) setIsCustomerSheetOpen(true);
+        return;
+      }
+      if (usedMethodKeys.has('advance')) {
+        show('Ya aplicaste Saldo Cliente en este cobro.');
         return;
       }
       setIsAdvanceOpen(true);
+      return;
+    }
+    if (!activeMethod) {
+      show('Selecciona una forma de pago.');
       return;
     }
     openReceived(activeMethod);
@@ -996,7 +1111,7 @@ export function Mobile2Sell() {
     setPayments([]);
     setCustomer(null);
     setCreditMode(false);
-    setActiveMethod('cash');
+    setActiveMethod('');
     setDone(null);
     setSearch('');
     setActiveCategory('ALL');
@@ -1476,6 +1591,8 @@ export function Mobile2Sell() {
           <div className="m2-methodgrid" role="group" aria-label="Formas de pago">
             {payMethods.map((method) => {
               const Icon = method.icon;
+              const used = usedMethodKeys.has(method.key);
+              const limitReached = payments.length >= 3;
               const active =
                 method.key === 'fiado' ? creditMode : !creditMode && activeMethod === method.key;
               return (
@@ -1483,6 +1600,8 @@ export function Mobile2Sell() {
                   key={method.key}
                   type="button"
                   className={`m2-method${active ? ' is-active' : ''}`}
+                  disabled={used || limitReached}
+                  title={used ? 'Ya usado en este cobro' : undefined}
                   onClick={() => {
                     if (method.key === 'fiado') {
                       setCreditMode((prev) => !prev);
@@ -1499,6 +1618,12 @@ export function Mobile2Sell() {
               );
             })}
           </div>
+
+          {payments.length >= 3 ? (
+            <p className="m2-paynote">
+              Máximo 3 formas de pago por venta. Quita una para cambiarla.
+            </p>
+          ) : null}
 
           {!creditMode ? (
             <div className="m2-paybalance">
@@ -1598,7 +1723,7 @@ export function Mobile2Sell() {
               <p className="m2-received__account">
                 {receivedAccount
                   ? `${receivedAccount.name} · ${receivedAccount.currency}`
-                  : 'Caja'}
+                  : 'Cuenta no registrada'}
               </p>
             </div>
 
