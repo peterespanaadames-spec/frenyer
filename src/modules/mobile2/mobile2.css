@@ -2124,3 +2124,165 @@ button.m2-stepper__value {
     font-size: 17px;
   }
 }
+
+/* -------------------------------- Recibo ---------------------------------- */
+
+.m2-receipt {
+  gap: 14px;
+}
+
+.m2-receipt__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--m2-card);
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius);
+}
+
+.m2-receipt__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--m2-line);
+}
+
+.m2-receipt__biz {
+  font-family: var(--m2-font);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.m2-receipt__doc {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  font-size: 13px;
+}
+
+.m2-receipt__doc strong {
+  font-size: 15px;
+}
+
+.m2-receipt__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+}
+
+.m2-receipt__row > span:first-child {
+  color: var(--m2-muted);
+}
+
+.m2-receipt__row strong,
+.m2-receipt__row > span:last-child {
+  font-weight: 700;
+  text-align: right;
+}
+
+.m2-receipt__items {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  border-top: 1px dashed var(--m2-soft);
+  border-bottom: 1px dashed var(--m2-soft);
+}
+
+.m2-receipt__item {
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--m2-soft);
+}
+
+.m2-receipt__item:last-child {
+  border-bottom: 0;
+}
+
+.m2-receipt__item-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.m2-receipt__item-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--m2-muted);
+}
+
+.m2-receipt__item-line strong {
+  color: var(--m2-ink);
+}
+
+.m2-receipt__totals {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 4px;
+}
+
+.m2-receipt__row--total {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 2px solid var(--m2-line);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.m2-receipt__row--total span {
+  color: var(--m2-ink) !important;
+  font-weight: 800;
+}
+
+.m2-receipt__payments {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--m2-soft);
+}
+
+.m2-receipt__foot {
+  padding-top: 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--m2-muted);
+}
+
+.m2-receipt__actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m2-receipt__actions .m2-btn {
+  min-height: 48px;
+  padding: 0 6px;
+  gap: 5px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+@media (max-width: 360px) {
+  .m2-receipt__card {
+    padding: 12px;
+  }
+
+  .m2-receipt__biz {
+    font-size: 15.5px;
+  }
+
+  .m2-receipt__actions .m2-btn {
+    font-size: 12px;
+  }
+}

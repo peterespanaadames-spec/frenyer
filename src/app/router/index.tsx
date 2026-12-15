@@ -21,6 +21,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, lazy: lazyRoute(() => import('../../modules/mobile2/pages/Home').then(m => ({ Component: m.Mobile2Home }))) },
       { path: 'vender', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Sell').then(m => ({ Component: m.Mobile2Sell }))) },
+      { path: 'recibo/:id', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Receipt').then(m => ({ Component: m.Mobile2Receipt }))) },
       { path: 'mercancia', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Stock').then(m => ({ Component: m.Mobile2Stock }))) },
       { path: 'cuentas', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Accounts').then(m => ({ Component: m.Mobile2Accounts }))) },
       { path: 'fiados', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Credits').then(m => ({ Component: m.Mobile2Credits }))) },

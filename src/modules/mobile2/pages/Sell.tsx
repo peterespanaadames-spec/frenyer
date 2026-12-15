@@ -981,7 +981,7 @@ export function Mobile2Sell() {
       show('No se encontró el comprobante de esta venta.');
       return;
     }
-    navigate(`/ventas-flash/reporte/${done.saleId}`);
+    navigate(`/movil2/recibo/${done.saleId}`);
   };
 
   const doneWhatsapp = done
@@ -1014,7 +1014,7 @@ export function Mobile2Sell() {
       {/* ------------------------------ Catálogo ------------------------------ */}
       {screen === 'catalog' ? (
         <>
-          <SellHead title="Vender" action={customerAction} />
+          <SellHead title="Vender" onBack={() => navigate('/movil2')} action={customerAction} />
 
           <div className="m2-sell-tools">
             <div className="m2-search">
@@ -1681,6 +1681,13 @@ export function Mobile2Sell() {
             onClick={resetSale}
           >
             Realizar nueva venta
+          </button>
+          <button
+            type="button"
+            className="m2-btn m2-btn--block"
+            onClick={() => navigate('/movil2')}
+          >
+            Ir al menú principal
           </button>
         </>
       ) : null}

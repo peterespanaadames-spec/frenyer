@@ -105,52 +105,63 @@ export function Mobile2Layout() {
     navigate('/', { replace: true });
   };
 
+  // Las pantallas de venta y el recibo ocupan toda la pantalla: llevan sus
+  // propios botones de retroceso y salida, así que se oculta el cintillo y el
+  // menú inferior.
+  const isFullScreen =
+    location.pathname.startsWith('/movil2/vender') ||
+    location.pathname.startsWith('/movil2/recibo');
+
   return (
     <div className="m2-app">
-      <header className="m2-topbar">
-        <div>
-          <span className="m2-topbar__label">Tasa del día</span>
-          <p className="m2-topbar__value">{formatBs(rate)}</p>
-          <span className="m2-topbar__date">{todayLabel}</span>
-        </div>
-        <div className="m2-topbar__actions">
-          <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
-            Cambiar tasa
-          </button>
-          <button
-            type="button"
-            className="m2-btn m2-btn--danger m2-btn--icon"
-            onClick={exitSession}
-            aria-label="Salir"
-            title="Salir"
-          >
-            <LogOut size={18} strokeWidth={2.5} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+      {!isFullScreen ? (
+        <header className="m2-topbar">
+          <div>
+            <span className="m2-topbar__label">Tasa del día</span>
+            <p className="m2-topbar__value">{formatBs(rate)}</p>
+            <span className="m2-topbar__date">{todayLabel}</span>
+          </div>
+          <div className="m2-topbar__actions">
+            <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
+              Cambiar tasa
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--danger m2-btn--icon"
+              onClick={exitSession}
+              aria-label="Salir"
+              title="Salir"
+            >
+              <LogOut size={18} strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+      ) : null}
 
       <main className="m2-main">
         <Outlet />
       </main>
 
-      <nav className="m2-nav" aria-label="Navegación de Móvil 2">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = item.isActive(location.pathname);
-          return (
-            <button
-              key={item.to}
-              type="button"
-              className={`m2-nav__item${active ? ' is-active' : ''}`}
-              aria-current={active ? 'page' : undefined}
-              onClick={() => navigate(item.to)}
-            >
-              <Icon size={20} strokeWidth={2.2} aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {!isFullScreen ? (
+        <nav className="m2-nav" aria-label="Navegación de Móvil 2">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = item.isActive(location.pathname);
+            return (
+              <button
+                key={item.to}
+                type="button"
+                className={`m2-nav__item${active ? ' is-active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => navigate(item.to)}
+              >
+                <Icon size={20} strokeWidth={2.2} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
 
       {isRateOpen ? (
         <M2Sheet title="Cambiar tasa del día" onClose={() => setIsRateOpen(false)}>
