@@ -9434,6 +9434,74 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
   }
 });
 
+/** Guarda la fecha/hora del último recordatorio de pago enviado por WhatsApp. */
+app.post('/api/accounts-receivable/:id/reminder', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(401).json({ success: false, error: 'Sesión requerida.' });
+    }
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Cuenta por cobrar inválida.' });
+    }
+    const timestamp = new Date().toISOString();
+
+    const lookup = await authenticatedSupabaseRestRequest(
+      res,
+      `accounts_receivable?id=eq.${encodeURIComponent(id)}&select=id&limit=1`
+    );
+    const foundInSupabase =
+      !lookup.error && Array.isArray(lookup.data) && lookup.data.length > 0;
+
+    if (foundInSupabase) {
+      const upd = await authenticatedSupabaseRestRequest(
+        res,
+        `accounts_receivable?id=eq.${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: { ultimo_recordatorio_at: timestamp }
+        }
+      );
+      if (!upd.error) {
+        const row = Array.isArray(upd.data) ? upd.data[0] : upd.data;
+        const savedAt = row?.ultimo_recordatorio_at || timestamp;
+        return res.json({
+          success: true,
+          saved: true,
+          data: { ultimo_recordatorio_at: savedAt }
+        });
+      }
+      // La migración 0050 puede no estar aplicada: el recordatorio ya salió por WhatsApp.
+      return res.json({
+        success: true,
+        saved: false,
+        warning:
+          'Falta aplicar la migración 0050_accounts_receivable_last_reminder.sql para guardar la fecha del último recordatorio.',
+        data: { ultimo_recordatorio_at: '' }
+      });
+    }
+
+    // Respaldo local cuando el registro no vive en Supabase.
+    const localList = loadPersistedReceivables(orgId);
+    const localRow = localList.find((row: any) => String(row.id) === id);
+    if (!localRow) {
+      return res.status(404).json({ success: false, error: 'Cuenta por cobrar no encontrada.' });
+    }
+    savePersistedReceivable({ ...localRow, ultimo_recordatorio_at: timestamp });
+    return res.json({
+      success: true,
+      saved: true,
+      data: { ultimo_recordatorio_at: timestamp }
+    });
+  } catch (err: any) {
+    return res
+      .status(500)
+      .json({ success: false, error: err?.message || 'No se pudo guardar el recordatorio.' });
+  }
+});
+
 // ============================================================================
 // 7.b ANTICIPOS DE CLIENTES (migración 0033)
 // Toda la operación es transaccional en PostgreSQL: las funciones RPC crean o

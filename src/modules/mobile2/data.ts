@@ -91,6 +91,7 @@ export interface M2Expense {
 export interface M2Receivable {
   id: string;
   customerName: string;
+  customerPhone: string;
   docNumber: string;
   concept: string;
   totalUsd: number;
@@ -98,6 +99,7 @@ export interface M2Receivable {
   status: string;
   dueDate: string;
   createdAt: string;
+  ultimoRecordatorioAt: string;
 }
 
 export interface M2Account {
@@ -796,13 +798,18 @@ export async function loadReceivables(): Promise<Result<M2Receivable[]>> {
       return {
         id: pick(r.id),
         customerName: pick(r.customer_name ?? r.customers?.name ?? r.customerName, 'Cliente'),
+        customerPhone: pick(r.customer_phone || r.customers?.phone || r.customerPhone, ''),
         docNumber: pick(r.doc_number ?? r.docNumber),
         concept: pick(r.concept, 'Venta a crédito'),
         totalUsd: total,
         balanceUsd: balance,
         status: pick(r.status, 'PENDIENTE'),
         dueDate: pick(r.due_date ?? r.dueDate),
-        createdAt: pick(r.created_at ?? r.createdAt)
+        createdAt: pick(r.created_at ?? r.createdAt),
+        ultimoRecordatorioAt: pick(
+          r.ultimo_recordatorio_at ?? r.ultimoRecordatorioAt,
+          ''
+        )
       };
     })
   };

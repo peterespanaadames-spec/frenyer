@@ -327,6 +327,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Pantalla «Valor recibido»**: se quitaron los botones «Bolívares» y «Dólares»; la moneda la define la cuenta bancaria elegida y se conserva «Usar total».
 - **Verificación 2026-12-15** (arnés temporal eliminado, 39/39 PASS): orden de resultados con búsqueda por nombre y por cédula, sin coincidencias y al limpiar; en recibido no aparecen los botones de moneda, sí «Usar total» y «Banesco · USD»; sin desbordes ni controles < 28 px en 320/390/430 px. `tsc`, lint y 40/40 tests OK.
 
+## Estado (2026-12-15, «Enviar recordatorio» de pago por WhatsApp)
+- **Helper (`src/lib/paymentReminder.ts`)**: `formatWhatsAppPhone` (limpia no dígitos; 0058/58→58; 11 dígitos con 0 y prefijo 0412/0414/0424/0416/0426 o cualquier 0+10 → 58+10; 10 dígitos → 58), `greetingForHour` (días <12, tardes 12–18:59, noches ≥19), `buildPaymentReminderMessage` (texto exacto con cliente, empresa activa, Nota/Factura y monto `$ x / Bs. y` redondeado a 2 decimales), `buildPaymentReminderUrl` (`wa.me/{tel}?text=encodeURIComponent`), `formatReminderTimestamp`, `recordPaymentReminder` (POST tolerante si falta migración). 11 pruebas en `paymentReminder.test.ts`.
+- **Web CxC (`Accounts.tsx`)**: botón «Enviar recordatorio» con `WhatsAppIcon` en la cabecera del panel de detalle junto a «Imprimir», solo si `remaining_amount > 0.01`; sin teléfono `alert` y no abre WhatsApp; línea «Último recordatorio: …». **Móvil 2 Fiados (`Credits.tsx`)**: botón `.m2-reminder-btn` en la hoja de fiado (solo no pagado) y misma línea; `M2Receivable` ampliado con `customerPhone` y `ultimoRecordatorioAt`; estilos `.m2-reminder-btn`/`.m2-reminder-last` en `mobile2.css`. Ícono compartido `src/components/ui/WhatsAppIcon.tsx`.
+- **Persistencia**: `POST /api/accounts-receivable/:id/reminder` (`api/server.ts`) con `authenticatedSupabaseRestRequest`; si el registro no está en Supabase usa respaldo local; si falta la columna responde `saved:false` sin bloquear el envío. Migración nueva `0050_accounts_receivable_last_reminder.sql` **pendiente de aplicar** en Supabase.
+- **Verificación 2026-12-15** (arnés Playwright temporal eliminado, 57/57 PASS): web 1280/768/430/390/320 y Móvil 2 430/390/320; botón con título/texto exacto e ícono, `wa.me` en `_blank` con teléfono normalizado y mensaje completo, POST y visualización de fecha, alerta sin teléfono sin abrir WhatsApp, oculto en cuenta pagada, sin desbordes ni targets <28 px. `tsc`, lint, 51/51 tests y build OK.
+- **Pendiente**: aplicar SQL `alter table public.accounts_receivable add column if not exists ultimo_recordatorio_at timestamptz;` (migración 0050) en Supabase; commit/publicación en `frenyer/main` solo con orden explícita (`origin` intacto).
+
 
 
 

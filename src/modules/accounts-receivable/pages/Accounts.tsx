@@ -42,6 +42,13 @@ import { createCustomerInSupabase } from '../../../lib/supabase/db';
 import { CustomerAdvancesPanel } from '../components/CustomerAdvancesPanel';
 import { getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
 import { getBusinessProfile } from '../../../lib/businessProfile';
+import {
+  buildPaymentReminderUrl,
+  formatReminderTimestamp,
+  formatWhatsAppPhone,
+  recordPaymentReminder
+} from '../../../lib/paymentReminder';
+import { WhatsAppIcon } from '../../../components/ui/WhatsAppIcon';
 
 interface ReceivableRecord {
   id: string;
@@ -59,6 +66,7 @@ interface ReceivableRecord {
   status: 'Pendiente' | 'Parcial' | 'Pagada' | 'Vencida';
   type?: 'CxC' | 'CxP';
   description?: string;
+  ultimo_recordatorio_at?: string;
   payments_history?: { date: string; amount: number; bank_name: string; ref: string }[];
   items?: {
     id?: string;
@@ -358,6 +366,7 @@ export function Accounts() {
           status: st,
           type: 'CxC',
           description: item.description || '',
+          ultimo_recordatorio_at: item.ultimo_recordatorio_at || '',
           payments_history: history,
           items: saleItems
         };
@@ -670,6 +679,41 @@ export function Accounts() {
     setPaySource('bank');
     setPayAdvanceId('');
     setIsPayModalOpen(true);
+  };
+
+  const handleSendReminder = async (account: ReceivableRecord) => {
+    if (!account) return;
+    const phone = formatWhatsAppPhone(account.customer_phone || '');
+    if (!phone) {
+      window.alert(
+        'Este cliente no tiene un teléfono registrado. Agrega un teléfono a su ficha antes de enviar el recordatorio.'
+      );
+      return;
+    }
+    const business = getBusinessProfile();
+    const url = buildPaymentReminderUrl({
+      phone,
+      customerName: account.customer_name,
+      businessName: business.businessName,
+      docNumber: account.doc_number,
+      amountUsd: account.remaining_amount,
+      rate: activeRate,
+      now: new Date()
+    });
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+
+    const result = await recordPaymentReminder(account.id);
+    if (result.saved) {
+      const savedAt = result.timestamp;
+      const applySaved = (item: ReceivableRecord): ReceivableRecord =>
+        item.id === account.id ? { ...item, ultimo_recordatorio_at: savedAt } : item;
+      setAccounts((prev) => prev.map(applySaved));
+      setSelectedAccount((prev) => (prev ? applySaved(prev) : prev));
+      showToast('Recordatorio enviado por WhatsApp.');
+    } else {
+      showToast('Recordatorio abierto en WhatsApp.');
+    }
   };
 
   const handleProcessPayment = async (e: React.FormEvent) => {
@@ -1924,28 +1968,60 @@ export function Accounts() {
               Historial tal cual se canceló
             </h3>
             {selectedAccount && (
-              <button
-                type="button"
-                onClick={() => handlePrintOrderHistory(selectedAccount)}
-                title="Imprimir el historial de esta orden"
+              <div
                 style={{
                   marginLeft: 'auto',
-                  height: 30,
-                  padding: '0 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: '#fff',
-                  color: '#334155',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: 5
+                  flexWrap: 'wrap',
+                  gap: 8
                 }}
               >
-                <Printer size={13} /> Imprimir
-              </button>
+                {selectedAccount.remaining_amount > 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() => handleSendReminder(selectedAccount)}
+                    title="Enviar recordatorio"
+                    style={{
+                      height: 30,
+                      padding: '0 10px',
+                      borderRadius: 8,
+                      border: '1px solid #86efac',
+                      background: '#f0fdf4',
+                      color: '#15803d',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5
+                    }}
+                  >
+                    <WhatsAppIcon size={13} /> Enviar recordatorio
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handlePrintOrderHistory(selectedAccount)}
+                  title="Imprimir el historial de esta orden"
+                  style={{
+                    height: 30,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: '#fff',
+                    color: '#334155',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5
+                  }}
+                >
+                  <Printer size={13} /> Imprimir
+                </button>
+              </div>
             )}
           </div>
 
@@ -2037,6 +2113,23 @@ export function Accounts() {
                   <span>Emisión: <strong>{selectedAccount.issue_date || 'N/A'}</strong></span>
                   <span>Vence: <strong>{selectedAccount.due_date || 'N/A'}</strong></span>
                 </div>
+                {selectedAccount.ultimo_recordatorio_at ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      color: '#15803d',
+                      fontWeight: 700,
+                      marginTop: 8,
+                      padding: '0 4px'
+                    }}
+                  >
+                    <WhatsAppIcon size={12} /> Último recordatorio:{' '}
+                    {formatReminderTimestamp(selectedAccount.ultimo_recordatorio_at)}
+                  </div>
+                ) : null}
               </div>
 
               {/* Artículos reales de la orden en Supabase */}

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getActiveExchangeRate } from '../../../lib/currency';
+import { getBusinessProfile } from '../../../lib/businessProfile';
+import {
+  buildPaymentReminderUrl,
+  formatReminderTimestamp,
+  formatWhatsAppPhone,
+  recordPaymentReminder
+} from '../../../lib/paymentReminder';
+import { WhatsAppIcon } from '../../../components/ui/WhatsAppIcon';
 import {
   loadBankAccounts,
   loadReceivables,
@@ -111,6 +119,41 @@ export function Mobile2Credits() {
   const openCredit = (item: M2Receivable) => {
     setSelected(item);
     setAmountText(item.balanceUsd.toFixed(2));
+  };
+
+  const sendReminder = async () => {
+    if (!selected) return;
+    const phone = formatWhatsAppPhone(selected.customerPhone || '');
+    if (!phone) {
+      window.alert(
+        'Este cliente no tiene un teléfono registrado. Agrega un teléfono a su ficha antes de enviar el recordatorio.'
+      );
+      return;
+    }
+    const business = getBusinessProfile();
+    const url = buildPaymentReminderUrl({
+      phone,
+      customerName: selected.customerName,
+      businessName: business.businessName,
+      docNumber: selected.docNumber,
+      amountUsd: selected.balanceUsd,
+      rate,
+      now: new Date()
+    });
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+
+    const result = await recordPaymentReminder(selected.id);
+    if (result.saved) {
+      const savedAt = result.timestamp;
+      const applySaved = (item: M2Receivable): M2Receivable =>
+        item.id === selected.id ? { ...item, ultimoRecordatorioAt: savedAt } : item;
+      setItems((prev) => prev.map(applySaved));
+      setSelected((prev) => (prev && prev.id === selected.id ? applySaved(prev) : prev));
+      show('Recordatorio enviado por WhatsApp.');
+    } else {
+      show('Recordatorio abierto en WhatsApp.');
+    }
   };
 
   const registerPayment = async () => {
@@ -227,7 +270,23 @@ export function Mobile2Credits() {
             <div className="m2-meta">
               {selected.docNumber ? `Doc. ${selected.docNumber}` : selected.concept}
             </div>
+            {selected.ultimoRecordatorioAt ? (
+              <div className="m2-meta m2-reminder-last">
+                Último recordatorio: {formatReminderTimestamp(selected.ultimoRecordatorioAt)}
+              </div>
+            ) : null}
           </div>
+
+          {!isPaid(selected) ? (
+            <button
+              type="button"
+              className="m2-btn m2-btn--block m2-reminder-btn"
+              onClick={sendReminder}
+              title="Enviar recordatorio"
+            >
+              <WhatsAppIcon size={18} /> Enviar recordatorio
+            </button>
+          ) : null}
 
           <div className="m2-card">
             <div className="m2-inline">

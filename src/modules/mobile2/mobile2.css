@@ -442,6 +442,21 @@
   font-size: 0;
 }
 
+/* Acción rápida: recordatorio de pago por WhatsApp */
+.m2-reminder-btn {
+  min-height: 48px;
+  border-color: #15803d;
+  background: #f0fdf4;
+  color: #15803d;
+  font-size: 15px;
+}
+
+.m2-reminder-last {
+  margin-top: 4px;
+  color: #15803d;
+  font-weight: 700;
+}
+
 /* --------------------------- Big action buttons --------------------------- */
 
 .m2-action {
