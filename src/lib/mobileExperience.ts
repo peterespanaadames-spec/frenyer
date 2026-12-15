@@ -15,6 +15,8 @@ export type MobileVersion = 'movil1' | 'movil2';
 
 const STORAGE_KEY = 'frenyer_mobile_version';
 const MOBILE_BREAKPOINT = 767;
+/** Un teléfono en horizontal supera los 767 px de ancho pero no de alto. */
+const SHORT_VIEWPORT = 500;
 
 /** Ancho de pantalla propio de un teléfono (no de una tablet o escritorio). */
 export function isMobileViewport(): boolean {
@@ -26,25 +28,53 @@ export function isMobileViewport(): boolean {
   }
 }
 
-/** Versión reactiva de `isMobileViewport`: se actualiza al girar o redimensionar. */
-export function useIsMobileViewport(): boolean {
-  const [isMobile, setIsMobile] = useState(() => isMobileViewport());
+function useMediaQuery(query: string, fallback: () => boolean): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.matchMedia(query).matches;
+    } catch {
+      return fallback();
+    }
+  });
 
   useEffect(() => {
-    let query: MediaQueryList | null = null;
+    let media: MediaQueryList | null = null;
     try {
-      query = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
+      media = window.matchMedia(query);
     } catch {
-      query = null;
+      media = null;
     }
-    if (!query) return;
-    const sync = () => setIsMobile(query!.matches);
+    if (!media) return;
+    const sync = () => setMatches(media!.matches);
     sync();
-    query.addEventListener('change', sync);
-    return () => query!.removeEventListener('change', sync);
-  }, []);
+    media.addEventListener('change', sync);
+    return () => media!.removeEventListener('change', sync);
+  }, [query]);
 
-  return isMobile;
+  return matches;
+}
+
+/** Versión reactiva de `isMobileViewport`: se actualiza al girar o redimensionar. */
+export function useIsMobileViewport(): boolean {
+  return useMediaQuery(
+    `(max-width: ${MOBILE_BREAKPOINT}px)`,
+    () => window.innerWidth <= MOBILE_BREAKPOINT
+  );
+}
+
+/**
+ * Teléfono en cualquier orientación: vertical por ancho, horizontal por alto.
+ * Al girar el celular el ancho puede pasar de 767 px, pero el alto sigue siendo
+ * de teléfono; así Móvil 2 no expulsa al panel al rotar.
+ */
+export function useIsPhoneViewport(): boolean {
+  const isNarrow = useIsMobileViewport();
+  const isShort = useMediaQuery(
+    `(max-height: ${SHORT_VIEWPORT}px)`,
+    () => window.innerHeight <= SHORT_VIEWPORT
+  );
+  return isNarrow || isShort;
 }
 
 export function getMobileVersion(): MobileVersion | null {

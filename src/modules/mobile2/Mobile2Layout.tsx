@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, House, LogOut, ShoppingCart, Store } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
-import { useIsMobileViewport } from '../../lib/mobileExperience';
+import { useIsPhoneViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
@@ -20,7 +20,7 @@ interface NavItem {
  * sesión interna, igual que el panel. En escritorio devuelve al panel normal.
  */
 export function Mobile2Shell() {
-  const isPhone = useIsMobileViewport();
+  const isPhone = useIsPhoneViewport();
   if (!isPhone) {
     return <Navigate to="/dashboard" replace />;
   }

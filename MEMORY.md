@@ -292,6 +292,11 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Hecho**: «Recibo» amarillo (`m2-btn--yellow`) e «Ir al menú principal» negro (`m2-btn--primary`).
 - **Verificación 2026-12-14** (arnés temporal eliminado, API simulada a 320/390/430): cabeceras sin botón de cliente, métodos con Fiado, Saldo Cliente sin cliente abre «Incluir un cliente», con María solo aparece su anticipo (no el de Carlos), Débito muestra «Cuenta asociada» con Banesco/Zelle, colores de Hecho correctos y «Recibo» abre la pantalla nueva. Sin desbordes ni objetivos < 28 px. `tsc`, lint, 40/40 tests y build limpios.
 
+## Estado (2026-12-14, Móvil 2 se mantiene al girar el celular)
+- **Regla**: `useIsPhoneViewport` (`src/lib/mobileExperience.ts`) considera teléfono si el ancho es ≤ 767 px **o** el alto es ≤ 500 px (celular en horizontal). `Mobile2Shell` la usa en lugar de la regla solo por ancho, así que girar no redirige a `/dashboard`.
+- **Alcance**: tablets (768×1024, 1024×768) y escritorio siguen yendo al panel. `resolveMobileLanding` no cambió.
+- **Verificación 2026-12-14** (arnés temporal eliminado, iframes reales): 844×390 y 932×430 se quedan en Móvil 2 («VENTA MOVIL 2»); 768×1024, 1024×768 y 1200×800 siguen mostrando el panel. `tsc`, lint, 40/40 tests y build limpios.
+
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.
