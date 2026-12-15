@@ -700,15 +700,6 @@ export function Mobile2Sell() {
     setScreen('received');
   };
 
-  const switchReceivedCurrency = (next: 'USD' | 'VES') => {
-    if (next === receivedCurrency) return;
-    const value = parseAmount(receivedText);
-    const valueUsd = receivedCurrency === 'VES' ? value / safeRate : value;
-    setReceivedCurrency(next);
-    setReceivedText(formatInputAmount(next === 'VES' ? valueUsd * safeRate : valueUsd));
-    setReceivedFresh(true);
-  };
-
   const receivedValue = parseAmount(receivedText);
   const receivedUsd = roundMoney(
     receivedCurrency === 'VES' ? receivedValue / safeRate : receivedValue
@@ -1140,6 +1131,46 @@ export function Mobile2Sell() {
         return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
       })()
     : '';
+
+  const consumidorFinalOption = (
+    <button type="button" className="m2-product" onClick={() => selectCustomer(null)}>
+      <div className="m2-product__main">
+        <div className="m2-product__name">Consumidor final</div>
+        <div className="m2-product__meta">Sin datos del cliente</div>
+      </div>
+    </button>
+  );
+
+  const customerResultOptions = filteredCustomers.map((item) => (
+    <button
+      key={item.id}
+      type="button"
+      className="m2-product"
+      onClick={() => selectCustomer(item)}
+    >
+      <div className="m2-product__main">
+        <div className="m2-product__name">{item.name}</div>
+        <div className="m2-product__meta">
+          {item.docNumber || item.phone || 'Sin documento'}
+        </div>
+      </div>
+      {customer?.id === item.id ? (
+        <span className="m2-badge m2-badge--ok">Elegido</span>
+      ) : null}
+    </button>
+  ));
+
+  const customerSheetOptions = customerSearch.trim() ? (
+    <>
+      {customerResultOptions}
+      {consumidorFinalOption}
+    </>
+  ) : (
+    <>
+      {consumidorFinalOption}
+      {customerResultOptions}
+    </>
+  );
 
   /* -------------------------------- Render -------------------------------- */
 
@@ -1691,20 +1722,6 @@ export function Mobile2Sell() {
             <div className="m2-received__currency">
               <button
                 type="button"
-                className={`m2-chip${receivedCurrency === 'VES' ? ' is-active' : ''}`}
-                onClick={() => switchReceivedCurrency('VES')}
-              >
-                Bolívares
-              </button>
-              <button
-                type="button"
-                className={`m2-chip${receivedCurrency === 'USD' ? ' is-active' : ''}`}
-                onClick={() => switchReceivedCurrency('USD')}
-              >
-                Dólares
-              </button>
-              <button
-                type="button"
                 className="m2-linkbtn"
                 onClick={() =>
                   setReceivedText(
@@ -1843,34 +1860,7 @@ export function Mobile2Sell() {
           </div>
 
           <div className="m2-sheet-list">
-            <button
-              type="button"
-              className="m2-product"
-              onClick={() => selectCustomer(null)}
-            >
-              <div className="m2-product__main">
-                <div className="m2-product__name">Consumidor final</div>
-                <div className="m2-product__meta">Sin datos del cliente</div>
-              </div>
-            </button>
-            {filteredCustomers.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="m2-product"
-                onClick={() => selectCustomer(item)}
-              >
-                <div className="m2-product__main">
-                  <div className="m2-product__name">{item.name}</div>
-                  <div className="m2-product__meta">
-                    {item.docNumber || item.phone || 'Sin documento'}
-                  </div>
-                </div>
-                {customer?.id === item.id ? (
-                  <span className="m2-badge m2-badge--ok">Elegido</span>
-                ) : null}
-              </button>
-            ))}
+            {customerSheetOptions}
             {!isNewCustomerOpen && filteredCustomers.length === 0 ? (
               <M2Empty title="Sin clientes" hint="Crea uno rápido aquí mismo." />
             ) : null}

@@ -322,6 +322,11 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés Playwright temporal ya eliminado, 178/178 PASS): cantidad en un campo (1,25 → 1250; 2,5 → 2500; sobre-stock bloquea; stock exacto permite), POS multiabono Saldo Cliente $3 + Banesco $1.12 (venta CREDITO, apply $3, 1 movimiento bancario), cobertura total $2 sin banco/teléfono/dirección, sin opción para cliente sin anticipo; Móvil 2 flujo A (Banesco $1 + Saldo $3 + Mercantil Bs. 80 → venta CREDITO, 2 movimientos, apply $3), flujo B (3 pagos bloquea tarjetas), flujos C/D (Pedro Fiado y aviso sin cliente); recibo QR cargado y PDF con imagen y enlace; sin desbordes ni targets < 28 px en 320/390/430. `tsc`, lint, tests y build OK.
 - **Pendiente**: confirmar/aplicar 0049 en Supabase; commit y publicación en `frenyer/main` solo con orden explícita (`origin` intacto).
 
+## Estado (2026-12-15, ajustes de cliente y cobro en Móvil 2)
+- **Hoja «Incluir un cliente» (`Sell.tsx`)**: al escribir en la búsqueda, los clientes encontrados se muestran **encima de «Consumidor final»**; al borrar la búsqueda vuelve el orden original con «Consumidor final» primero.
+- **Pantalla «Valor recibido»**: se quitaron los botones «Bolívares» y «Dólares»; la moneda la define la cuenta bancaria elegida y se conserva «Usar total».
+- **Verificación 2026-12-15** (arnés temporal eliminado, 39/39 PASS): orden de resultados con búsqueda por nombre y por cédula, sin coincidencias y al limpiar; en recibido no aparecen los botones de moneda, sí «Usar total» y «Banesco · USD»; sin desbordes ni controles < 28 px en 320/390/430 px. `tsc`, lint y 40/40 tests OK.
+
 
 
 
