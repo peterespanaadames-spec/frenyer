@@ -59,7 +59,7 @@ import {
 /* -------------------------------- Tipos ---------------------------------- */
 
 type Screen = 'catalog' | 'quantity' | 'cart' | 'payments' | 'received' | 'done';
-type MethodKey = 'cash' | 'debit' | 'credit' | 'advance' | 'link' | 'other';
+type MethodKey = 'cash' | 'debit' | 'credit' | 'fiado' | 'advance' | 'link' | 'other';
 type DiscountKind = 'percent' | 'amount';
 type DiscountTarget = 'cart' | string;
 
@@ -117,6 +117,7 @@ const PAY_METHODS: MethodInfo[] = [
   { key: 'cash', label: 'Efectivo', icon: Banknote },
   { key: 'debit', label: 'Débito', icon: CreditCard },
   { key: 'credit', label: 'Crédito', icon: CreditCard },
+  { key: 'fiado', label: 'Fiado', icon: Receipt },
   { key: 'advance', label: 'Saldo Cliente', icon: Wallet },
   { key: 'link', label: 'Link de Pago', icon: Link2 },
   { key: 'other', label: 'Otros', icon: Ellipsis }
@@ -562,6 +563,12 @@ export function Mobile2Sell() {
     return list.slice(0, 40);
   }, [customers, customerSearch]);
 
+  /** Solo el saldo a favor del cliente que se está facturando. */
+  const customerAdvances = useMemo(
+    () => (customer ? advances.filter((item) => item.customerId === customer.id) : []),
+    [advances, customer]
+  );
+
   const selectCustomer = (next: M2Customer | null) => {
     setCustomer(next);
     setIsCustomerSheetOpen(false);
@@ -594,18 +601,32 @@ export function Mobile2Sell() {
   };
 
   const openReceived = (key: MethodKey) => {
+    if (key === 'fiado') {
+      setCreditMode(true);
+      return;
+    }
     if (!(remainingUsd > 0)) {
       show('El pago ya está completo.');
       return;
     }
-    setActiveMethod(key);
     const method = PAY_METHODS.find((item) => item.key === key);
-    if (!method || key === 'advance') {
+    if (!method) return;
+    if (key === 'advance') {
+      if (!customer) {
+        show('Incluye el cliente para usar su saldo.');
+        setIsCustomerSheetOpen(true);
+        return;
+      }
+      setActiveMethod(key);
       setIsAdvanceOpen(true);
       return;
     }
-    const account = accounts.find((item) => item.id === receivedAccountId) || accounts[0] || null;
-    const currency: 'USD' | 'VES' = key === 'cash' && account ? account.currency : 'VES';
+    setActiveMethod(key);
+    const account =
+      accounts.find((item) => item.id === receivedAccountId) ||
+      (key === 'cash' ? accounts[0] : null) ||
+      null;
+    const currency: 'USD' | 'VES' = account ? account.currency : 'VES';
     setReceivedCurrency(currency);
     setReceivedText(formatInputAmount(currency === 'VES' ? remainingUsd * safeRate : remainingUsd));
     setReceivedFresh(true);
@@ -678,7 +699,7 @@ export function Mobile2Sell() {
       method: currentMethod.label,
       amountUsd: appliedUsd,
       currency: receivedCurrency,
-      bankAccountId: currentMethod.key === 'cash' ? account?.id || null : null,
+      bankAccountId: account?.id || null,
       affectsTreasury: currentMethod.key === 'cash'
     };
 
@@ -870,6 +891,11 @@ export function Mobile2Sell() {
       return;
     }
     if (activeMethod === 'advance') {
+      if (!customer) {
+        show('Incluye el cliente para usar su saldo.');
+        setIsCustomerSheetOpen(true);
+        return;
+      }
       setIsAdvanceOpen(true);
       return;
     }
@@ -997,24 +1023,12 @@ export function Mobile2Sell() {
 
   /* -------------------------------- Render -------------------------------- */
 
-  const customerAction = (
-    <button
-      type="button"
-      className="m2-btn m2-btn--icon m2-btn--green"
-      onClick={() => setIsCustomerSheetOpen(true)}
-      aria-label="Incluir un cliente"
-      title="Incluir un cliente"
-    >
-      <UserPlus size={20} strokeWidth={2.4} />
-    </button>
-  );
-
   return (
     <div className="m2-screen m2-sell" ref={rootRef}>
       {/* ------------------------------ Catálogo ------------------------------ */}
       {screen === 'catalog' ? (
         <>
-          <SellHead title="Vender" onBack={() => navigate('/movil2')} action={customerAction} />
+          <SellHead title="Vender" onBack={() => navigate('/movil2')} />
 
           <div className="m2-sell-tools">
             <div className="m2-search">
@@ -1244,7 +1258,7 @@ export function Mobile2Sell() {
       {/* ------------------------------- Carrito ------------------------------ */}
       {screen === 'cart' ? (
         <>
-          <SellHead title="Carrito" onBack={() => setScreen('catalog')} action={customerAction} />
+          <SellHead title="Carrito" onBack={() => setScreen('catalog')} />
 
           {customer ? (
             <div className="m2-cartcustomer">
@@ -1391,7 +1405,7 @@ export function Mobile2Sell() {
       {/* ------------------------------- Pagos -------------------------------- */}
       {screen === 'payments' ? (
         <>
-          <SellHead title="Pagos" onBack={() => setScreen('cart')} action={customerAction} />
+          <SellHead title="Pagos" onBack={() => setScreen('cart')} />
 
           <div className="m2-payhead">
             <p className="m2-payhead__amount">{formatBs(totalBs)}</p>
@@ -1409,14 +1423,6 @@ export function Mobile2Sell() {
             >
               <UserPlus size={17} strokeWidth={2.4} aria-hidden="true" />
               {customer ? customer.name : 'Incluir un cliente'}
-            </button>
-            <button
-              type="button"
-              className={`m2-btn m2-btn--quiet${creditMode ? ' m2-btn--yellow' : ''}`}
-              onClick={() => setCreditMode((prev) => !prev)}
-              aria-pressed={creditMode}
-            >
-              Venta a crédito
             </button>
           </div>
 
@@ -1465,15 +1471,22 @@ export function Mobile2Sell() {
           <div className="m2-methodgrid" role="group" aria-label="Formas de pago">
             {PAY_METHODS.map((method) => {
               const Icon = method.icon;
-              const active = activeMethod === method.key;
+              const active =
+                method.key === 'fiado' ? creditMode : !creditMode && activeMethod === method.key;
               return (
                 <button
                   key={method.key}
                   type="button"
                   className={`m2-method${active ? ' is-active' : ''}`}
-                  onClick={() => setActiveMethod(method.key)}
+                  onClick={() => {
+                    if (method.key === 'fiado') {
+                      setCreditMode((prev) => !prev);
+                      return;
+                    }
+                    setCreditMode(false);
+                    setActiveMethod(method.key);
+                  }}
                   aria-pressed={active}
-                  disabled={creditMode}
                 >
                   <Icon size={26} strokeWidth={1.8} aria-hidden="true" />
                   <span>{method.label}</span>
@@ -1575,17 +1588,21 @@ export function Mobile2Sell() {
               </button>
             </div>
 
-            {currentMethod.key === 'cash' && accounts.length > 0 ? (
+            {currentMethod.key !== 'advance' && accounts.length > 0 ? (
               <div className="m2-received__accounts">
-                <span className="m2-field__label">¿Dónde entra el dinero?</span>
+                <span className="m2-field__label">
+                  {currentMethod.key === 'cash' ? '¿Dónde entra el dinero?' : 'Cuenta asociada'}
+                </span>
                 <div className="m2-chips">
-                  <button
-                    type="button"
-                    className={`m2-chip${receivedAccountId === '' ? ' is-active' : ''}`}
-                    onClick={() => setReceivedAccountId('')}
-                  >
-                    Caja
-                  </button>
+                  {currentMethod.key === 'cash' ? (
+                    <button
+                      type="button"
+                      className={`m2-chip${receivedAccountId === '' ? ' is-active' : ''}`}
+                      onClick={() => setReceivedAccountId('')}
+                    >
+                      Caja
+                    </button>
+                  ) : null}
                   {accounts.map((account) => (
                     <button
                       key={account.id}
@@ -1671,7 +1688,7 @@ export function Mobile2Sell() {
             </a>
           ) : null}
 
-          <button type="button" className="m2-btn m2-btn--block" onClick={openReceipt}>
+          <button type="button" className="m2-btn m2-btn--yellow m2-btn--block" onClick={openReceipt}>
             <Receipt size={20} strokeWidth={2.2} aria-hidden="true" />
             Recibo
           </button>
@@ -1684,7 +1701,7 @@ export function Mobile2Sell() {
           </button>
           <button
             type="button"
-            className="m2-btn m2-btn--block"
+            className="m2-btn m2-btn--primary m2-btn--block"
             onClick={() => navigate('/movil2')}
           >
             Ir al menú principal
@@ -1948,14 +1965,31 @@ export function Mobile2Sell() {
 
       {isAdvanceOpen ? (
         <M2Sheet title="Saldo del cliente" onClose={() => setIsAdvanceOpen(false)}>
-          {advances.length === 0 ? (
+          {!customer ? (
+            <>
+              <M2Empty
+                title="Sin cliente"
+                hint="Incluye el cliente que se está facturando para usar su saldo a favor."
+              />
+              <button
+                type="button"
+                className="m2-btn m2-btn--block"
+                onClick={() => {
+                  setIsAdvanceOpen(false);
+                  setIsCustomerSheetOpen(true);
+                }}
+              >
+                Incluir un cliente
+              </button>
+            </>
+          ) : customerAdvances.length === 0 ? (
             <M2Empty
-              title="Sin anticipos"
-              hint="Cuando registres un anticipo de cliente podrás cobrar con él."
+              title="Sin saldo a favor"
+              hint={`${customer.name} no tiene anticipos disponibles.`}
             />
           ) : (
             <div className="m2-sheet-list">
-              {advances.map((advance) => (
+              {customerAdvances.map((advance) => (
                 <button
                   key={advance.id}
                   type="button"

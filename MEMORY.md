@@ -284,6 +284,14 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **PDF** (`src/modules/mobile2/receipt.ts`): jsPDF con texto real en A4 (no captura de pantalla), 8.5 KB y 1 página en la prueba. **Imprimir** reutiliza `printReceipt` (80 mm). **Enlace** intenta `navigator.share` con el PDF adjunto y el texto; si no hay soporte, abre WhatsApp con el mensaje y `origin/verificar/:id`. El teléfono se normaliza a 58 + 10 dígitos.
 - **Verificación 2026-12-14** (arnés temporal eliminado, API simulada): a 320/390/430 px sin desbordes y sin objetivos < 28 px; en `/movil2/vender` no hay topbar ni nav (en el inicio sí siguen), el PDF se genera, el enlace de WhatsApp sale con `584141234567` y, al pulsar «Recibo» desde Hecho, se abre la nueva pantalla. `tsc`, lint, 40/40 tests y build limpios.
 
+## Estado (2026-12-14, cobro de Móvil 2: cuentas, fiado y saldo del cliente)
+- **Cabeceras**: se quitó el botón de cliente de Vender, Carrito y Pagos; el cliente se elige en Pagos («Incluir un cliente») o se quita desde el carrito.
+- **Métodos**: Efectivo, Débito, Crédito, **Fiado**, Saldo Cliente, Link de Pago y Otros. «Fiado» activa la venta a crédito (sustituye al interruptor «Venta a crédito») y cualquier otro método la desactiva; la nota y el botón verde siguen indicando la CxC.
+- **Saldo Cliente**: solo lista los anticipos del cliente que se factura (`customerAdvances`); sin cliente pide incluir uno en lugar de abrir la lista completa.
+- **Cuentas asociadas**: en Valor recibido las cuentas bancarias aparecen para todos los métodos (antes solo en efectivo); en efectivo se mantiene «Caja» y en el resto la etiqueta es «Cuenta asociada». El pago guarda `bankAccountId` si se elige una cuenta y solo Efectivo mueve tesorería.
+- **Hecho**: «Recibo» amarillo (`m2-btn--yellow`) e «Ir al menú principal» negro (`m2-btn--primary`).
+- **Verificación 2026-12-14** (arnés temporal eliminado, API simulada a 320/390/430): cabeceras sin botón de cliente, métodos con Fiado, Saldo Cliente sin cliente abre «Incluir un cliente», con María solo aparece su anticipo (no el de Carlos), Débito muestra «Cuenta asociada» con Banesco/Zelle, colores de Hecho correctos y «Recibo» abre la pantalla nueva. Sin desbordes ni objetivos < 28 px. `tsc`, lint, 40/40 tests y build limpios.
+
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.
