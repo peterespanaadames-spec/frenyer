@@ -356,6 +356,14 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés temporal eliminado, 27/27 PASS) a 320/390/430 px: botón amarillo `rgb(242,239,63)`, sede solo en Stock, dos entradas de foto con `capture=environment`, vista previa optimizada y subida `image/webp`, sin desbordes. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-15, detalle y pago de gastos en Móvil 2)
+- **Detalle a pantalla completa (`ExpenseDetail.tsx`)**: tocar un gasto abre una pantalla propia (cubre la barra inferior) con nombre, rubro, monto en su moneda, equivalente USD/Bs, estado (Pendiente/Vencido/Pagado/En CxP), fechas, tasa, notas, abonado, restante e historial de pagos.
+- **Pago**: la hoja «Pagar gasto» permite monto y moneda, cuenta bancaria de la empresa (con saldo), forma de pago, referencia y fecha; en gastos fijos propone programar el próximo vencimiento. Usa `POST /api/expenses/:id/pay`, que descuenta la cuenta y deja el movimiento de tesorería.
+- **Cuentas por pagar**: si no se paga ahora, «Llevar a cuentas por pagar» crea la CxP con el saldo (`POST /api/accounts-payable`, origen Gasto, doc `EXP-…`) y marca el gasto como atendido con la referencia en notas.
+- **Datos**: `M2Expense` ampliado (notas, frecuencia, último pago), `M2Account` con saldo y nuevas funciones `loadExpensePayments`, `payExpense` y `sendExpenseToPayable`. Endpoint nuevo `GET /api/expenses/:id/payments` filtrado por la organización de la sesión.
+- **Verificación 2026-12-15** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px: detalle a pantalla completa, historial, pago con cuenta y referencia, gasto fijo con próximo vencimiento, CxP creada y gasto marcado, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { FIXED_EXPENSE_CATEGORIES, VARIABLE_EXPENSE_CATEGORIES } from '../../../lib/expenses/categories';
 import { createExpense, isInPeriod, loadExpenses, roundMoney, type M2Expense } from '../data';
+import { Mobile2ExpenseDetail } from './ExpenseDetail';
 import {
   M2Empty,
   M2Error,
@@ -32,6 +33,7 @@ export function Mobile2Expenses() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ExpenseFilter>('TODOS');
+  const [selectedExpense, setSelectedExpense] = useState<M2Expense | null>(null);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [name, setName] = useState('');
@@ -182,7 +184,19 @@ export function Mobile2Expenses() {
 
       <div className="m2-stack">
         {visible.map((expense) => (
-          <div key={expense.id} className="m2-card">
+          <div
+            key={expense.id}
+            className="m2-card m2-expense-card"
+            role="button"
+            tabIndex={0}
+            onClick={() => setSelectedExpense(expense)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setSelectedExpense(expense);
+              }
+            }}
+          >
             <div className="m2-inline">
               <div className="m2-row__main">
                 <div className="m2-row__title">{expense.name}</div>
@@ -304,6 +318,14 @@ export function Mobile2Expenses() {
             {isSaving ? 'Guardando…' : 'Guardar gasto'}
           </button>
         </M2Sheet>
+      ) : null}
+
+      {selectedExpense ? (
+        <Mobile2ExpenseDetail
+          expense={selectedExpense}
+          onClose={() => setSelectedExpense(null)}
+          onChanged={reload}
+        />
       ) : null}
 
       <M2Toast message={message} />

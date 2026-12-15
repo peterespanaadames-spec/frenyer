@@ -7,7 +7,7 @@
  */
 
 import { authenticatedFetch } from '../../lib/supabase/api';
-import { createProductInSupabase, fetchProductsFromSupabase, type DbProduct } from '../../lib/supabase/db';
+import { createProductInSupabase, fetchProductsFromSupabase, recordExpensePaymentInSupabase, type DbProduct } from '../../lib/supabase/db';
 import {
   BASE_PER_UNIT,
   inferMeasureType,
@@ -95,6 +95,9 @@ export interface M2Expense {
   dueDate: string;
   status: string;
   createdAt: string;
+  notes?: string;
+  frequency?: string;
+  lastPaymentDate?: string;
 }
 
 export interface M2Receivable {
@@ -116,6 +119,7 @@ export interface M2Account {
   name: string;
   currency: 'USD' | 'VES';
   type: string;
+  balance?: number;
 }
 
 export interface M2Customer {
@@ -758,7 +762,10 @@ export async function loadExpenses(): Promise<Result<M2Expense[]>> {
       exchangeRate: num(e.exchange_rate),
       dueDate: pick(e.due_date),
       status: pick(e.status, 'PENDIENTE'),
-      createdAt: pick(e.created_at)
+      createdAt: pick(e.created_at),
+      notes: pick(e.notes),
+      frequency: pick(e.frequency),
+      lastPaymentDate: pick(e.last_payment_date)
     }))
   };
 }
@@ -801,6 +808,121 @@ export async function createExpense(input: NewExpenseInput): Promise<Result<null
     return { ok: true, data: null };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo guardar el gasto.' };
+  }
+}
+
+/* ------------------------------ Pago de gastos ----------------------------- */
+
+export interface M2ExpensePayment {
+  id: string;
+  amount: number;
+  currency: 'USD' | 'VES';
+  exchangeRate: number;
+  paidAt: string;
+  method: string;
+  bankAccountId: string;
+  reference: string;
+  notes: string;
+}
+
+/** Historial de pagos registrados para un gasto. */
+export async function loadExpensePayments(expenseId: string): Promise<Result<M2ExpensePayment[]>> {
+  const result = await readJson(`/api/expenses/${encodeURIComponent(expenseId)}/payments`);
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows.map((p: any) => ({
+      id: pick(p.id),
+      amount: num(p.amount),
+      currency: p.currency === 'VES' ? 'VES' : 'USD',
+      exchangeRate: num(p.exchange_rate),
+      paidAt: pick(p.paid_at ?? p.created_at),
+      method: pick(p.payment_method, 'Pago'),
+      bankAccountId: pick(p.bank_account_id),
+      reference: pick(p.reference),
+      notes: pick(p.notes)
+    }))
+  };
+}
+
+export interface ExpensePaymentInput {
+  amount: number;
+  currency: 'USD' | 'VES';
+  exchangeRate: number;
+  paidAt?: string;
+  paymentMethod?: string;
+  bankAccountId?: string;
+  reference?: string;
+  notes?: string;
+  nextDueDate?: string;
+}
+
+/** Paga un gasto desde una cuenta de la empresa (o en efectivo). */
+export async function payExpense(expenseId: string, payment: ExpensePaymentInput): Promise<Result<null>> {
+  const result = await recordExpensePaymentInSupabase(expenseId, payment);
+  if (!result.success) {
+    return { ok: false, error: result.error || 'No se pudo registrar el pago del gasto.' };
+  }
+  return { ok: true, data: null };
+}
+
+/**
+ * Lleva el saldo del gasto a cuentas por pagar: crea la obligación y marca el
+ * gasto como atendido con la referencia, para no pagarlo dos veces.
+ */
+export async function sendExpenseToPayable(
+  expense: M2Expense,
+  amountUsd: number,
+  exchangeRate: number
+): Promise<Result<string>> {
+  try {
+    const amount = Math.round((Number(amountUsd) || 0) * 100) / 100;
+    if (!(amount > 0)) return { ok: false, error: 'El gasto no tiene saldo pendiente.' };
+    const docNumber = `EXP-${expense.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
+    const res = await authenticatedFetch('/api/accounts-payable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        supplier_name: 'Gasto operativo',
+        doc_number: docNumber,
+        concept: `Gasto: ${expense.name}`,
+        description: `${expense.category} · ${expense.description || expense.name}`,
+        origin: 'Gasto',
+        total_usd: amount,
+        balance_usd: amount,
+        exchange_rate: exchangeRate,
+        due_date: expense.dueDate || null,
+        status: 'PENDIENTE'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return { ok: false, error: json?.error || 'No se pudo crear la cuenta por pagar.' };
+    }
+    const payableId = String(json?.data?.id || '');
+
+    const note = `En cuentas por pagar: ${docNumber}`;
+    const patch = await authenticatedFetch(`/api/expenses/${encodeURIComponent(expense.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'PAGADO',
+        last_payment_date: new Date().toISOString().slice(0, 10),
+        notes: expense.notes ? `${expense.notes} · ${note}` : note
+      })
+    });
+    if (!patch.ok) {
+      return {
+        ok: true,
+        data: payableId,
+        error: 'La cuenta por pagar se creó, pero el gasto no se pudo marcar como atendido.'
+      };
+    }
+    return { ok: true, data: payableId };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo llevar el gasto a cuentas por pagar.' };
   }
 }
 
@@ -901,7 +1023,8 @@ export async function loadBankAccounts(): Promise<Result<M2Account[]>> {
         id: pick(a.id),
         name: pick(a.bank_name, 'Caja'),
         currency: a.currency === 'VES' ? 'VES' : 'USD',
-        type: pick(a.account_type, 'Efectivo')
+        type: pick(a.account_type, 'Efectivo'),
+        balance: num(a.balance)
       }))
   };
 }

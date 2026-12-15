@@ -2352,6 +2352,141 @@ button.m2-stepper__value {
   font-weight: 600;
 }
 
+/* --------------------------- Detalle de gasto ----------------------------- */
+
+.m2-expense-card {
+  cursor: pointer;
+}
+
+.m2-expense-card:focus-visible {
+  outline: 3px solid var(--m2-yellow);
+  outline-offset: 2px;
+}
+
+.m2-detail {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  background: var(--m2-bg);
+  color: var(--m2-ink);
+  font-family: var(--m2-font-body);
+}
+
+.m2-detail__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--m2-card);
+  border-bottom: 2px solid var(--m2-line);
+}
+
+.m2-detail__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 14px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.m2-detail__footer {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  background: var(--m2-card);
+  border-top: 2px solid var(--m2-line);
+}
+
+.m2-detail__hero {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m2-detail__amount {
+  margin-top: 8px;
+  font-family: var(--m2-font);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.m2-detail__alt {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--m2-muted);
+}
+
+.m2-detail__badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.m2-detail__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.m2-detail__row > span {
+  flex: 0 0 auto;
+  color: var(--m2-muted);
+}
+
+.m2-detail__row > strong {
+  min-width: 0;
+  text-align: right;
+  word-break: break-word;
+  font-weight: 700;
+}
+
+.m2-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius-sm);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.m2-check input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--m2-ink);
+}
+
+.m2-payable {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--m2-soft);
+}
+
+.m2-payable__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
 /* -------------------------------- Recibo ---------------------------------- */
 
 .m2-receipt {

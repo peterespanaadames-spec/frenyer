@@ -7557,6 +7557,25 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
   }
 });
 
+/** Historial de pagos de un gasto (solo del inquilino de la sesión). */
+app.get('/api/expenses/:id/payments', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) return res.json({ success: true, data: [] });
+    const { id } = req.params;
+    const result = await authenticatedSupabaseRestRequest(
+      res,
+      `expense_payments?expense_id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}&select=*&order=paid_at.desc`
+    );
+    if (result.error) {
+      return res.json({ success: true, data: [], warning: result.error });
+    }
+    return res.json({ success: true, data: result.data || [] });
+  } catch (err: any) {
+    return res.status(200).json({ success: true, data: [], warning: err?.message });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 8. VENTAS, CUENTAS POR COBRAR Y CUENTAS POR PAGAR PROXY
 // ---------------------------------------------------------------------------
