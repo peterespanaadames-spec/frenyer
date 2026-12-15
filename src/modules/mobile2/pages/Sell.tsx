@@ -1635,6 +1635,11 @@ export function Mobile2Sell() {
                   title={used ? 'Ya usado en este cobro' : undefined}
                   onClick={() => {
                     if (method.key === 'fiado') {
+                      // Sin cliente asociado no se puede fiar: se abre «Incluir un cliente».
+                      if (!customer) {
+                        setIsCustomerSheetOpen(true);
+                        return;
+                      }
                       setCreditMode((prev) => !prev);
                       return;
                     }
@@ -1912,7 +1917,7 @@ export function Mobile2Sell() {
           ) : (
             <button
               type="button"
-              className="m2-btn m2-btn--block m2-btn--quiet"
+              className="m2-btn m2-btn--block m2-btn--primary"
               onClick={() => setIsNewCustomerOpen(true)}
             >
               <UserPlus size={18} strokeWidth={2.4} aria-hidden="true" />

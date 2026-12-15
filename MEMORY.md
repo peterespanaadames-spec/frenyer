@@ -334,6 +334,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés Playwright temporal eliminado, 57/57 PASS): web 1280/768/430/390/320 y Móvil 2 430/390/320; botón con título/texto exacto e ícono, `wa.me` en `_blank` con teléfono normalizado y mensaje completo, POST y visualización de fecha, alerta sin teléfono sin abrir WhatsApp, oculto en cuenta pagada, sin desbordes ni targets <28 px. `tsc`, lint, 51/51 tests y build OK.
 - **Pendiente**: aplicar SQL `alter table public.accounts_receivable add column if not exists ultimo_recordatorio_at timestamptz;` (migración 0050) en Supabase; commit/publicación en `frenyer/main` solo con orden explícita (`origin` intacto).
 
+## Estado (2026-12-15, fiado sin cliente y editor de producto en Móvil 2)
+- **Vender → Fiado sin cliente (`Sell.tsx`)**: al pulsar la tarjeta «Fiado» sin cliente asociado se abre la hoja «Incluir un cliente» y el fiado no queda activo. Con cliente, alterna normal. En esa hoja, «Crear cliente rápido» usa `m2-btn--primary` (negro con texto blanco).
+- **Mercancía → Registrar producto (`Stock.tsx` + `ProductEditor.tsx`)**: botón superior que abre una pantalla completa (cubre la barra inferior del layout) con pestañas «Producto» y «Stock» y un botón inferior fijo «Guardar producto»/«Actualizar producto». Tag 1: foto (WebP ≤800 px vía `compressProductImage`, subida a `/api/product-images`), nombre, código de barras, categoría, marca, unidad, moneda base USD de solo lectura, costo, venta, mayor, personalizado con equivalencia en Bs., IVA, estado y sede/almacén. Tag 2: stock, stock mínimo, vencimiento opcional, indicador Disponible/Reponer/Agotado y sede del stock. La edición se abre desde la hoja de la mercancía («Editar producto»).
+- **Datos**: `M2Product` ampliado (`id`, `brand`, `priceWholesaleUsd`, `priceCustomUsd`, `status`, `branchId`, `ivaPercent`, `expiryDate`); reutiliza `createProductInSupabase`/`updateProductInSupabase` y los endpoints existentes de productos e imágenes. Migración nueva `0051_products_iva_expiry.sql` (`iva_percent`, `expiry_date`) **pendiente de aplicar**; los endpoints descartan esas columnas si no existen.
+- **Verificación 2026-12-15** (arnés Playwright temporal eliminado): fiado 18/18 PASS y editor 57/57 PASS a 320/390/430 px (pantalla completa, guardado POST con todos los campos, imagen subida, edición con PUT, indicadores, sin desbordes ni targets <28 px). `tsc`, lint, 51/51 tests y build OK.
+- **Pendiente**: aplicar 0051 en Supabase; commit/publicación en `frenyer/main` solo con orden explícita.
+
 
 
 

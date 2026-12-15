@@ -44,6 +44,15 @@ export interface M2Product {
   /** true si se vende por peso, volumen o longitud. */
   allowDecimal: boolean;
   barcode: string;
+  /** Identificador de la fila en la base (necesario para subir la foto). */
+  id?: string;
+  brand?: string;
+  priceWholesaleUsd?: number;
+  priceCustomUsd?: number;
+  status?: string;
+  branchId?: string;
+  ivaPercent?: number | null;
+  expiryDate?: string;
 }
 
 export interface M2Sale {
@@ -223,7 +232,18 @@ export function mapProduct(row: DbProduct): M2Product {
     stockBase,
     basePerUnit,
     allowDecimal: measureType !== 'UNIDAD',
-    barcode: pick(row.barcode)
+    barcode: pick(row.barcode),
+    id: pick(row.id),
+    brand: pick(row.brand),
+    priceWholesaleUsd: num(row.price_wholesale_usd),
+    priceCustomUsd: num(row.price_custom_usd),
+    status: pick(row.status, 'Activo'),
+    branchId: pick(row.branch_id),
+    ivaPercent:
+      (row as any).iva_percent === null || (row as any).iva_percent === undefined
+        ? null
+        : num((row as any).iva_percent),
+    expiryDate: pick((row as any).expiry_date)
   };
 }
 

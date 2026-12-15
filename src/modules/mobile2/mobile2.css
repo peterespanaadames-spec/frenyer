@@ -2138,6 +2138,163 @@ button.m2-stepper__value {
   }
 }
 
+/* --------------------------- Editor de producto --------------------------- */
+
+.m2-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--m2-bg);
+  color: var(--m2-ink);
+  font-family: var(--m2-font-body);
+}
+
+.m2-editor__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--m2-card);
+  border-bottom: 2px solid var(--m2-line);
+}
+
+.m2-editor__back {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+}
+
+.m2-editor__back:active {
+  transform: scale(0.96);
+}
+
+.m2-editor__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--m2-font);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m2-editor__sku {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--m2-muted);
+}
+
+.m2-editor__tabs {
+  flex: 0 0 auto;
+  padding: 10px 14px 0;
+  background: var(--m2-card);
+}
+
+.m2-editor__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 14px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.m2-editor__footer {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  background: var(--m2-card);
+  border-top: 2px solid var(--m2-line);
+}
+
+.m2-editor__photo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m2-editor__photo-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 190px;
+  overflow: hidden;
+  border: 2px dashed var(--m2-soft);
+  border-radius: var(--m2-radius-sm);
+  background: #fafafa;
+}
+
+.m2-editor__photo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.m2-editor__photo-empty {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--m2-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.m2-editor__photo-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.m2-editor__photo-actions .m2-btn {
+  min-height: 44px;
+}
+
+.m2-editor__availability {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+
+.m2-editor__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--m2-soft);
+}
+
+.m2-editor__hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* -------------------------------- Recibo ---------------------------------- */
 
 .m2-receipt {

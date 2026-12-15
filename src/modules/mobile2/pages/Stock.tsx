@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PackagePlus, Search } from 'lucide-react';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { loadProducts, roundMoney, type M2Product } from '../data';
+import { Mobile2ProductEditor } from './ProductEditor';
 import {
   M2Empty,
   M2Error,
@@ -30,26 +31,24 @@ export function Mobile2Stock() {
   const [selected, setSelected] = useState<M2Product | null>(null);
   const [stockDraft, setStockDraft] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  /** null = cerrado; 'new' = alta; un producto = edición. */
+  const [editorTarget, setEditorTarget] = useState<M2Product | 'new' | null>(null);
+
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    const result = await loadProducts();
+    if (result.ok) {
+      setProducts(result.data || []);
+      setError(null);
+    } else {
+      setError(result.error || 'No se pudo cargar la mercancía.');
+    }
+    setIsLoading(false);
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setIsLoading(true);
-      const result = await loadProducts();
-      if (!active) return;
-      if (result.ok) {
-        setProducts(result.data || []);
-        setError(null);
-      } else {
-        setError(result.error || 'No se pudo cargar la mercancía.');
-      }
-      setIsLoading(false);
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, []);
+    void reload();
+  }, [reload]);
 
   const totals = useMemo(() => {
     const units = products.reduce((sum, product) => sum + product.stock, 0);
@@ -130,6 +129,15 @@ export function Mobile2Stock() {
   return (
     <div className="m2-screen">
       <h1 className="m2-page-title">Mercancía</h1>
+
+      <button
+        type="button"
+        className="m2-btn m2-btn--primary m2-btn--block"
+        onClick={() => setEditorTarget('new')}
+      >
+        <PackagePlus size={19} strokeWidth={2.4} aria-hidden="true" />
+        Registrar producto
+      </button>
 
       <div className="m2-grid-2">
         <div className="m2-stat">
@@ -256,6 +264,18 @@ export function Mobile2Stock() {
 
           <button
             type="button"
+            className="m2-btn m2-btn--quiet m2-btn--block"
+            onClick={() => {
+              const target = selected;
+              setSelected(null);
+              setEditorTarget(target);
+            }}
+          >
+            Editar producto
+          </button>
+
+          <button
+            type="button"
             className="m2-btn m2-btn--primary m2-btn--block m2-btn--cta"
             onClick={saveStock}
             disabled={isSaving}
@@ -263,6 +283,15 @@ export function Mobile2Stock() {
             {isSaving ? 'Guardando…' : 'Guardar conteo'}
           </button>
         </M2Sheet>
+      ) : null}
+
+      {editorTarget ? (
+        <Mobile2ProductEditor
+          product={editorTarget === 'new' ? null : editorTarget}
+          products={products}
+          onClose={() => setEditorTarget(null)}
+          onSaved={reload}
+        />
       ) : null}
 
       <M2Toast message={message} />

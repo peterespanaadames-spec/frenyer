@@ -85,6 +85,10 @@ export interface DbProduct {
   image_url?: string;
   /** Destacado en tienda (migración 0039). */
   is_featured?: boolean;
+  /** Esquema de IVA del producto (migración 0051). */
+  iva_percent?: number | null;
+  /** Fecha de vencimiento opcional (migración 0051). */
+  expiry_date?: string | null;
   /** Precio anterior opcional; solo se muestra tachado si la base lo expone. */
   price_previous_usd?: number;
   price_before_usd?: number;
