@@ -8,7 +8,6 @@ import {
   CreditCard,
   Delete,
   Ellipsis,
-  Link2,
   Minus,
   Package,
   Plus,
@@ -59,7 +58,7 @@ import {
 /* -------------------------------- Tipos ---------------------------------- */
 
 type Screen = 'catalog' | 'quantity' | 'cart' | 'payments' | 'received' | 'done';
-type MethodKey = 'cash' | 'debit' | 'credit' | 'fiado' | 'advance' | 'link' | 'other';
+type MethodKey = 'cash' | 'fiado' | 'advance' | `acc:${string}`;
 type DiscountKind = 'percent' | 'amount';
 type DiscountTarget = 'cart' | string;
 
@@ -112,16 +111,6 @@ interface MethodInfo {
 }
 
 /* ------------------------------ Utilidades -------------------------------- */
-
-const PAY_METHODS: MethodInfo[] = [
-  { key: 'cash', label: 'Efectivo', icon: Banknote },
-  { key: 'debit', label: 'Débito', icon: CreditCard },
-  { key: 'credit', label: 'Crédito', icon: CreditCard },
-  { key: 'fiado', label: 'Fiado', icon: Receipt },
-  { key: 'advance', label: 'Saldo Cliente', icon: Wallet },
-  { key: 'link', label: 'Link de Pago', icon: Link2 },
-  { key: 'other', label: 'Otros', icon: Ellipsis }
-];
 
 const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
@@ -569,6 +558,24 @@ export function Mobile2Sell() {
     [advances, customer]
   );
 
+  /**
+   * Tarjetas del cobro: efectivo, una por cada cuenta bancaria registrada,
+   * fiado y saldo del cliente (este último solo si hay cliente).
+   */
+  const payMethods = useMemo<MethodInfo[]>(() => {
+    const list: MethodInfo[] = [
+      { key: 'cash', label: 'Efectivo', icon: Banknote },
+      ...accounts.map((account) => ({
+        key: `acc:${account.id}` as const,
+        label: account.name,
+        icon: CreditCard
+      })),
+      { key: 'fiado', label: 'Fiado', icon: Receipt }
+    ];
+    if (customer) list.push({ key: 'advance', label: 'Saldo Cliente', icon: Wallet });
+    return list;
+  }, [accounts, customer]);
+
   const selectCustomer = (next: M2Customer | null) => {
     setCustomer(next);
     setIsCustomerSheetOpen(false);
@@ -609,8 +616,6 @@ export function Mobile2Sell() {
       show('El pago ya está completo.');
       return;
     }
-    const method = PAY_METHODS.find((item) => item.key === key);
-    if (!method) return;
     if (key === 'advance') {
       if (!customer) {
         show('Incluye el cliente para usar su saldo.');
@@ -622,10 +627,10 @@ export function Mobile2Sell() {
       return;
     }
     setActiveMethod(key);
-    const account =
-      accounts.find((item) => item.id === receivedAccountId) ||
-      (key === 'cash' ? accounts[0] : null) ||
-      null;
+    const account = key.startsWith('acc:')
+      ? accounts.find((item) => `acc:${item.id}` === key) || null
+      : null;
+    setReceivedAccountId(account?.id || '');
     const currency: 'USD' | 'VES' = account ? account.currency : 'VES';
     setReceivedCurrency(currency);
     setReceivedText(formatInputAmount(currency === 'VES' ? remainingUsd * safeRate : remainingUsd));
@@ -655,6 +660,7 @@ export function Mobile2Sell() {
   const receivedMissing = roundMoney(
     receivedCurrency === 'VES' ? receivedMissingUsd * safeRate : receivedMissingUsd
   );
+  const receivedAccount = accounts.find((item) => item.id === receivedAccountId) || null;
 
   const pressKey = (key: string) => {
     if (key === 'back') {
@@ -676,31 +682,29 @@ export function Mobile2Sell() {
   };
 
   const currentMethod =
-    PAY_METHODS.find((item) => item.key === activeMethod) ||
-    (PAY_METHODS[0] as MethodInfo);
+    payMethods.find((item) => item.key === activeMethod) ||
+    (payMethods[0] as MethodInfo);
 
   const addPaymentAndContinue = () => {
     if (!(receivedUsd > 0)) {
       show('Escribe el valor recibido.');
       return;
     }
-    if (!receivedEnough) {
-      const missingUsd = roundMoney(remainingUsd - receivedUsd);
-      const missing =
-        receivedCurrency === 'VES' ? roundMoney(missingUsd * safeRate) : missingUsd;
-      show(`Falta por cobrar ${formatMoney(missing, receivedCurrency)}.`);
+
+    // Se acepta un pago parcial: se suma a los anteriores hasta cubrir el total.
+    const appliedUsd = roundMoney(Math.min(receivedUsd, remainingUsd));
+    if (!(appliedUsd > 0)) {
+      show('El cobro ya está completo.');
       return;
     }
-
-    const appliedUsd = roundMoney(Math.min(receivedUsd, remainingUsd));
-    const account = accounts.find((item) => item.id === receivedAccountId) || null;
     const draft: SalePaymentDraft = {
       id: `pay-${Date.now()}`,
       method: currentMethod.label,
       amountUsd: appliedUsd,
       currency: receivedCurrency,
-      bankAccountId: account?.id || null,
-      affectsTreasury: currentMethod.key === 'cash'
+      bankAccountId: receivedAccount?.id || null,
+      // Todo cobro que pasa por aquí entra a caja o a la cuenta elegida.
+      affectsTreasury: true
     };
 
     if (appliedUsd + 0.004 >= remainingUsd) {
@@ -709,6 +713,7 @@ export function Mobile2Sell() {
     }
 
     setPayments((prev) => [...prev, draft]);
+    setActiveMethod('cash');
     setScreen('payments');
     show(`Pago agregado. Falta ${formatUsd(roundMoney(remainingUsd - appliedUsd))}.`);
   };
@@ -1469,7 +1474,7 @@ export function Mobile2Sell() {
           ) : null}
 
           <div className="m2-methodgrid" role="group" aria-label="Formas de pago">
-            {PAY_METHODS.map((method) => {
+            {payMethods.map((method) => {
               const Icon = method.icon;
               const active =
                 method.key === 'fiado' ? creditMode : !creditMode && activeMethod === method.key;
@@ -1588,37 +1593,14 @@ export function Mobile2Sell() {
               </button>
             </div>
 
-            {currentMethod.key !== 'advance' && accounts.length > 0 ? (
-              <div className="m2-received__accounts">
-                <span className="m2-field__label">
-                  {currentMethod.key === 'cash' ? '¿Dónde entra el dinero?' : 'Cuenta asociada'}
-                </span>
-                <div className="m2-chips">
-                  {currentMethod.key === 'cash' ? (
-                    <button
-                      type="button"
-                      className={`m2-chip${receivedAccountId === '' ? ' is-active' : ''}`}
-                      onClick={() => setReceivedAccountId('')}
-                    >
-                      Caja
-                    </button>
-                  ) : null}
-                  {accounts.map((account) => (
-                    <button
-                      key={account.id}
-                      type="button"
-                      className={`m2-chip${receivedAccountId === account.id ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setReceivedAccountId(account.id);
-                        switchReceivedCurrency(account.currency);
-                      }}
-                    >
-                      {account.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            <div className="m2-received__accounts">
+              <span className="m2-field__label">Entra en</span>
+              <p className="m2-received__account">
+                {receivedAccount
+                  ? `${receivedAccount.name} · ${receivedAccount.currency}`
+                  : 'Caja'}
+              </p>
+            </div>
 
             <p className={`m2-received__change${receivedEnough ? '' : ' is-short'}`}>
               {receivedEnough
@@ -1652,7 +1634,9 @@ export function Mobile2Sell() {
           >
             {isSubmitting
               ? 'Guardando…'
-              : `Finalizar ${formatMoney(receivedValue, receivedCurrency)}`}
+              : receivedEnough
+                ? `Finalizar ${formatMoney(receivedValue, receivedCurrency)}`
+                : `Agregar pago ${formatMoney(receivedValue, receivedCurrency)}`}
           </button>
         </>
       ) : null}
@@ -1694,7 +1678,7 @@ export function Mobile2Sell() {
           </button>
           <button
             type="button"
-            className="m2-btn m2-btn--green m2-btn--block m2-btn--cta"
+            className="m2-btn m2-btn--green m2-btn--block"
             onClick={resetSale}
           >
             Realizar nueva venta

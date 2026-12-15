@@ -297,6 +297,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Alcance**: tablets (768×1024, 1024×768) y escritorio siguen yendo al panel. `resolveMobileLanding` no cambió.
 - **Verificación 2026-12-14** (arnés temporal eliminado, iframes reales): 844×390 y 932×430 se quedan en Móvil 2 («VENTA MOVIL 2»); 768×1024, 1024×768 y 1200×800 siguen mostrando el panel. `tsc`, lint, 40/40 tests y build limpios.
 
+## Estado (2026-12-14, tarjetas de cobro reales y pagos fraccionados en Móvil 2)
+- **Tarjetas del cobro** (`Sell.tsx`, `payMethods`): Efectivo, una por cada cuenta bancaria activa (Banesco, Zelle…), Fiado y Saldo Cliente (este solo si hay cliente). Se eliminaron Débito, Crédito, Link de Pago y Otros; la tarjeta «Fiado» sustituye al interruptor «Venta a crédito».
+- **Cuenta automática**: elegir la tarjeta de un banco fija esa cuenta como destino; Valor recibido solo muestra «Entra en {cuenta} · {moneda}» (o «Caja»). El pago se registra con `bankAccountId` y `affectsTreasury: true`, así el movimiento de tesorería va a la cuenta elegida.
+- **Pagos fraccionados**: Valor recibido acepta un pago parcial (`Agregar pago X`), lo suma a `payments` y vuelve a Pagos con «Falta» actualizado; el último pago dice «Finalizar X» y cierra la venta. Se probaron 3 métodos seguidos ($1.00 + $0.50 + $0.75 = $2.25).
+- **Hecho**: los tres botones y el enlace de WhatsApp usan la misma letra (16 px, Varela Round); «Recibo» sigue amarillo y «Ir al menú principal» negro.
+- **Verificación 2026-12-14** (arnés temporal eliminado, API simulada): a 320/390 sin desbordes ni objetivos < 28 px; sin cliente no aparece Saldo Cliente y con María sí; los tres pagos parciales suman el total.
+
 ## Estado (2026-12-12, cabecera del panel administrativo)
 - El grupo de acciones de `.topbar` (tasa BCV, «Tienda Online», selector de organización y «Salir») se alinea a la derecha con `marginLeft: 'auto'`. En escritorio el botón hamburguesa está oculto y, con `justify-content: space-between`, el grupo quedaba a la izquierda.
 - «Salir» deja de ser un círculo con icono: píldora roja del sistema (`--danger` #DC2626, hover #B91C1C), texto blanco, icono `LogOut` + «Salir», alto 34 px.

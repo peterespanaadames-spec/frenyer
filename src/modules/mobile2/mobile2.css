@@ -1724,7 +1724,7 @@ button.m2-stepper__value {
 
 .m2-paytools {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -1854,14 +1854,11 @@ button.m2-stepper__value {
   width: 100%;
 }
 
-.m2-received__accounts .m2-chips {
-  justify-content: center;
-}
-
-.m2-received__accounts .m2-chip {
-  min-height: 36px;
-  padding: 0 11px;
-  font-size: 12px;
+.m2-received__account {
+  font-family: var(--m2-font);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
 }
 
 .m2-received__change {
@@ -1935,7 +1932,8 @@ button.m2-stepper__value {
   border-radius: 999px;
   background: #f0fdf4;
   color: #15803d;
-  font-size: 15px;
+  font-family: var(--m2-font-body);
+  font-size: 16px;
   font-weight: 700;
   text-decoration: none;
 }
