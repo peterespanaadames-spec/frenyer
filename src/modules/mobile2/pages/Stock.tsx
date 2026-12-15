@@ -276,7 +276,7 @@ export function Mobile2Stock() {
 
           <button
             type="button"
-            className="m2-btn m2-btn--quiet m2-btn--block"
+            className="m2-btn m2-btn--yellow m2-btn--block"
             onClick={() => {
               const target = selected;
               setSelected(null);

@@ -2315,11 +2315,14 @@ button.m2-stepper__value {
 
 .m2-editor__photo-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .m2-editor__photo-actions .m2-btn {
   min-height: 44px;
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 
 .m2-editor__availability {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, Package, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, ImagePlus, Package, Trash2 } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { inferMeasureType } from '../../../lib/inventory/measure';
 import {
@@ -107,6 +107,7 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
   const [isSaving, setIsSaving] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const captureInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -194,6 +195,7 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
     setImagePreview(null);
     setImageUrl(null);
     if (imageInputRef.current) imageInputRef.current.value = '';
+    if (captureInputRef.current) captureInputRef.current.value = '';
   };
 
   const handleSave = async () => {
@@ -319,8 +321,17 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
                   onClick={() => imageInputRef.current?.click()}
                   disabled={isImageProcessing}
                 >
+                  <ImagePlus size={17} strokeWidth={2.4} aria-hidden="true" />
+                  {previewSrc ? 'Cambiar foto' : 'Cargar foto'}
+                </button>
+                <button
+                  type="button"
+                  className="m2-btn m2-btn--quiet"
+                  onClick={() => captureInputRef.current?.click()}
+                  disabled={isImageProcessing}
+                >
                   <Camera size={17} strokeWidth={2.4} aria-hidden="true" />
-                  {isImageProcessing ? 'Optimizando…' : previewSrc ? 'Cambiar foto' : 'Cargar foto'}
+                  {isImageProcessing ? 'Optimizando…' : 'Tomar foto'}
                 </button>
                 {previewSrc ? (
                   <button type="button" className="m2-btn m2-btn--quiet" onClick={removeImage} aria-label="Quitar foto">
@@ -333,6 +344,14 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
                 ref={imageInputRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                onChange={handleImageChange}
+                hidden
+              />
+              <input
+                ref={captureInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
                 onChange={handleImageChange}
                 hidden
               />
@@ -464,18 +483,6 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
                   </select>
                 </label>
               </div>
-
-              <label className="m2-field">
-                <span className="m2-field__label">Sede o almacén</span>
-                <select className="m2-select" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-                  <option value="">Sin sede asignada</option>
-                  {branches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
           </>
         ) : (

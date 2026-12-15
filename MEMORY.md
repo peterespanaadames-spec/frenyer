@@ -349,6 +349,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés temporal eliminado): motor con cámara sintética EAN-13 17/17 PASS y pantallas 21/21 PASS a 320/390/430 px (Vender agrega, Mercancía busca, editor llena código, búsqueda web recibe código, sin desbordes). 60/60 tests, lint, tsc y build OK. Falta la prueba en teléfono real con cámara.
 - **Pendiente**: seriales/lotes (otra etapa); commit/publicación solo con orden explícita.
 
+## Estado (2026-12-15, ajustes del editor de mercancía en Móvil 2)
+- En la hoja que abre un producto, **«Editar producto»** ahora es amarillo (`m2-btn--yellow`).
+- El editor permite **cambiar foto** (galería) y **tomar foto**: un segundo input con `capture="environment"` abre la cámara trasera y pasa por la misma compresión a **WebP de hasta 800 px** antes de subir a `/api/product-images`.
+- **Sede o almacén** se quitó de la pestaña Producto: solo queda en la pestaña Stock. El valor se conserva al guardar.
+- **Verificación 2026-12-15** (arnés temporal eliminado, 27/27 PASS) a 320/390/430 px: botón amarillo `rgb(242,239,63)`, sede solo en Stock, dos entradas de foto con `capture=environment`, vista previa optimizada y subida `image/webp`, sin desbordes. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
