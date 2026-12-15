@@ -760,6 +760,60 @@
   pointer-events: none;
 }
 
+/* Botón de cámara dentro de una búsqueda */
+.m2-search--scan .m2-input {
+  padding-right: 58px;
+}
+
+.m2-search__scan {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--m2-line);
+  border-radius: 10px;
+  background: var(--m2-card);
+  color: var(--m2-ink);
+}
+
+.m2-search__scan:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
+/* Campo con botón de escaneo al lado (código de barras) */
+.m2-scan-field {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.m2-scan-field .m2-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.m2-scan-field__btn {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+}
+
+.m2-scan-field__btn:active {
+  transform: scale(0.96);
+}
+
 /* -------------------------------- Lists ---------------------------------- */
 
 .m2-list {

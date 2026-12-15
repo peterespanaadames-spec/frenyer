@@ -21,6 +21,7 @@ import {
 } from '../../../lib/supabase/db';
 import type { M2Product } from '../data';
 import { M2Toast, formatBs, formatUsd, useToast } from '../ui';
+import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 
 type EditorTab = 'product' | 'stock';
 
@@ -104,6 +105,7 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
   const [pendingImage, setPendingImage] = useState<CompressedProductImage | null>(null);
   const [isImageProcessing, setIsImageProcessing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -344,13 +346,24 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
 
               <label className="m2-field">
                 <span className="m2-field__label">Código de barras</span>
-                <input
-                  className="m2-input"
-                  inputMode="numeric"
-                  value={barcode}
-                  onChange={(e) => setBarcode(e.target.value)}
-                  placeholder="Ej. 7591234567890"
-                />
+                <div className="m2-scan-field">
+                  <input
+                    className="m2-input"
+                    inputMode="numeric"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                    placeholder="Ej. 7591234567890"
+                  />
+                  <button
+                    type="button"
+                    className="m2-scan-field__btn"
+                    onClick={() => setIsScannerOpen(true)}
+                    aria-label="Escanear código"
+                    title="Escanear código"
+                  >
+                    <Camera size={20} strokeWidth={2.2} />
+                  </button>
+                </div>
               </label>
 
               <div className="m2-grid-2">
@@ -545,6 +558,14 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
           {isSaving ? 'Guardando…' : isEditing ? 'Actualizar producto' : 'Guardar producto'}
         </button>
       </footer>
+
+      <BarcodeScanner
+        open={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onDetected={(code) => setBarcode(code.value)}
+        title="Escanear código de barras"
+        variant="m2"
+      />
 
       <M2Toast message={message} />
     </div>

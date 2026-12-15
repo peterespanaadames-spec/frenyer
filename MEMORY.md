@@ -341,6 +341,14 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés Playwright temporal eliminado): fiado 18/18 PASS y editor 57/57 PASS a 320/390/430 px (pantalla completa, guardado POST con todos los campos, imagen subida, edición con PUT, indicadores, sin desbordes ni targets <28 px). `tsc`, lint, 51/51 tests y build OK.
 - **Pendiente**: aplicar 0051 en Supabase; commit/publicación en `frenyer/main` solo con orden explícita.
 
+## Estado (2026-12-15, lector de códigos con cámara)
+- **Dependencia aprobada**: `zxing-wasm` (WASM de 959 KB / 419 KB gzip) cargado solo al escanear; `BarcodeDetector` nativo primero y zxing como respaldo universal (iPhone/Safari). El `.wasm` se sirve desde el propio dominio con `?url` de Vite.
+- **Motor (`src/lib/barcode/`)**: `codeMatching.ts` (normaliza, variantes UPC-A↔EAN-13, coincidencia exacta), `scanner.ts` (ROI central de ancho completo × 56 % de alto, máximo 1280 px, formato 1D/2D, sin lanzar errores) y `camera.ts` (1920→1280→640 con descenso, enfoque continuo, zoom/linterna solo si el equipo los soporta, mensajes en español).
+- **UI (`src/components/scanner/BarcodeScanner.tsx` + `scanner.css`)**: pantalla completa, marco con línea animada, cambio de cámara, zoom, linterna, sonido/vibración/destello, modo continuo opcional y entrada manual siempre disponible. Variante `web` (acento violeta) y `m2` (amarillo Móvil 2).
+- **Integraciones**: POS web (`Sales.tsx`, agrega al carrito por código), Vender Móvil 2 (agrega o abre cantidad), Inventario web (búsqueda y campo código de barras), Mercancía Móvil 2 (búsqueda ya incluye barcode) y editor de producto (campo código de barras). `MobileSearchBar` acepta `onScan`.
+- **Verificación 2026-12-15** (arnés temporal eliminado): motor con cámara sintética EAN-13 17/17 PASS y pantallas 21/21 PASS a 320/390/430 px (Vender agrega, Mercancía busca, editor llena código, búsqueda web recibe código, sin desbordes). 60/60 tests, lint, tsc y build OK. Falta la prueba en teléfono real con cámara.
+- **Pendiente**: seriales/lotes (otra etapa); commit/publicación solo con orden explícita.
+
 
 
 

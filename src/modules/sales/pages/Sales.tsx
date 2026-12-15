@@ -44,6 +44,9 @@ import {
   deleteParkedInvoiceFromSupabase
 } from '../../../lib/supabase/db';
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
+import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
+import { codeMatches } from '../../../lib/barcode/codeMatching';
+import type { DetectedCode } from '../../../lib/barcode/scanner';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { getPrintSettings } from '../../../lib/printSettings';
@@ -136,6 +139,7 @@ interface PosProduct {
   measureType?: MeasureType;
   image?: string;
   unit?: string;
+  barcode?: string;
 }
 
 interface ParkedInvoice {
@@ -229,6 +233,7 @@ export function Sales() {
   const [catalog, setCatalog] = useState<PosProduct[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('Todas');
   const [activeRate, setActiveRate] = useState(() => getActiveExchangeRate());
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' } | null>(null);
@@ -643,7 +648,8 @@ export function Sales() {
             ? inferMeasureType(p.unit)
             : normalizeMeasureType(p.measure_type),
         image: p.image_url,
-        unit: p.unit || 'Unidad'
+        unit: p.unit || 'Unidad',
+        barcode: p.barcode || ''
       })));
 
     setCustomers((dbCusts || []).map(c => ({
@@ -804,6 +810,25 @@ export function Sales() {
         }
       ];
     });
+  };
+
+  /** Lectura del escáner: agrega el producto o deja el código en la búsqueda. */
+  const handleScannedCode = (code: DetectedCode) => {
+    const matches = catalog.filter((product) =>
+      codeMatches(code.value, [product.barcode, product.sku])
+    );
+    if (matches.length === 1) {
+      addToCart(matches[0]);
+      showToast(`Producto escaneado: ${matches[0].name}.`);
+      return;
+    }
+    setSearchTerm(code.value);
+    showToast(
+      matches.length > 1
+        ? `${matches.length} productos coinciden con el código.`
+        : 'Código no registrado. Búscalo por nombre o regístralo en Inventario.',
+      'info'
+    );
   };
 
   const updateQuantity = (sku: string, delta: number) => {
@@ -2127,6 +2152,7 @@ export function Sales() {
                   value={searchTerm}
                   onChange={setSearchTerm}
                   placeholder="Buscar producto por SKU, Nombre o escanear Código de Barras..."
+                  onScan={() => setIsScannerOpen(true)}
                 />
               </div>
 
@@ -5272,6 +5298,14 @@ export function Sales() {
           </div>
         </div>
       )}
+
+      <BarcodeScanner
+        open={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onDetected={handleScannedCode}
+        title="Escanear producto"
+        hint="Apunta al código de barras del producto."
+      />
 
     </div>
   );

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus, Search } from 'lucide-react';
+import { Camera, PackagePlus, Search } from 'lucide-react';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { loadProducts, roundMoney, type M2Product } from '../data';
 import { Mobile2ProductEditor } from './ProductEditor';
+import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 import {
   M2Empty,
   M2Error,
@@ -33,6 +34,7 @@ export function Mobile2Stock() {
   const [isSaving, setIsSaving] = useState(false);
   /** null = cerrado; 'new' = alta; un producto = edición. */
   const [editorTarget, setEditorTarget] = useState<M2Product | 'new' | null>(null);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   const reload = useCallback(async () => {
     setIsLoading(true);
@@ -70,6 +72,7 @@ export function Mobile2Stock() {
         return (
           product.name.toLowerCase().includes(term) ||
           product.sku.toLowerCase().includes(term) ||
+          product.barcode.toLowerCase().includes(term) ||
           product.category.toLowerCase().includes(term)
         );
       })
@@ -152,7 +155,7 @@ export function Mobile2Stock() {
         </div>
       </div>
 
-      <div className="m2-search">
+      <div className="m2-search m2-search--scan">
         <span className="m2-search__icon" aria-hidden="true">
           <Search size={20} />
         </span>
@@ -164,6 +167,15 @@ export function Mobile2Stock() {
           placeholder="Buscar mercancía"
           aria-label="Buscar mercancía"
         />
+        <button
+          type="button"
+          className="m2-search__scan"
+          onClick={() => setIsScannerOpen(true)}
+          aria-label="Escanear código"
+          title="Escanear código"
+        >
+          <Camera size={20} />
+        </button>
       </div>
 
       <div className="m2-tabs">
@@ -293,6 +305,14 @@ export function Mobile2Stock() {
           onSaved={reload}
         />
       ) : null}
+
+      <BarcodeScanner
+        open={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onDetected={(code) => setSearch(code.value)}
+        title="Buscar por código"
+        variant="m2"
+      />
 
       <M2Toast message={message} />
     </div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Banknote,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -54,6 +55,9 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
+import { codeMatches } from '../../../lib/barcode/codeMatching';
+import type { DetectedCode } from '../../../lib/barcode/scanner';
 
 /* -------------------------------- Tipos ---------------------------------- */
 
@@ -238,6 +242,7 @@ export function Mobile2Sell() {
 
   const [screen, setScreen] = useState<Screen>('catalog');
   const [search, setSearch] = useState('');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState('ALL');
   const [multiplier, setMultiplier] = useState(1);
 
@@ -456,6 +461,23 @@ export function Mobile2Sell() {
       return;
     }
     setCart((prev) => [...prev, makeLine(product, quantity)]);
+  };
+
+  /** Lectura del escáner: agrega el producto o deja el código en la búsqueda. */
+  const handleScannedCode = (code: DetectedCode) => {
+    const matches = products.filter((product) =>
+      codeMatches(code.value, [product.barcode, product.sku])
+    );
+    if (matches.length === 1) {
+      pickProduct(matches[0]);
+      return;
+    }
+    setSearch(code.value);
+    show(
+      matches.length > 1
+        ? `${matches.length} productos coinciden con el código.`
+        : 'Código no registrado.'
+    );
   };
 
   const confirmQuantity = () => {
@@ -1182,7 +1204,7 @@ export function Mobile2Sell() {
           <SellHead title="Vender" onBack={() => navigate('/movil2')} />
 
           <div className="m2-sell-tools">
-            <div className="m2-search">
+            <div className="m2-search m2-search--scan">
               <span className="m2-search__icon" aria-hidden="true">
                 <Search size={20} />
               </span>
@@ -1194,6 +1216,15 @@ export function Mobile2Sell() {
                 placeholder="Buscar producto o código"
                 aria-label="Buscar producto"
               />
+              <button
+                type="button"
+                className="m2-search__scan"
+                onClick={() => setIsScannerOpen(true)}
+                aria-label="Escanear código"
+                title="Escanear código"
+              >
+                <Camera size={20} />
+              </button>
             </div>
             <button
               type="button"
@@ -2157,6 +2188,15 @@ export function Mobile2Sell() {
           </button>
         </M2Sheet>
       ) : null}
+
+      <BarcodeScanner
+        open={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onDetected={handleScannedCode}
+        title="Escanear producto"
+        variant="m2"
+        hint="Apunta al código de barras del producto."
+      />
 
       <M2Toast message={message} />
     </div>

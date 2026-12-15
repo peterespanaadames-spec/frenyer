@@ -33,6 +33,9 @@ import { MobileLoadingState } from '../../../components/mobile/MobileLoadingStat
 import { ConfirmationDialog } from '../../../components/mobile/ConfirmationDialog';
 import { MobileFormSection } from '../../../components/mobile/MobileForm';
 import { Button } from '../../../components/ui/Button';
+import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
+import { codeMatches } from '../../../lib/barcode/codeMatching';
+import type { DetectedCode } from '../../../lib/barcode/scanner';
 import { Badge } from '../../../components/ui/Badge';
 import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/currency';
 import { isDecimalUnit, roundQuantity3, parseQuantity3Input } from '../../../lib/inventory/units';
@@ -96,6 +99,8 @@ export function Inventory() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  /** Qué campo llenará la próxima lectura del escáner. */
+  const [scannerTarget, setScannerTarget] = useState<'search' | 'barcode' | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [activeExchangeRate, setActiveExchangeRateState] = useState(() => getActiveExchangeRate());
 
@@ -453,6 +458,21 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
   const showToast = (message: string, type: 'success' | 'info' = 'success') => {
     setToast({ type, message });
     setTimeout(() => setToast(null), 3000);
+  };
+
+  /** Lectura del escáner: llena el código de barras del formulario o la búsqueda. */
+  const handleScannedCode = (code: DetectedCode) => {
+    if (scannerTarget === 'barcode') {
+      setNewBarcode(code.value);
+      return;
+    }
+    setSearchTerm(code.value);
+    const match = products.find((product) =>
+      codeMatches(code.value, [product.barcode, product.sku])
+    );
+    if (!match) {
+      showToast('Código no registrado. Puedes crear el producto con ese código.', 'info');
+    }
   };
 
   // 1. Dynamic Statistics
@@ -1041,6 +1061,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
               value={searchTerm}
               onChange={setSearchTerm}
               placeholder="Buscar SKU, nombre, código o ubicación..."
+              onScan={() => setScannerTarget('search')}
             />
           </div>
 
@@ -1592,6 +1613,14 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                     onChange={(e) => setNewBarcode(e.target.value)}
                     placeholder="Código de barras"
                   />
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ marginTop: 6, height: 30, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    onClick={() => setScannerTarget('barcode')}
+                  >
+                    Escanear código
+                  </button>
                 </div>
 
                 <div className="field">
@@ -2633,6 +2662,14 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
         danger
         onConfirm={() => deleteSku && handleDeleteProduct(deleteSku)}
         onCancel={() => { setIsDeleteOpen(false); setDeleteSku(null); }}
+      />
+
+      <BarcodeScanner
+        open={scannerTarget !== null}
+        onClose={() => setScannerTarget(null)}
+        onDetected={handleScannedCode}
+        title={scannerTarget === 'barcode' ? 'Escanear código de barras' : 'Buscar por código'}
+        hint="Apunta al código de barras del producto."
       />
 
     </div>
