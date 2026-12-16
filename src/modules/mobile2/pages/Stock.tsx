@@ -53,10 +53,13 @@ export function Mobile2Stock() {
   }, [reload]);
 
   const totals = useMemo(() => {
-    const units = products.reduce((sum, product) => sum + product.stock, 0);
+    // Valor del inventario a costo: existencia × costo unitario de cada producto.
+    const costValue = Math.round(
+      products.reduce((sum, product) => sum + product.stock * product.costUsd, 0) * 100
+    ) / 100;
     const low = products.filter((product) => product.stock > 0 && product.stock <= product.minStock).length;
     const out = products.filter((product) => product.stock <= 0).length;
-    return { units, low, out };
+    return { costValue, low, out };
   }, [products]);
 
   const visible = useMemo(() => {
@@ -144,8 +147,8 @@ export function Mobile2Stock() {
 
       <div className="m2-grid-2">
         <div className="m2-stat">
-          <span className="m2-stat__label">En depósito</span>
-          <span className="m2-stat__value">{formatQty(totals.units)}</span>
+          <span className="m2-stat__label">Valoración Total (Costo)</span>
+          <span className="m2-stat__value">{formatUsd(totals.costValue)}</span>
           <span className="m2-stat__hint">{products.length} productos</span>
         </div>
         <div className="m2-stat">

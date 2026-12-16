@@ -386,6 +386,11 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 42/42 PASS) a 320/390/430 px: totales, estados, cuatro periodos, descarga CSV filtrada por proveedor, detalle con historial, pago con banco y referencia, recibo con impresión/WhatsApp, registro de factura y aviso al volver, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, valoración de mercancía en Móvil 2)
+- La tarjeta «En depósito» de Mercancía se reemplazó por **«Valoración Total (Costo)»**: suma `stock × costo` de cada producto y muestra el monto en dólares con el conteo de productos como texto secundario. La tarjeta «Por reponer» no cambió.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 18/18 PASS) a 320/390/430 px: etiqueta nueva, monto correcto ($25.00 con 10×1.5 + 2.5×4), sin «En depósito», dos tarjetas por fila y sin desbordes. tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
