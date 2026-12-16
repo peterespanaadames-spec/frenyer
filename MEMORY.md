@@ -377,6 +377,15 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado): 12/12 PASS de rotación (390×844, 844×390, 932×430, 768×1024, 1200×800 y girado sin versión) y 33/33 PASS del desglose a 320/390/430 px (mes, día, año, exclusión del año pasado, retornos y sin desbordes). tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, cuentas por pagar completa en Móvil 2)
+- El acceso «Cuentas por cobrar» del hub se llama **«Fiaos»** (título de su pantalla incluido).
+- **Módulo CxP (`pages/accounts/PayablesScreens.tsx`)**: lista con total por pagar, filtros Pendientes/Pagadas/Todas, botón **Registrar factura**, y **reporte descargable en CSV** con periodo Hoy/Semanal/Mensual/Anual y filtro por proveedor o todos.
+- **Registrar factura**: proveedor registrado o nuevo, N.º de factura, concepto, total USD, emisión, vencimiento y abono inicial opcional con cuenta bancaria; usa `POST /api/accounts-payable` (el servidor descuenta el abono y registra el egreso).
+- **Detalle individual** (`/movil2/cuentas/pagar/:payableId`): total, pagado, saldo, estado, datos del proveedor e historial de pagos. **Pagar cuenta** descuenta de la cuenta bancaria elegida (`POST /api/accounts-payable/:id/payments`) y abre el **recibo** existente con impresión (incluye QR), WhatsApp y enlace público.
+- **Datos**: `M2Payable` ampliado, `M2PayablePayment`, `M2Supplier`, `loadSuppliers`, `payPayable` y `createPayable`.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 42/42 PASS) a 320/390/430 px: totales, estados, cuatro periodos, descarga CSV filtrada por proveedor, detalle con historial, pago con banco y referencia, recibo con impresión/WhatsApp, registro de factura y aviso al volver, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

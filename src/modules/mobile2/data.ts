@@ -927,16 +927,36 @@ export async function sendExpenseToPayable(
 
 /* -------------------------- Cuentas por pagar ------------------------------ */
 
+export interface M2PayablePayment {
+  id: string;
+  amountUsd: number;
+  amountVes: number;
+  exchangeRate: number;
+  method: string;
+  reference: string;
+  date: string;
+  bankAccountId: string;
+}
+
 export interface M2Payable {
   id: string;
+  supplierId: string;
   supplierName: string;
+  supplierDoc: string;
+  supplierPhone: string;
+  supplierEmail: string;
   docNumber: string;
   concept: string;
+  origin: string;
   totalUsd: number;
+  paidUsd: number;
   balanceUsd: number;
   status: string;
   dueDate: string;
+  issueDate: string;
   createdAt: string;
+  description: string;
+  payments: M2PayablePayment[];
 }
 
 /** Compromisos por pagar del inquilino activo. */
@@ -948,19 +968,172 @@ export async function loadPayables(): Promise<Result<M2Payable[]>> {
     ok: true,
     data: rows.map((p: any) => {
       const total = num(p.total_usd ?? p.totalUsd);
-      const balance = num(p.balance_usd ?? p.balanceUsd ?? total);
+      const payments: M2PayablePayment[] = (Array.isArray(p.payable_payments) ? p.payable_payments : []).map(
+        (payment: any) => ({
+          id: pick(payment.id),
+          amountUsd: num(payment.amount_usd),
+          amountVes: num(payment.amount_ves),
+          exchangeRate: num(payment.exchange_rate),
+          method: pick(payment.payment_method, 'Abono'),
+          reference: pick(payment.reference),
+          date: pick(payment.payment_date),
+          bankAccountId: pick(payment.bank_account_id)
+        })
+      );
+      const paidFromHistory = roundMoney(payments.reduce((sum, payment) => sum + payment.amountUsd, 0));
+      const balance = num(p.balance_usd ?? p.balanceUsd ?? Math.max(0, total - paidFromHistory));
+      const supplier = p.suppliers || {};
       return {
         id: pick(p.id),
-        supplierName: pick(p.supplier_name ?? p.suppliers?.name ?? p.supplierName, 'Proveedor'),
-        docNumber: pick(p.doc_number ?? p.docNumber),
+        supplierId: pick(p.supplier_id ?? supplier.id),
+        supplierName: pick(p.supplier_name ?? supplier.name ?? p.supplierName, 'Proveedor'),
+        supplierDoc: pick(p.supplier_doc ?? supplier.doc_number),
+        supplierPhone: pick(p.supplier_phone ?? supplier.phone),
+        supplierEmail: pick(p.supplier_email ?? supplier.email),
+        docNumber: pick(p.doc_number ?? p.docNumber, 'FACT'),
         concept: pick(p.concept, 'Compromiso'),
+        origin: pick(p.origin, 'Compra Interna'),
         totalUsd: total,
+        paidUsd: Math.max(0, roundMoney(total - balance)),
         balanceUsd: balance,
         status: pick(p.status, 'PENDIENTE'),
         dueDate: pick(p.due_date ?? p.dueDate),
-        createdAt: pick(p.created_at ?? p.createdAt)
+        issueDate: pick(p.issue_date ?? (p.created_at ? String(p.created_at).slice(0, 10) : '')),
+        createdAt: pick(p.created_at ?? p.createdAt),
+        description: pick(p.description),
+        payments
       };
     })
+  };
+}
+
+export interface PayablePaymentInput {
+  amountUsd: number;
+  amountVes: number;
+  exchangeRate: number;
+  bankAccountId?: string;
+  paymentMethod: string;
+  reference: string;
+}
+
+/** Abona a una cuenta por pagar; el servidor descuenta la cuenta bancaria. */
+export async function payPayable(
+  payableId: string,
+  input: PayablePaymentInput
+): Promise<Result<{ receipt: any; receiptWarning: string | null }>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/accounts-payable/${encodeURIComponent(payableId)}/payments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount_usd: roundMoney(input.amountUsd),
+          amount_ves: roundMoney(input.amountVes),
+          exchange_rate: input.exchangeRate,
+          bank_account_id: input.bankAccountId || null,
+          payment_method: input.paymentMethod,
+          reference: input.reference
+        })
+      }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return { ok: false, error: json?.error || 'No se pudo registrar el pago.' };
+    }
+    return {
+      ok: true,
+      data: { receipt: json?.receipt || null, receiptWarning: json?.receiptWarning || null }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo registrar el pago.' };
+  }
+}
+
+export interface NewPayableInput {
+  supplierId?: string;
+  supplierName: string;
+  supplierDoc?: string;
+  supplierPhone?: string;
+  supplierEmail?: string;
+  docNumber: string;
+  concept: string;
+  totalUsd: number;
+  issueDate: string;
+  dueDate: string;
+  initialUsd?: number;
+  bankAccountId?: string;
+  initialPaymentMethod?: string;
+  initialReference?: string;
+}
+
+/** Registra una factura de proveedor como cuenta por pagar. */
+export async function createPayable(
+  input: NewPayableInput,
+  exchangeRate: number
+): Promise<Result<string>> {
+  try {
+    const res = await authenticatedFetch('/api/accounts-payable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        supplier_id: input.supplierId || null,
+        supplier_name: input.supplierName,
+        supplier_doc: input.supplierDoc || '',
+        supplier_phone: input.supplierPhone || '',
+        supplier_email: input.supplierEmail || '',
+        create_new_supplier: !input.supplierId,
+        doc_number: input.docNumber,
+        concept: input.concept,
+        origin: 'Compra Interna',
+        total_usd: roundMoney(input.totalUsd),
+        initial_usd: roundMoney(input.initialUsd || 0),
+        exchange_rate: exchangeRate,
+        issue_date: input.issueDate || new Date().toISOString().slice(0, 10),
+        due_date: input.dueDate || null,
+        bank_account_id: input.bankAccountId || null,
+        initial_payment_method: input.initialPaymentMethod || 'Abono inicial',
+        initial_reference: input.initialReference || 'ABONO-INICIAL',
+        description: 'Registrado desde Móvil 2'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return { ok: false, error: json?.error || 'No se pudo registrar la factura.' };
+    }
+    return { ok: true, data: String(json?.data?.id || '') };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo registrar la factura.' };
+  }
+}
+
+/* -------------------------------- Proveedores ------------------------------ */
+
+export interface M2Supplier {
+  id: string;
+  name: string;
+  docNumber: string;
+  phone: string;
+  email: string;
+  contactPerson: string;
+}
+
+export async function loadSuppliers(): Promise<Result<M2Supplier[]>> {
+  const result = await readJson('/api/suppliers');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows
+      .map((s: any) => ({
+        id: pick(s.id),
+        name: pick(s.name, 'Proveedor'),
+        docNumber: pick(s.doc_number),
+        phone: pick(s.phone),
+        email: pick(s.email),
+        contactPerson: pick(s.contact_person)
+      }))
+      .filter((s) => s.id && s.name)
   };
 }
 

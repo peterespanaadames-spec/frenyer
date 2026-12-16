@@ -26,7 +26,7 @@ import { M2Empty, M2Error, M2Loading, formatBs, formatUsd } from '../../ui';
 
 /* ------------------------------ Marco común ------------------------------- */
 
-function AccountsFrame({ title, children }: { title: string; children: ReactNode }) {
+export function AccountsFrame({ title, children }: { title: string; children: ReactNode }) {
   const navigate = useNavigate();
   return (
     <div className="m2-accounts">
@@ -360,7 +360,7 @@ export function Mobile2ReceivablesScreen() {
   const total = roundMoney(rows.filter((row) => !receivablePaid(row)).reduce((sum, row) => sum + row.balanceUsd, 0));
 
   return (
-    <AccountsFrame title="Cuentas por cobrar">
+    <AccountsFrame title="Fiaos">
       <TotalCard label="Pendiente por cobrar" usd={total} ves={roundMoney(total * rate)} />
       <RowList
         rows={rows.map((row) => {
@@ -382,35 +382,6 @@ export function Mobile2ReceivablesScreen() {
         error={error}
         emptyTitle="Sin cuentas por cobrar"
         emptyHint="Las ventas a crédito o fiadas aparecerán aquí."
-      />
-    </AccountsFrame>
-  );
-}
-
-export function Mobile2PayablesScreen() {
-  const rate = getActiveExchangeRate();
-  const { rows, isLoading, error } = useRows<M2Payable>(loadPayables);
-  const total = roundMoney(rows.reduce((sum, row) => sum + row.balanceUsd, 0));
-
-  return (
-    <AccountsFrame title="Cuentas por pagar">
-      <TotalCard label="Total por pagar" usd={total} ves={roundMoney(total * rate)} />
-      <RowList
-        rows={rows.map((row) => {
-          const paid = row.status.toUpperCase() === 'PAGADO' || row.balanceUsd <= 0.009;
-          return {
-            id: row.id,
-            title: row.supplierName,
-            subtitle: [row.docNumber, row.concept].filter(Boolean).join(' · '),
-            value: formatUsd(row.balanceUsd),
-            valueSub: row.dueDate ? `Vence ${row.dueDate.slice(0, 10)}` : 'Sin fecha',
-            badge: { label: paid ? 'Pagado' : row.status, tone: paid ? 'ok' : 'warn' }
-          };
-        })}
-        isLoading={isLoading}
-        error={error}
-        emptyTitle="Sin cuentas por pagar"
-        emptyHint="Las compras y compromisos pendientes aparecerán aquí."
       />
     </AccountsFrame>
   );

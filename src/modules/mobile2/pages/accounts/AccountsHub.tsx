@@ -19,7 +19,7 @@ interface HubSection {
 const SECTIONS: HubSection[] = [
   { to: '/movil2/cuentas/bancos', label: 'Cuentas bancarias', icon: Landmark, tone: 'green' },
   { to: '/movil2/cuentas/anticipos', label: 'Anticipo de clientes', icon: HandCoins, tone: 'yellow' },
-  { to: '/movil2/cuentas/cobrar', label: 'Cuentas por cobrar', icon: Receipt, tone: 'red' },
+  { to: '/movil2/cuentas/cobrar', label: 'Fiaos', icon: Receipt, tone: 'red' },
   { to: '/movil2/cuentas/pagar', label: 'Cuentas por pagar', icon: FileMinus, tone: 'dark' },
   { to: '/movil2/cuentas/comprobantes', label: 'Comprobantes', icon: FileText, tone: 'green' },
   { to: '/movil2/cuentas/reporte', label: 'Reporte de cuentas', icon: PieChart, tone: 'yellow' }
