@@ -2597,6 +2597,34 @@ button.m2-stepper__value {
   gap: 4px;
 }
 
+/* Fila que abre el desglose de una cuenta */
+.m2-row--action {
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--m2-soft);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.m2-row--action:active {
+  background: var(--m2-soft);
+}
+
+.m2-row__chevron {
+  flex: 0 0 auto;
+  color: var(--m2-muted);
+}
+
+.m2-movement-in {
+  color: #15803d;
+}
+
+.m2-movement-out {
+  color: #b91c1c;
+}
+
 .m2-accounts-reportgrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

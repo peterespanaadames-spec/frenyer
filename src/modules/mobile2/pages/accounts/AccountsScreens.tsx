@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, House } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, House } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
 import {
   isInPeriod,
   loadBankAccounts,
+  loadBankMovements,
   loadCustomerAdvances,
   loadPayables,
   loadReceipts,
@@ -14,6 +15,7 @@ import {
   roundMoney,
   type M2Account,
   type M2Advance,
+  type M2BankMovement,
   type M2Payable,
   type M2Receivable,
   type Period,
@@ -83,6 +85,8 @@ interface DisplayRow {
   value: string;
   valueSub?: string;
   badge?: { label: string; tone: 'ok' | 'warn' | 'bad' };
+  /** Si existe, la fila se puede tocar para abrir su desglose. */
+  onClick?: () => void;
 }
 
 function RowList({
@@ -105,27 +109,41 @@ function RowList({
     <div className="m2-card m2-card--flat">
       <div className="m2-card__body">
         <div className="m2-list">
-          {rows.map((row) => (
-            <div key={row.id} className="m2-row">
-              <div className="m2-row__main">
-                <div className="m2-row__title">{row.title}</div>
-                {row.subtitle ? <div className="m2-row__sub">{row.subtitle}</div> : null}
-              </div>
-              <div className="m2-row__value">
-                {row.value}
-                {row.valueSub ? (
-                  <div className="m2-row__sub" style={{ fontWeight: 400 }}>
-                    {row.valueSub}
-                  </div>
+          {rows.map((row) => {
+            const content = (
+              <>
+                <div className="m2-row__main">
+                  <div className="m2-row__title">{row.title}</div>
+                  {row.subtitle ? <div className="m2-row__sub">{row.subtitle}</div> : null}
+                </div>
+                <div className="m2-row__value">
+                  {row.value}
+                  {row.valueSub ? (
+                    <div className="m2-row__sub" style={{ fontWeight: 400 }}>
+                      {row.valueSub}
+                    </div>
+                  ) : null}
+                  {row.badge ? (
+                    <span className={`m2-badge m2-badge--${row.badge.tone}`} style={{ marginTop: 4 }}>
+                      {row.badge.label}
+                    </span>
+                  ) : null}
+                </div>
+                {row.onClick ? (
+                  <ChevronRight size={16} strokeWidth={2.4} className="m2-row__chevron" aria-hidden="true" />
                 ) : null}
-                {row.badge ? (
-                  <span className={`m2-badge m2-badge--${row.badge.tone}`} style={{ marginTop: 4 }}>
-                    {row.badge.label}
-                  </span>
-                ) : null}
+              </>
+            );
+            return row.onClick ? (
+              <button key={row.id} type="button" className="m2-row m2-row--action" onClick={row.onClick}>
+                {content}
+              </button>
+            ) : (
+              <div key={row.id} className="m2-row">
+                {content}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -152,6 +170,7 @@ const receivablePaid = (item: M2Receivable) => {
 /* ------------------------------ Subpantallas ------------------------------ */
 
 export function Mobile2BankAccountsScreen() {
+  const navigate = useNavigate();
   const { rows, isLoading, error } = useRows<M2Account>(loadBankAccounts);
   const totalUsd = roundMoney(rows.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + (row.balance || 0), 0));
   const totalVes = roundMoney(rows.filter((row) => row.currency === 'VES').reduce((sum, row) => sum + (row.balance || 0), 0));
@@ -165,13 +184,147 @@ export function Mobile2BankAccountsScreen() {
           title: row.name,
           subtitle: row.type,
           value: row.currency === 'VES' ? formatBs(row.balance || 0) : formatUsd(row.balance || 0),
-          valueSub: row.currency
+          valueSub: row.currency,
+          onClick: () => navigate(`/movil2/cuentas/bancos/${encodeURIComponent(row.id)}`)
         }))}
         isLoading={isLoading}
         error={error}
         emptyTitle="Sin cuentas bancarias"
         emptyHint="Registra tus cuentas para ver aquí sus saldos."
       />
+    </AccountsFrame>
+  );
+}
+
+/** Desglose de una cuenta bancaria por día, mes y año. */
+export function Mobile2BankAccountDetailScreen() {
+  const { accountId = '' } = useParams();
+  const rate = getActiveExchangeRate();
+  const [account, setAccount] = useState<M2Account | null>(null);
+  const [movements, setMovements] = useState<M2BankMovement[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>('month');
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      const [accountsResult, movementsResult] = await Promise.all([
+        loadBankAccounts(),
+        loadBankMovements(accountId)
+      ]);
+      if (!active) return;
+      if (accountsResult.ok) {
+        setAccount((accountsResult.data || []).find((row) => row.id === accountId) || null);
+      }
+      if (movementsResult.ok) setMovements(movementsResult.data || []);
+      else setError(movementsResult.error || 'No se pudieron cargar los movimientos.');
+      setIsLoading(false);
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [accountId]);
+
+  const periodMovements = useMemo(
+    () => movements.filter((movement) => isInPeriod(movement.createdAt, period)),
+    [movements, period]
+  );
+
+  const totals = useMemo(() => {
+    const entries = roundMoney(
+      periodMovements.filter((movement) => movement.type === 'ENTRADA').reduce((sum, movement) => sum + movement.amount, 0)
+    );
+    const exits = roundMoney(
+      periodMovements.filter((movement) => movement.type !== 'ENTRADA').reduce((sum, movement) => sum + movement.amount, 0)
+    );
+    return { entries, exits, net: roundMoney(entries - exits) };
+  }, [periodMovements]);
+
+  const money = (value: number) =>
+    account?.currency === 'VES' ? formatBs(value) : formatUsd(value);
+
+  return (
+    <AccountsFrame title={account?.name || 'Cuenta bancaria'}>
+      {isLoading ? (
+        <M2Loading label="Cargando la cuenta…" />
+      ) : (
+        <>
+          <div className="m2-card m2-accounts-total">
+            <span className="m2-meta">
+              {account ? `${account.type} · ${account.currency}` : 'Saldo disponible'}
+            </span>
+            <span className="m2-amount m2-amount--xl">{money(account?.balance || 0)}</span>
+            {account?.currency === 'VES' ? (
+              <span className="m2-meta">{formatUsd(roundMoney((account.balance || 0) / (rate || 1)))}</span>
+            ) : (
+              <span className="m2-meta">{formatBs(roundMoney((account?.balance || 0) * rate))}</span>
+            )}
+          </div>
+
+          <div className="m2-tabs">
+            {(['day', 'month', 'year'] as Period[]).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`m2-tab${period === option ? ' is-active' : ''}`}
+                onClick={() => setPeriod(option)}
+              >
+                {option === 'day' ? 'Día' : option === 'month' ? 'Mes' : 'Año'}
+              </button>
+            ))}
+          </div>
+
+          <div className="m2-accounts-reportgrid">
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">Entradas</span>
+              <span className="m2-amount m2-amount--md m2-tone-up">{money(totals.entries)}</span>
+            </div>
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">Salidas</span>
+              <span className="m2-amount m2-amount--md m2-tone-down">{money(totals.exits)}</span>
+            </div>
+          </div>
+
+          <div className="m2-card m2-accounts-total">
+            <span className="m2-meta">Neto del periodo</span>
+            <span className="m2-amount m2-amount--md">{money(totals.net)}</span>
+          </div>
+
+          {error ? <M2Error message={error} /> : null}
+
+          {!error && periodMovements.length === 0 ? (
+            <M2Empty title="Sin movimientos" hint="No hay movimientos de esta cuenta en el periodo elegido." />
+          ) : (
+            <div className="m2-card m2-card--flat">
+              <div className="m2-card__body">
+                <div className="m2-list">
+                  {periodMovements.map((movement) => {
+                    const isEntry = movement.type === 'ENTRADA';
+                    return (
+                      <div key={movement.id} className="m2-row">
+                        <div className="m2-row__main">
+                          <div className="m2-row__title">{movement.concept}</div>
+                          <div className="m2-row__sub">
+                            {[movement.createdAt.slice(0, 10), movement.reference]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                        <div className={`m2-row__value ${isEntry ? 'm2-movement-in' : 'm2-movement-out'}`}>
+                          {isEntry ? '+' : '−'}
+                          {money(movement.amount)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </AccountsFrame>
   );
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, House, LogOut, ShoppingCart, Store } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
-import { useIsPhoneViewport } from '../../lib/mobileExperience';
+import { getMobileVersion, useIsPhoneViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
@@ -21,7 +21,10 @@ interface NavItem {
  */
 export function Mobile2Shell() {
   const isPhone = useIsPhoneViewport();
-  if (!isPhone) {
+  // Si la persona ya entró por Móvil 2, girar el teléfono no debe expulsarla
+  // a la versión web o tablet: la elección manda sobre la orientación.
+  const enteredMobile2 = getMobileVersion() === 'movil2';
+  if (!isPhone && !enteredMobile2) {
     return <Navigate to="/dashboard" replace />;
   }
   return (

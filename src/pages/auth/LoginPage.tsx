@@ -3,7 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isInternalRole } from '../../lib/auth/roles';
 import { getActiveExchangeRate } from '../../lib/currency';
-import { resolveMobileLanding, useIsMobileViewport } from '../../lib/mobileExperience';
+import { getMobileVersion, resolveMobileLanding, useIsMobileViewport, useIsPhoneViewport } from '../../lib/mobileExperience';
 import { MobileWelcome } from './MobileWelcome';
 import { MobileLogin } from './MobileLogin';
 import {
@@ -53,6 +53,11 @@ export function LoginPage() {
   const location = useLocation();
   const { signInWithEmail, signUpWithEmail } = useAuth();
   const isPhoneViewport = useIsMobileViewport();
+  const isPhoneAnyOrientation = useIsPhoneViewport();
+  // Si la versión elegida es Móvil 2, girar el teléfono no debe cambiar a la
+  // interfaz de escritorio/tablet: se mantiene la variante móvil.
+  const showMobileLogin =
+    getMobileVersion() === 'movil2' ? isPhoneAnyOrientation : isPhoneViewport;
 
   const isRegisterInitial = location.pathname.includes('registro');
   const [isRegister, setIsRegister] = useState(isRegisterInitial);
@@ -259,13 +264,13 @@ export function LoginPage() {
 
   // En el teléfono, la bienvenida usa la pantalla de La Ñapa.
   // En escritorio no cambia nada: sigue el diseño actual.
-  if (isPhoneViewport && view === 'welcome') {
+  if (showMobileLogin && view === 'welcome') {
     return <MobileWelcome onStart={() => goTo('register')} onLogin={() => goTo('login')} />;
   }
 
   // En el teléfono, el inicio de sesión usa la variante amarilla de letras
   // grandes. Escritorio y tablet (768 px o más) siguen con el diseño actual.
-  if (isPhoneViewport && view === 'login') {
+  if (showMobileLogin && view === 'login') {
     return (
       <MobileLogin
         email={email}

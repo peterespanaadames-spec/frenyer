@@ -63,6 +63,12 @@ export function useIsMobileViewport(): boolean {
   );
 }
 
+/** Teléfono en cualquier orientación, sin depender de React. */
+export function isPhoneViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return isMobileViewport() || window.innerHeight <= SHORT_VIEWPORT;
+}
+
 /**
  * Teléfono en cualquier orientación: vertical por ancho, horizontal por alto.
  * Al girar el celular el ancho puede pasar de 767 px, pero el alto sigue siendo
@@ -108,11 +114,13 @@ export function clearMobileVersion(): void {
 /**
  * Destino al iniciar sesión desde un teléfono.
  * Devuelve null en escritorio para que el flujo actual no cambie.
+ * Si ya se eligió Móvil 2, se respeta también en horizontal (el ancho supera
+ * 767 px pero el alto sigue siendo de teléfono).
  */
 export function resolveMobileLanding(): string | null {
-  if (!isMobileViewport()) return null;
   const version = getMobileVersion();
-  if (version === 'movil2') return '/movil2';
+  if (version === 'movil2' && isPhoneViewport()) return '/movil2';
+  if (!isMobileViewport()) return null;
   if (version === 'movil1') return '/dashboard';
   return '/movil';
 }

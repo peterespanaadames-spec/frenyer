@@ -1110,9 +1110,45 @@ export async function loadBankAccounts(): Promise<Result<M2Account[]>> {
   };
 }
 
-export async function loadCustomers(): Promise<Result<M2Customer[]>> {
-  const result = await readJson('/api/customers');
+export interface M2BankMovement {
+  id: string;
+  bankAccountId: string;
+  type: string;
+  amount: number;
+  concept: string;
+  reference: string;
+  createdAt: string;
+  userName: string;
+  rate: number;
+}
+
+/** Movimientos (entradas y salidas) de una cuenta bancaria. */
+export async function loadBankMovements(accountId: string): Promise<Result<M2BankMovement[]>> {
+  const result = await readJson(
+    `/api/bank-movements?bank_account_id=${encodeURIComponent(accountId)}`
+  );
   if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows
+      .filter((m: any) => !accountId || m.bank_account_id === accountId)
+      .map((m: any) => ({
+        id: pick(m.id),
+        bankAccountId: pick(m.bank_account_id),
+        type: pick(m.type, 'SALIDA').toUpperCase(),
+        amount: num(m.amount),
+        concept: pick(m.concept, 'Movimiento'),
+        reference: pick(m.reference),
+        createdAt: pick(m.created_at),
+        userName: pick(m.user_name),
+        rate: num(m.rate)
+      }))
+  };
+}
+
+export async function loadCustomers(): Promise<Result<M2Customer[]>> {
+  const result = await readJson('/api/customers');  if (!result.ok) return { ok: false, error: result.error };
   const rows = Array.isArray(result.data) ? result.data : [];
   return {
     ok: true,

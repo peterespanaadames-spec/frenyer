@@ -371,6 +371,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 102/102 PASS) a 320/390/430 px: seis botones con su color exacto, cada pantalla muestra su resumen, navegación ida y vuelta a cuentas e inicio, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, Móvil 2 al girar y desglose de cuentas bancarias)
+- **Rotación**: si la versión guardada es `movil2`, `Mobile2Shell` ya no redirige al panel por el ancho (`getMobileVersion()` manda sobre la orientación); `resolveMobileLanding` devuelve `/movil2` en horizontal de teléfono (`isPhoneViewport`: ancho ≤767 o alto ≤500) y `LoginPage` usa `useIsPhoneViewport` cuando la versión es Móvil 2 para no cambiar a la interfaz de escritorio al girar. Tablets y escritorio conservan el flujo normal.
+- **Desglose de banco (`AccountsScreens.tsx`)**: las filas de Cuentas bancarias son tocables y abren `/movil2/cuentas/bancos/:accountId`, pantalla propia con saldo de la cuenta, pestañas Día/Mes/Año, entradas, salidas, neto y lista de movimientos del periodo; retroceso a Cuentas bancarias y botón de inicio. `loadBankMovements`/`M2BankMovement` nuevos en `data.ts` (consulta `GET /api/bank-movements?bank_account_id=…`).
+- **Verificación 2026-12-16** (arnés temporal eliminado): 12/12 PASS de rotación (390×844, 844×390, 932×430, 768×1024, 1200×800 y girado sin versión) y 33/33 PASS del desglose a 320/390/430 px (mes, día, año, exclusión del año pasado, retornos y sin desbordes). tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
