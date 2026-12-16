@@ -244,7 +244,6 @@ export function Mobile2Sell() {
   const [search, setSearch] = useState('');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState('ALL');
-  const [multiplier, setMultiplier] = useState(1);
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartDiscount, setCartDiscount] = useState<CartDiscount | null>(null);
@@ -439,7 +438,7 @@ export function Mobile2Sell() {
 
     const existing = cart.find((line) => line.sku === product.sku);
     if (existing) {
-      const next = roundQty(existing.quantity + multiplier);
+      const next = roundQty(existing.quantity + 1);
       if (next > existing.stock + 0.0001) {
         show(`Solo hay ${formatQty(existing.stock)} ${unitLabelFor(existing)} de "${product.name}".`);
         return;
@@ -455,7 +454,7 @@ export function Mobile2Sell() {
     }
 
     const available = productAvailable(product);
-    const quantity = Math.min(multiplier, Math.floor(available));
+    const quantity = Math.min(1, Math.floor(available));
     if (quantity <= 0) {
       show(`"${product.name}" está agotado.`);
       return;
@@ -1128,7 +1127,6 @@ export function Mobile2Sell() {
     setDone(null);
     setSearch('');
     setActiveCategory('ALL');
-    setMultiplier(1);
     setReceivedText('');
     setReceivedAccountId('');
     setQtyProduct(null);
@@ -1226,24 +1224,6 @@ export function Mobile2Sell() {
                 <Camera size={20} />
               </button>
             </div>
-            <button
-              type="button"
-              className="m2-sell-mult"
-              onClick={() => setMultiplier((prev) => (prev >= 9 ? 1 : prev + 1))}
-              aria-label="Cambiar el multiplicador de cantidad"
-              title="Multiplicador de cantidad"
-            >
-              {multiplier}x
-            </button>
-            <button
-              type="button"
-              className={`m2-sell-mult${activeCategory === 'FEATURED' ? ' is-active' : ''}`}
-              onClick={() => setActiveCategory((prev) => (prev === 'FEATURED' ? 'ALL' : 'FEATURED'))}
-              aria-label="Ver productos destacados"
-              title="Destacados"
-            >
-              <Star size={18} strokeWidth={2.4} />
-            </button>
           </div>
 
           <div className="m2-sell-tabs" role="tablist" aria-label="Categorías">

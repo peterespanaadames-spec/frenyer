@@ -1331,26 +1331,6 @@
   min-width: 0;
 }
 
-.m2-sell-mult {
-  flex: 0 0 auto;
-  min-width: 52px;
-  height: 52px;
-  padding: 0 10px;
-  display: grid;
-  place-items: center;
-  border: 2px solid var(--m2-line);
-  border-radius: var(--m2-radius-sm);
-  background: var(--m2-card);
-  color: var(--m2-ink);
-  font-family: var(--m2-font);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.m2-sell-mult.is-active {
-  background: var(--m2-yellow);
-}
-
 .m2-sell-tabs {
   display: flex;
   gap: 8px;

@@ -396,6 +396,11 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: degradado en inicio, cuentas y editor de producto, con los colores correctos y sin desbordes. tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, herramientas de Vender en Móvil 2)
+- Se quitaron del catálogo el botón multiplicador «1x» y el botón de estrella (filtro de destacados); el estado `multiplier` se eliminó y la venta siempre suma de a 1. Se conserva la marca de estrella en la tarjeta de los productos destacados y el botón de cámara del lector.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 18/18 PASS) a 320/390/430 px: sin `.m2-sell-mult`, herramientas solo con la búsqueda, cámara presente, marca de destacado intacta y sin desbordes. tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
