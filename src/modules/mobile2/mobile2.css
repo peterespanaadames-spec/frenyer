@@ -139,6 +139,11 @@
   gap: 0;
 }
 
+/* Inicio: fondo amarillo que se degrada a blanco hacia abajo. */
+.m2-main--home {
+  background: linear-gradient(180deg, var(--m2-yellow) 0%, #fbf9b8 38%, #ffffff 78%);
+}
+
 .m2-screen {
   display: flex;
   flex-direction: column;

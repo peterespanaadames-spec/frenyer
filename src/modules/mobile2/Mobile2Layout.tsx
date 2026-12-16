@@ -142,7 +142,13 @@ export function Mobile2Layout() {
         </header>
       ) : null}
 
-      <main className="m2-main">
+      <main
+        className={`m2-main${
+          location.pathname === '/movil2' || location.pathname === '/movil2/'
+            ? ' m2-main--home'
+            : ''
+        }`}
+      >
         <Outlet />
       </main>
 
