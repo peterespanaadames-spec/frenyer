@@ -1211,13 +1211,18 @@ export async function loadReceivables(): Promise<Result<M2Receivable[]>> {
   };
 }
 
+export interface ReceivablePaymentReceipt {
+  receipt: any;
+  receiptWarning: string | null;
+}
+
 export async function payReceivable(
   receivableId: string,
   amountUsd: number,
   bankAccountId: string | null,
   method: string,
   rate: number
-): Promise<Result<null>> {
+): Promise<Result<ReceivablePaymentReceipt>> {
   try {
     const res = await authenticatedFetch(`/api/accounts-receivable/${receivableId}/payments`, {
       method: 'POST',
@@ -1236,28 +1241,15 @@ export async function payReceivable(
       return { ok: false, error: json?.error || 'No se pudo registrar el abono.' };
     }
 
-    if (bankAccountId) {
-      try {
-        await authenticatedFetch('/api/bank-movements', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            bank_account_id: bankAccountId,
-            type: 'ENTRADA',
-            concept: 'Cobro de fiado (Móvil 2)',
-            reference: 'COBRO-MOVIL2',
-            user_name: 'Móvil 2',
-            rate,
-            commission: 0,
-            amount: roundMoney(amountUsd)
-          })
-        });
-      } catch {
-        // El abono a la deuda ya quedó registrado; el movimiento es complementario.
+    // El servidor ya descuenta/abona la cuenta bancaria y registra su
+    // movimiento: no se duplica aquí. Solo se devuelve el recibo emitido.
+    return {
+      ok: true,
+      data: {
+        receipt: json.receipt || null,
+        receiptWarning: json.receiptWarning || null
       }
-    }
-
-    return { ok: true, data: null };
+    };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo registrar el abono.' };
   }

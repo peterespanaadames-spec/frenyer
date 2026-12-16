@@ -536,6 +536,17 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* Cuatro filtros en una línea (fiados: pendientes, vencidos, pagados, todos) */
+.m2-tabs--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.m2-tabs--4 .m2-tab {
+  padding: 0 2px;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
 .m2-tab {
   min-height: 48px;
   padding: 0 6px;

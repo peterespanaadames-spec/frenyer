@@ -401,6 +401,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 18/18 PASS) a 320/390/430 px: sin `.m2-sell-mult`, herramientas solo con la búsqueda, cámara presente, marca de destacado intacta y sin desbordes. tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, fiados con pagados, recibo e impresión por estatus)
+- **Filtros (`Credits.tsx`)**: la línea es ahora Pendientes · Vencidos · Pagados · Todos (`m2-tabs--4`), con «Pagados» mostrando solo cuentas saldadas.
+- **Recibo al abonar**: `payReceivable` devuelve el comprobante que emite el servidor y se muestra con `OperationReceiptModal` (imprimir Carta/80 mm/58 mm con QR, PDF desde la impresión, WhatsApp y enlace público). Se eliminó un movimiento bancario duplicado que Móvil 2 registraba después del abono: el servidor ya lo hace.
+- **Imprimir por estatus**: botón «Imprimir {estatus}» que abre una ventana con encabezado del negocio, tabla (cliente, documento, concepto, vence, saldo, estado), total pendiente del listado y pie de página; el navegador permite guardarlo en PDF.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 33/33 PASS) a 320/390/430 px: cuatro filtros, cada filtro muestra lo suyo, impresión solo del estatus activo con encabezado y totales, abono con banco y recibo con imprimir/PDF/enviar, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
