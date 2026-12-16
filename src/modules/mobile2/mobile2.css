@@ -19,6 +19,8 @@
   --m2-radius-sm: 12px;
   --m2-font: 'Atkinson Hyperlegible Next', 'Trebuchet MS', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --m2-font-body: 'Varela Round', 'Trebuchet MS', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  /* Fondo general de Móvil 2: amarillo que se degrada a blanco. */
+  --m2-gradient: linear-gradient(180deg, #f2ef3f 0%, #fbf9b8 38%, #ffffff 78%);
 
   width: 100%;
   max-width: 560px;
@@ -28,7 +30,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--m2-bg);
+  background: var(--m2-gradient);
   color: var(--m2-ink);
   font-family: var(--m2-font-body);
   font-size: 16px;
@@ -137,11 +139,6 @@
 .m2-main--flush {
   padding: 0;
   gap: 0;
-}
-
-/* Inicio: fondo amarillo que se degrada a blanco hacia abajo. */
-.m2-main--home {
-  background: linear-gradient(180deg, var(--m2-yellow) 0%, #fbf9b8 38%, #ffffff 78%);
 }
 
 .m2-screen {
@@ -2205,7 +2202,7 @@ button.m2-stepper__value {
   z-index: 70;
   display: flex;
   flex-direction: column;
-  background: var(--m2-bg);
+  background: var(--m2-gradient);
   color: var(--m2-ink);
   font-family: var(--m2-font-body);
 }
@@ -2374,7 +2371,7 @@ button.m2-stepper__value {
   z-index: 55;
   display: flex;
   flex-direction: column;
-  background: var(--m2-bg);
+  background: var(--m2-gradient);
   color: var(--m2-ink);
   font-family: var(--m2-font-body);
 }
@@ -2500,7 +2497,7 @@ button.m2-stepper__value {
   z-index: 50;
   display: flex;
   flex-direction: column;
-  background: var(--m2-bg);
+  background: var(--m2-gradient);
   color: var(--m2-ink);
   font-family: var(--m2-font-body);
 }

@@ -391,9 +391,9 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 18/18 PASS) a 320/390/430 px: etiqueta nueva, monto correcto ($25.00 con 10×1.5 + 2.5×4), sin «En depósito», dos tarjetas por fila y sin desbordes. tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
-## Estado (2026-12-16, fondo del inicio en Móvil 2)
-- En la ruta `/movil2` el área principal usa `m2-main--home`: degradado de amarillo Móvil 2 (`#f2ef3f`) → blanco (`linear-gradient(180deg, #f2ef3f 0%, #fbf9b8 38%, #ffffff 78%)`). Las demás pantallas conservan el fondo gris claro.
-- **Verificación 2026-12-16** (arnés temporal eliminado, 15/15 PASS) a 320/390/430 px: clase aplicada solo en el inicio, degradado con los colores correctos, sin desbordes. tsc, lint y build OK.
+## Estado (2026-12-16, fondo general de Móvil 2)
+- `--m2-gradient` en `.m2-app`: degradado de amarillo Móvil 2 (`#f2ef3f`) → blanco (`linear-gradient(180deg, #f2ef3f 0%, #fbf9b8 38%, #ffffff 78%)`) aplicado a toda la app. Las superficies a pantalla completa (`.m2-accounts`, `.m2-editor`, `.m2-detail`) usan el mismo degradado; las hojas y tarjetas siguen en blanco para conservar la lectura.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: degradado en inicio, cuentas y editor de producto, con los colores correctos y sin desbordes. tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
 
