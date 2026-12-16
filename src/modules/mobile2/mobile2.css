@@ -2487,6 +2487,154 @@ button.m2-stepper__value {
   font-weight: 800;
 }
 
+/* --------------------------- Sección Cuentas ------------------------------ */
+
+.m2-accounts {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--m2-bg);
+  color: var(--m2-ink);
+  font-family: var(--m2-font-body);
+}
+
+.m2-accounts__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--m2-card);
+  border-bottom: 2px solid var(--m2-line);
+}
+
+.m2-accounts__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.m2-hubgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.m2-hubcard {
+  min-height: 118px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+  text-align: left;
+  transition: transform 100ms ease-out;
+}
+
+.m2-hubcard:active {
+  transform: scale(0.97);
+}
+
+.m2-hubcard__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.m2-hubcard__label {
+  font-family: var(--m2-font);
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.m2-hubcard--green {
+  background: var(--m2-green);
+}
+
+.m2-hubcard--yellow {
+  background: var(--m2-yellow);
+}
+
+.m2-hubcard--red {
+  background: var(--m2-red);
+  color: #ffffff;
+}
+
+.m2-hubcard--red .m2-hubcard__icon {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.m2-hubcard--dark {
+  background: var(--m2-ink);
+  color: #ffffff;
+}
+
+.m2-hubcard--dark .m2-hubcard__icon {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.m2-accounts-total {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m2-accounts-reportgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m2-accounts-reportcard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m2-accounts-net {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-color: var(--m2-line);
+}
+
+@media (max-width: 360px) {
+  .m2-accounts__body {
+    padding: 10px;
+  }
+
+  .m2-hubgrid {
+    gap: 8px;
+  }
+
+  .m2-hubcard {
+    min-height: 104px;
+    padding: 10px;
+  }
+
+  .m2-hubcard__label {
+    font-size: 14px;
+  }
+}
+
 /* -------------------------------- Recibo ---------------------------------- */
 
 .m2-receipt {

@@ -812,7 +812,6 @@ export async function createExpense(input: NewExpenseInput): Promise<Result<null
 }
 
 /* ------------------------------ Pago de gastos ----------------------------- */
-
 export interface M2ExpensePayment {
   id: string;
   amount: number;
@@ -924,6 +923,88 @@ export async function sendExpenseToPayable(
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo llevar el gasto a cuentas por pagar.' };
   }
+}
+
+/* -------------------------- Cuentas por pagar ------------------------------ */
+
+export interface M2Payable {
+  id: string;
+  supplierName: string;
+  docNumber: string;
+  concept: string;
+  totalUsd: number;
+  balanceUsd: number;
+  status: string;
+  dueDate: string;
+  createdAt: string;
+}
+
+/** Compromisos por pagar del inquilino activo. */
+export async function loadPayables(): Promise<Result<M2Payable[]>> {
+  const result = await readJson('/api/accounts-payable');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows.map((p: any) => {
+      const total = num(p.total_usd ?? p.totalUsd);
+      const balance = num(p.balance_usd ?? p.balanceUsd ?? total);
+      return {
+        id: pick(p.id),
+        supplierName: pick(p.supplier_name ?? p.suppliers?.name ?? p.supplierName, 'Proveedor'),
+        docNumber: pick(p.doc_number ?? p.docNumber),
+        concept: pick(p.concept, 'Compromiso'),
+        totalUsd: total,
+        balanceUsd: balance,
+        status: pick(p.status, 'PENDIENTE'),
+        dueDate: pick(p.due_date ?? p.dueDate),
+        createdAt: pick(p.created_at ?? p.createdAt)
+      };
+    })
+  };
+}
+
+/* ------------------------------ Comprobantes ------------------------------- */
+
+export interface M2Receipt {
+  id: string;
+  number: string;
+  type: string;
+  issuedAt: string;
+  partyName: string;
+  partyDoc: string;
+  docNumber: string;
+  concept: string;
+  amountUsd: number;
+  amountVes: number;
+  status: string;
+  paymentMethod: string;
+  reference: string;
+}
+
+/** Comprobantes de operación emitidos (cobros, pagos, anticipos y gastos). */
+export async function loadReceipts(limit = 100): Promise<Result<M2Receipt[]>> {
+  const result = await readJson(`/api/receipts?limit=${limit}`);
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows.map((r: any) => ({
+      id: pick(r.id),
+      number: pick(r.receipt_number),
+      type: pick(r.receipt_type),
+      issuedAt: pick(r.issued_at),
+      partyName: pick(r.party_name),
+      partyDoc: pick(r.party_doc),
+      docNumber: pick(r.doc_number),
+      concept: pick(r.concept),
+      amountUsd: num(r.amount_usd),
+      amountVes: num(r.amount_ves),
+      status: pick(r.status, 'EMITIDO'),
+      paymentMethod: pick(r.payment_method),
+      reference: pick(r.reference)
+    }))
+  };
 }
 
 /* ---------------------------- Cuentas por cobrar --------------------------- */

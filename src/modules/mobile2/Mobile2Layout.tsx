@@ -110,6 +110,7 @@ export function Mobile2Layout() {
   // menú inferior.
   const isFullScreen =
     location.pathname.startsWith('/movil2/vender') ||
+    location.pathname.startsWith('/movil2/cuentas') ||
     location.pathname.startsWith('/movil2/recibo');
 
   return (

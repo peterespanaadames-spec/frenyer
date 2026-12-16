@@ -364,6 +364,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-15** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px: detalle a pantalla completa, historial, pago con cuenta y referencia, gasto fijo con próximo vencimiento, CxP creada y gasto marcado, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, sección Cuentas de Móvil 2)
+- **Hub (`pages/accounts/AccountsHub.tsx`)**: la pestaña Cuentas abre una pantalla propia (sin topbar ni menú inferior; `isFullScreen` incluye `/movil2/cuentas`) con seis botones de color: Cuentas bancarias y Comprobantes en verde, Anticipo de clientes y Reporte de cuentas en amarillo, Cuentas por cobrar en rojo y Cuentas por pagar en negro. Su retroceso va al inicio.
+- **Subpantallas (`pages/accounts/AccountsScreens.tsx`)**: bancos (saldo USD/Bs), anticipos, CxC con vencido/pagado, CxP, comprobantes y reporte (bancos, CxC, CxP, anticipos, balance neto y ventas del periodo). Todas con retroceso a Cuentas y botón de inicio; sin cintillos del layout.
+- **Datos**: `loadPayables` y `loadReceipts` nuevos (`M2Payable`, `M2Receipt`). El antiguo reporte de ventas se movió a `/movil2/ventas` (título «Ventas») y se enlaza desde el reporte de cuentas.
+- **Verificación 2026-12-16** (arnés temporal eliminado, 102/102 PASS) a 320/390/430 px: seis botones con su color exacto, cada pantalla muestra su resumen, navegación ida y vuelta a cuentas e inicio, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

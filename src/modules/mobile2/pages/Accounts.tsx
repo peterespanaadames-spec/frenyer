@@ -84,7 +84,7 @@ export function Mobile2Accounts() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Cuentas</h1>
+      <h1 className="m2-page-title">Ventas</h1>
 
       <div className="m2-tabs">
         {PERIODS.map((option) => (
