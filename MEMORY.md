@@ -408,6 +408,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 33/33 PASS) a 320/390/430 px: cuatro filtros, cada filtro muestra lo suyo, impresión solo del estatus activo con encabezado y totales, abono con banco y recibo con imprimir/PDF/enviar, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-16, PDF de fiados y recibo de gastos)
+- **Fiaos → PDF**: el botón «PDF de {estatus}» genera y descarga un archivo real con jsPDF (`src/lib/receivablesReportPdf.ts`), cargado con import dinámico. El PDF lleva encabezado del negocio, tabla del estatus elegido (cliente, documento, concepto, vence, saldo, estado), total pendiente, numeración de páginas y nombre `fiados-{estatus}-{fecha}.pdf`. Sustituye la ventana de impresión.
+- **Gastos**: «Anotar gasto» pasó del final de la pantalla a la fila del título `Gastos` (`.m2-page-headrow`). Al pagar un gasto, `payExpense` devuelve el comprobante del servidor y se muestra con `OperationReceiptModal` (imprimir/PDF/WhatsApp).
+- **Verificación 2026-12-16** (arnés temporal eliminado, 27/27 PASS) a 320/390/430 px: botón arriba junto al título, sin duplicado abajo, recibo al pagar el gasto con Carta/WhatsApp, PDF de fiados descargado con nombre correcto, cabecera `%PDF-` y más de 1 KB, sin ventana de impresión y sin desbordes. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

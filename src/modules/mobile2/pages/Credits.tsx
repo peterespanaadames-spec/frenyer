@@ -11,7 +11,7 @@ import {
 import { WhatsAppIcon } from '../../../components/ui/WhatsAppIcon';
 import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
 import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
-import { getReportFooterHtml, getReportHeaderHtml } from '../../../lib/reportUtils';
+import { downloadReceivablesPdf } from '../../../lib/receivablesReportPdf';
 import {
   loadBankAccounts,
   loadReceivables,
@@ -39,14 +39,6 @@ const FILTER_LABELS: Record<CreditFilter, string> = {
   paid: 'Pagados',
   all: 'Todos'
 };
-
-const escapeHtml = (value: unknown) =>
-  String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
 const isPaid = (item: M2Receivable) => {
   const status = item.status.toUpperCase();
@@ -78,6 +70,7 @@ export function Mobile2Credits() {
   const [isSaving, setIsSaving] = useState(false);
   const [receipt, setReceipt] = useState<OperationReceiptRow | null>(null);
   const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
+  const [isPdfLoading, setIsPdfLoading] = useState(false);
 
   const reload = async () => {
     const [creditResult, accountResult] = await Promise.all([loadReceivables(), loadBankAccounts()]);
@@ -216,74 +209,37 @@ export function Mobile2Credits() {
     setIsLoading(false);
   };
 
-  /** Imprime el listado del estatus activo (pendientes, vencidos, pagados o todos). */
-  const printReport = () => {
+  /** Genera el PDF del estatus activo (pendientes, vencidos, pagados o todos). */
+  const downloadPdf = async () => {
     if (visible.length === 0) {
       show(`No hay fiados en «${FILTER_LABELS[filter]}».`);
       return;
     }
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      show('Permite las ventanas emergentes para imprimir.');
-      return;
+    setIsPdfLoading(true);
+    try {
+      const business = getBusinessProfile();
+      const fileName = await downloadReceivablesPdf({
+        title: FILTER_LABELS[filter],
+        rows: visible.map((item) => ({
+          customerName: item.customerName,
+          docNumber: item.docNumber,
+          concept: item.concept,
+          dueDate: item.dueDate ? item.dueDate.slice(0, 10) : '',
+          balanceUsd: isPaid(item) ? 0 : item.balanceUsd,
+          status: isPaid(item) ? 'Pagado' : isOverdue(item) ? 'Vencido' : 'Pendiente'
+        })),
+        pendingTotal: roundMoney(
+          visible.filter((item) => !isPaid(item)).reduce((sum, item) => sum + item.balanceUsd, 0)
+        ),
+        business,
+        generatedAt: new Date()
+      });
+      show(`PDF generado: ${fileName}`);
+    } catch (err: any) {
+      show(err?.message || 'No se pudo generar el PDF.');
+    } finally {
+      setIsPdfLoading(false);
     }
-    const pending = roundMoney(
-      visible.filter((item) => !isPaid(item)).reduce((sum, item) => sum + item.balanceUsd, 0)
-    );
-    const rows = visible
-      .map(
-        (item) => `
-          <tr>
-            <td>${escapeHtml(item.customerName)}</td>
-            <td>${escapeHtml(item.docNumber || '')}</td>
-            <td>${escapeHtml(item.concept)}</td>
-            <td>${escapeHtml(item.dueDate ? item.dueDate.slice(0, 10) : '')}</td>
-            <td class="num">${formatUsd(isPaid(item) ? 0 : item.balanceUsd)}</td>
-            <td>${isPaid(item) ? 'Pagado' : isOverdue(item) ? 'Vencido' : 'Pendiente'}</td>
-          </tr>`
-      )
-      .join('');
-
-    printWindow.document.write(`<!doctype html>
-      <html lang="es">
-        <head>
-          <meta charset="utf-8" />
-          <title>Fiados · ${FILTER_LABELS[filter]}</title>
-          <style>
-            body { font-family: Arial, sans-serif; margin: 20px; color: #111827; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11px; }
-            th { background: #4b5563; color: #ffffff; border: 1px solid #d1d5db; padding: 8px; text-align: left; }
-            td { border: 1px solid #d1d5db; padding: 7px 8px; }
-            tr:nth-child(even) td { background: #f9fafb; }
-            .num { text-align: right; }
-            .totals { margin-top: 12px; font-size: 12px; text-align: right; font-weight: 700; }
-            @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
-          </style>
-        </head>
-        <body>
-          ${getReportHeaderHtml(
-            `Fiados · ${FILTER_LABELS[filter]}`,
-            `Generado el ${new Date().toLocaleString('es-VE')} · ${visible.length} cuentas`
-          )}
-          <table>
-            <thead>
-              <tr>
-                <th>Cliente</th>
-                <th>Documento</th>
-                <th>Concepto</th>
-                <th>Vence</th>
-                <th class="num">Saldo USD</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-          <div class="totals">Saldo pendiente del listado: ${formatUsd(pending)}</div>
-          ${getReportFooterHtml()}
-          <script>window.onload = function () { window.print(); };<\/script>
-        </body>
-      </html>`);
-    printWindow.document.close();
   };
 
   return (
@@ -325,9 +281,14 @@ export function Mobile2Credits() {
         ))}
       </div>
 
-      <button type="button" className="m2-btn m2-btn--quiet m2-btn--block" onClick={printReport}>
+      <button
+        type="button"
+        className="m2-btn m2-btn--quiet m2-btn--block"
+        onClick={downloadPdf}
+        disabled={isPdfLoading}
+      >
         <Printer size={17} strokeWidth={2.4} aria-hidden="true" />
-        Imprimir {FILTER_LABELS[filter].toLowerCase()}
+        {isPdfLoading ? 'Generando PDF…' : `PDF de ${FILTER_LABELS[filter].toLowerCase()}`}
       </button>
 
       {error ? <M2Error message={error} /> : null}

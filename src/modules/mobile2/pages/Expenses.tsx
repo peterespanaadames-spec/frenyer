@@ -141,7 +141,12 @@ export function Mobile2Expenses() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Gastos</h1>
+      <div className="m2-page-headrow">
+        <h1 className="m2-page-title">Gastos</h1>
+        <button type="button" className="m2-btn m2-btn--primary" onClick={openForm}>
+          Anotar gasto
+        </button>
+      </div>
 
       <div className="m2-grid-2">
         <div className="m2-stat">
@@ -219,10 +224,6 @@ export function Mobile2Expenses() {
           </div>
         ))}
       </div>
-
-      <button type="button" className="m2-btn m2-btn--primary m2-btn--block m2-btn--cta" onClick={openForm}>
-        Anotar gasto
-      </button>
 
       {isFormOpen ? (
         <M2Sheet title="Anotar gasto" onClose={() => (isSaving ? null : setIsFormOpen(false))}>

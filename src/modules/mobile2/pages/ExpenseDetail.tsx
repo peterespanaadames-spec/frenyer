@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Banknote, CalendarClock, CreditCard, Send, Wallet } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
+import { OperationReceiptModal } from '../../../components/receipts/OperationReceiptModal';
+import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import {
   loadBankAccounts,
   loadExpensePayments,
@@ -101,6 +103,8 @@ export function Mobile2ExpenseDetail({ expense, onClose, onChanged }: Mobile2Exp
   const [payError, setPayError] = useState('');
   const [isConfirmPayable, setIsConfirmPayable] = useState(false);
   const [isPayableBusy, setIsPayableBusy] = useState(false);
+  const [receipt, setReceipt] = useState<OperationReceiptRow | null>(null);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -187,6 +191,10 @@ export function Mobile2ExpenseDetail({ expense, onClose, onChanged }: Mobile2Exp
     }
     setIsPayOpen(false);
     show(next ? `Pago registrado. Próximo vencimiento: ${next}.` : 'Pago del gasto registrado.');
+    if (result.data?.receipt) {
+      setReceipt(result.data.receipt as OperationReceiptRow);
+      setReceiptWarning(result.data.receiptWarning);
+    }
     setCurrent((prev) => ({
       ...prev,
       status: next ? 'PENDIENTE' : 'PAGADO',
@@ -515,6 +523,15 @@ export function Mobile2ExpenseDetail({ expense, onClose, onChanged }: Mobile2Exp
           </div>
         </M2Sheet>
       ) : null}
+
+      <OperationReceiptModal
+        receipt={receipt}
+        warning={receiptWarning}
+        onClose={() => {
+          setReceipt(null);
+          setReceiptWarning(null);
+        }}
+      />
 
       <M2Toast message={message} />
     </div>

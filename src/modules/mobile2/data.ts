@@ -858,12 +858,21 @@ export interface ExpensePaymentInput {
 }
 
 /** Paga un gasto desde una cuenta de la empresa (o en efectivo). */
-export async function payExpense(expenseId: string, payment: ExpensePaymentInput): Promise<Result<null>> {
+export async function payExpense(
+  expenseId: string,
+  payment: ExpensePaymentInput
+): Promise<Result<{ receipt: any; receiptWarning: string | null }>> {
   const result = await recordExpensePaymentInSupabase(expenseId, payment);
   if (!result.success) {
     return { ok: false, error: result.error || 'No se pudo registrar el pago del gasto.' };
   }
-  return { ok: true, data: null };
+  return {
+    ok: true,
+    data: {
+      receipt: result.receipt || null,
+      receiptWarning: result.receiptWarning || null
+    }
+  };
 }
 
 /**
