@@ -169,11 +169,87 @@ const receivablePaid = (item: M2Receivable) => {
 
 /* ------------------------------ Subpantallas ------------------------------ */
 
+type BankPeriod = 'day' | 'week' | 'month' | 'year';
+
+const BANK_PERIODS: Array<{ id: BankPeriod; label: string }> = [
+  { id: 'day', label: 'Día' },
+  { id: 'week', label: 'Semana' },
+  { id: 'month', label: 'Mes' },
+  { id: 'year', label: 'Año' }
+];
+
+/** Filtro del desglose bancario: día, últimos 7 días, mes o año en curso. */
+function inBankPeriod(iso: string, period: BankPeriod): boolean {
+  if (!iso) return false;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return false;
+  const now = new Date();
+  if (period === 'day') {
+    return (
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate()
+    );
+  }
+  if (period === 'week') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 6);
+    start.setHours(0, 0, 0, 0);
+    return date >= start;
+  }
+  if (period === 'month') {
+    return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+  }
+  return date.getFullYear() === now.getFullYear();
+}
+
+function BankPeriodTabs({
+  value,
+  onChange
+}: {
+  value: BankPeriod;
+  onChange: (period: BankPeriod) => void;
+}) {
+  return (
+    <div className="m2-tabs m2-tabs--4" role="group" aria-label="Periodo">
+      {BANK_PERIODS.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          className={`m2-tab${value === option.id ? ' is-active' : ''}`}
+          onClick={() => onChange(option.id)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Referencia estable para cargar los movimientos de todas las cuentas. */
+const loadAllBankMovements = () => loadBankMovements();
+
 export function Mobile2BankAccountsScreen() {
   const navigate = useNavigate();
+  const [period, setPeriod] = useState<BankPeriod>('month');
   const { rows, isLoading, error } = useRows<M2Account>(loadBankAccounts);
+  const {
+    rows: movements,
+    isLoading: isLoadingMovements,
+    error: movementsError
+  } = useRows<M2BankMovement>(loadAllBankMovements);
   const totalUsd = roundMoney(rows.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + (row.balance || 0), 0));
   const totalVes = roundMoney(rows.filter((row) => row.currency === 'VES').reduce((sum, row) => sum + (row.balance || 0), 0));
+
+  const accountsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
+  const periodMovements = useMemo(
+    () =>
+      movements
+        .filter((movement) => inBankPeriod(movement.createdAt, period))
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+        .slice(0, 80),
+    [movements, period]
+  );
 
   return (
     <AccountsFrame title="Cuentas bancarias">
@@ -192,11 +268,54 @@ export function Mobile2BankAccountsScreen() {
         emptyTitle="Sin cuentas bancarias"
         emptyHint="Registra tus cuentas para ver aquí sus saldos."
       />
+
+      <div className="m2-card m2-stack">
+        <div className="m2-inline">
+          <span className="m2-meta">Ingresos y egresos</span>
+          <span className="m2-amount m2-amount--sm">{periodMovements.length}</span>
+        </div>
+        <BankPeriodTabs value={period} onChange={setPeriod} />
+        {isLoadingMovements ? (
+          <M2Loading label="Cargando movimientos…" />
+        ) : movementsError ? (
+          <M2Error message={movementsError} />
+        ) : periodMovements.length === 0 ? (
+          <M2Empty title="Sin movimientos" hint="No hay ingresos ni egresos en este periodo." />
+        ) : (
+          <div className="m2-list">
+            {periodMovements.map((movement) => {
+              const account = accountsById.get(movement.bankAccountId);
+              const isEntry = movement.type === 'ENTRADA';
+              const money = account?.currency === 'VES' ? formatBs : formatUsd;
+              return (
+                <div key={movement.id} className="m2-row">
+                  <div className="m2-row__main">
+                    <div className="m2-row__title">{movement.concept}</div>
+                    <div className="m2-row__sub">
+                      {[
+                        account?.name || 'Cuenta',
+                        (movement.createdAt || '').slice(0, 10),
+                        movement.reference
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                  <div className={`m2-row__value ${isEntry ? 'm2-movement-in' : 'm2-movement-out'}`}>
+                    {isEntry ? '+' : '−'}
+                    {money(movement.amount)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </AccountsFrame>
   );
 }
 
-/** Desglose de una cuenta bancaria por día, mes y año. */
+/** Desglose de una cuenta bancaria por día, semana, mes y año. */
 export function Mobile2BankAccountDetailScreen() {
   const { accountId = '' } = useParams();
   const rate = getActiveExchangeRate();
@@ -204,13 +323,13 @@ export function Mobile2BankAccountDetailScreen() {
   const [movements, setMovements] = useState<M2BankMovement[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriod] = useState<BankPeriod>('month');
 
   useEffect(() => {
     let active = true;
     const run = async () => {
       const [accountsResult, movementsResult] = await Promise.all([
-        loadBankAccounts(),
+        loadBankAccounts(true),
         loadBankMovements(accountId)
       ]);
       if (!active) return;
@@ -228,7 +347,10 @@ export function Mobile2BankAccountDetailScreen() {
   }, [accountId]);
 
   const periodMovements = useMemo(
-    () => movements.filter((movement) => isInPeriod(movement.createdAt, period)),
+    () =>
+      movements
+        .filter((movement) => inBankPeriod(movement.createdAt, period))
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
     [movements, period]
   );
 
@@ -261,20 +383,13 @@ export function Mobile2BankAccountDetailScreen() {
             ) : (
               <span className="m2-meta">{formatBs(roundMoney((account?.balance || 0) * rate))}</span>
             )}
+            <span className="m2-meta">
+              {movements.length}{' '}
+              {movements.length === 1 ? 'movimiento registrado' : 'movimientos registrados'} en total
+            </span>
           </div>
 
-          <div className="m2-tabs">
-            {(['day', 'month', 'year'] as Period[]).map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`m2-tab${period === option ? ' is-active' : ''}`}
-                onClick={() => setPeriod(option)}
-              >
-                {option === 'day' ? 'Día' : option === 'month' ? 'Mes' : 'Año'}
-              </button>
-            ))}
-          </div>
+          <BankPeriodTabs value={period} onChange={setPeriod} />
 
           <div className="m2-accounts-reportgrid">
             <div className="m2-card m2-accounts-reportcard">
@@ -307,7 +422,7 @@ export function Mobile2BankAccountDetailScreen() {
                         <div className="m2-row__main">
                           <div className="m2-row__title">{movement.concept}</div>
                           <div className="m2-row__sub">
-                            {[movement.createdAt.slice(0, 10), movement.reference]
+                            {[(movement.createdAt || '').slice(0, 10), movement.reference]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>

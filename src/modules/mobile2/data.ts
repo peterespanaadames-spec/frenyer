@@ -1266,14 +1266,25 @@ export async function payReceivable(
 
 /* ------------------------------- Catálogos -------------------------------- */
 
-export async function loadBankAccounts(): Promise<Result<M2Account[]>> {
+export async function loadBankAccounts(includeInactive = false): Promise<Result<M2Account[]>> {
   const result = await readJson('/api/bank-accounts');
   if (!result.ok) return { ok: false, error: result.error };
   const rows = Array.isArray(result.data) ? result.data : [];
   return {
     ok: true,
     data: rows
-      .filter((a: any) => !a.status || a.status === 'Activo')
+      // Igual que la web: solo se ocultan las cuentas realmente inactivas.
+      .filter((a: any) => {
+        if (includeInactive) return true;
+        const status = String(a.status || '').trim().toLowerCase();
+        return (
+          !status ||
+          (status !== 'inactivo' &&
+            status !== 'inactiva' &&
+            status !== 'deshabilitada' &&
+            status !== 'papelera')
+        );
+      })
       .map((a: any) => ({
         id: pick(a.id),
         name: pick(a.bank_name, 'Caja'),
@@ -1296,11 +1307,10 @@ export interface M2BankMovement {
   rate: number;
 }
 
-/** Movimientos (entradas y salidas) de una cuenta bancaria. */
-export async function loadBankMovements(accountId: string): Promise<Result<M2BankMovement[]>> {
-  const result = await readJson(
-    `/api/bank-movements?bank_account_id=${encodeURIComponent(accountId)}`
-  );
+/** Movimientos (entradas y salidas) de una cuenta bancaria o de todas. */
+export async function loadBankMovements(accountId?: string): Promise<Result<M2BankMovement[]>> {
+  const query = accountId ? `?bank_account_id=${encodeURIComponent(accountId)}` : '';
+  const result = await readJson(`/api/bank-movements${query}`);
   if (!result.ok) return { ok: false, error: result.error };
   const rows = Array.isArray(result.data) ? result.data : [];
   return {
@@ -1322,7 +1332,8 @@ export async function loadBankMovements(accountId: string): Promise<Result<M2Ban
 }
 
 export async function loadCustomers(): Promise<Result<M2Customer[]>> {
-  const result = await readJson('/api/customers');  if (!result.ok) return { ok: false, error: result.error };
+  const result = await readJson('/api/customers');
+  if (!result.ok) return { ok: false, error: result.error };
   const rows = Array.isArray(result.data) ? result.data : [];
   return {
     ok: true,

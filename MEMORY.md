@@ -414,6 +414,14 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-16** (arnés temporal eliminado, 27/27 PASS) a 320/390/430 px: botón arriba junto al título, sin duplicado abajo, recibo al pagar el gasto con Carta/WhatsApp, PDF de fiados descargado con nombre correcto, cabecera `%PDF-` y más de 1 KB, sin ventana de impresión y sin desbordes. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, cuentas bancarias visibles y filtros Día/Semana/Mes/Año)
+- **Cuentas ocultas**: `loadBankAccounts` ya no exige estado `Activo`; solo oculta `Inactivo/Inactiva/Deshabilitada/Papelera` (igual que la web). Antes una cuenta `Habilitada` desaparecía y, al pagar un fiado o gasto, no se veía ni se elegía.
+- **Ingresos y egresos**: la pantalla de Cuentas bancarias muestra una lista global de movimientos de todas las cuentas (concepto, cuenta, fecha, referencia y monto con signo/color), además del saldo por cuenta. El detalle de cada cuenta conserva entradas, salidas, neto e historial, y ahora incluye cuentas inactivas si se abre por su id.
+- **Filtros**: Día, Semana (últimos 7 días), Mes y Año en una sola línea (`m2-tabs--4`) tanto en la lista global como en el detalle. Ya no se recorta la información por defecto: el mes se muestra completo.
+- **Origen de los movimientos**: los endpoints de cobro de CxC, pago de gastos y pago de CxP ya registran el movimiento bancario y actualizan el saldo; esta ronda corrige la visibilidad en Móvil 2 (cuentas ocultas y periodos).
+- **Verificación 2026-12-17** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px con fecha fija: cuentas activas/habilitadas visibles e inactiva oculta, totales USD/Bs, cuatro periodos en una línea, filtrado correcto de la semana y del año, detalle con 4 periodos y totales, cuenta en Bs, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
