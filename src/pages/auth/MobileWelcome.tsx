@@ -74,13 +74,24 @@ export function MobileWelcome({ onStart, onLogin }: MobileWelcomeProps) {
       {/* La ilustración ya trae el rótulo; si falta, se escribe aquí. */}
       {heroState === 'failed' ? <h1 className="mw-wordmark">LA ÑAPA</h1> : null}
 
+      <div className="mw-welcome">
+        <h1 className="mw-welcome__title">Bienvenido</h1>
+        <p className="mw-welcome__text">Entra o crea tu cuenta para continuar.</p>
+      </div>
+
       <div className="mw-actions">
-        <button type="button" className="mw-btn mw-btn--dark" onClick={onStart}>
-          <span>Empezar ahora</span>
+        <button type="button" className="mw-btn mw-btn--dark" onClick={onLogin}>
+          <span className="mw-btn__label">
+            Empezar ahora
+            <small className="mw-btn__tag">Login</small>
+          </span>
           <ArrowRight size={20} strokeWidth={2.5} aria-hidden="true" />
         </button>
-        <button type="button" className="mw-btn mw-btn--light" onClick={onLogin}>
-          Ya tengo una cuenta
+        <button type="button" className="mw-btn mw-btn--light" onClick={onStart}>
+          <span className="mw-btn__label">
+            Empezar ahora
+            <small className="mw-btn__tag">Crear una cuenta</small>
+          </span>
         </button>
       </div>
     </div>

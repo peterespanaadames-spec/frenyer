@@ -434,6 +434,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: 11 × 0.11 muestra $1.21, el total del carrito coincide, el payload envía 0.11 y subtotal 3.14 igual a la suma del servidor, y la venta se registra sin el error. 64/64 tests (4 nuevos), tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, acceso móvil minimalista)
+- `MobileWelcome` (acceso amarillo con la ilustración de La Ñapa) quedó minimalista: saludo «Bienvenido» + «Entra o crea tu cuenta para continuar.» y dos botones: **Empezar ahora (Login)** y **Empezar ahora (Crear una cuenta)**, cada uno abriendo su flujo.
+- Se eliminó el texto «Activa tu Punto de Venta, Inventario y Tienda Online en segundos.» de la vista de registro del login. «Emprendedor» no existía en el código, así que no había nada que quitar.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: fondo amarillo, saludo breve, dos acciones con su etiqueta, imagen conservada, sin el texto largo ni «emprendedor», sin desbordes. tsc, lint, 64/64 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

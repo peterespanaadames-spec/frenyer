@@ -899,12 +899,9 @@ export function LoginPage() {
                   Volver al inicio
                 </button>
 
-                <h2 style={{ fontSize: 21, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 3px 0' }}>
+                <h2 style={{ fontSize: 21, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 12px 0' }}>
                   Crea tu cuenta en Frenyer
                 </h2>
-                <p style={{ color: '#64748B', fontSize: 13, margin: '0 0 12px 0' }}>
-                  Activa tu Punto de Venta, Inventario y Tienda Online en segundos.
-                </p>
 
                 {error && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: 12.5, marginBottom: 10 }}>
