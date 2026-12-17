@@ -440,6 +440,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: fondo amarillo, saludo breve, dos acciones con su etiqueta, imagen conservada, sin el texto largo ni «emprendedor», sin desbordes. tsc, lint, 64/64 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, compartir comprobantes y tipo de documento en Vender)
+- **Compartir (`OperationReceiptModal`)**: el botón único de WhatsApp se reemplazó por **Correo** (enlace `mailto:` con la dirección del tercero si existe) y **WhatsApp** (con su teléfono), manteniendo ambos visibles; una línea muestra los contactos guardados. Los comprobantes de CxC, CxP y anticipos ahora incluyen el correo de la parte (`party.email`).
+- **Vender**: en Pagos se agregó «Documento a emitir» con **Factura** o **Nota de entrega** y el **número editable** (cada tipo con su serie; se consulta el siguiente al cambiar). `createQuickSale` recibe `docType`/`docNumber` y la venta se guarda con ambos; la pantalla final y el recibo muestran «Factura N.º …» o «Nota de entrega N.º …».
+- **Acceso**: el botón de login dice «Inicio Sesión» y las etiquetas de los botones quedan centradas. El registro en teléfono usa `MobileRegister`: fondo amarillo y la illustración `bienvenida-la-ñapa.webp`, con nombre, correo, contraseña y confirmación.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 48/48 PASS) a 320/390/430 px: acceso con el texto nuevo y centrado, registro amarillo con la imagen, compartir con correo y WhatsApp (mailto con destinatario), y venta registrada como NOTA con su número 00000003. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

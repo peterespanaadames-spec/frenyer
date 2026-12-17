@@ -37,6 +37,7 @@ import {
   loadCustomerAdvances,
   loadCustomers,
   loadProducts,
+  nextDocumentNumber,
   productAvailable,
   roundMoney,
   saveParkedOrder,
@@ -102,6 +103,7 @@ interface SalePaymentDraft {
 
 interface DoneState {
   saleId: string;
+  docType: 'FACTURA' | 'NOTA';
   docNumber: string;
   totalUsd: number;
   customerName: string;
@@ -245,6 +247,9 @@ export function Mobile2Sell() {
   const [screen, setScreen] = useState<Screen>('catalog');
   const [search, setSearch] = useState('');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [docType, setDocType] = useState<'FACTURA' | 'NOTA'>('FACTURA');
+  const [docNumber, setDocNumber] = useState('');
+  const [isDocLoading, setIsDocLoading] = useState(false);
   const [activeCategory, setActiveCategory] = useState('ALL');
 
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -333,6 +338,21 @@ export function Mobile2Sell() {
     const scroller = rootRef.current?.parentElement;
     if (scroller) scroller.scrollTop = 0;
   }, [screen]);
+
+  // Número que tocaría según el tipo de documento (factura o nota de entrega).
+  useEffect(() => {
+    if (screen !== 'payments') return;
+    let active = true;
+    setIsDocLoading(true);
+    nextDocumentNumber(docType).then((number) => {
+      if (!active) return;
+      setDocNumber(number);
+      setIsDocLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [docType, screen]);
 
   /* ------------------------------- Totales -------------------------------- */
 
@@ -924,9 +944,10 @@ export function Mobile2Sell() {
         bankAccountId: payment.bankAccountId,
         affectsTreasury: payment.affectsTreasury
       })),
-      discountPercent
+      discountPercent,
+      docType,
+      docNumber: docNumber.trim() || undefined
     });
-
     if (!result.success) {
       setIsSubmitting(false);
       show(result.error || 'No se pudo registrar la venta.');
@@ -982,7 +1003,8 @@ export function Mobile2Sell() {
 
     setDone({
       saleId: result.saleId || '',
-      docNumber: result.docNumber || '',
+      docType,
+      docNumber: result.docNumber || docNumber,
       totalUsd,
       customerName: customer?.name || '',
       customerPhone: customer?.phone || '',
@@ -1578,6 +1600,45 @@ export function Mobile2Sell() {
             ) : null}
           </div>
 
+          <div className="m2-card m2-stack">
+            <div className="m2-field">
+              <span className="m2-field__label">Documento a emitir</span>
+              <div className="m2-chips">
+                <button
+                  type="button"
+                  className={`m2-chip${docType === 'FACTURA' ? ' is-active' : ''}`}
+                  onClick={() => setDocType('FACTURA')}
+                  aria-pressed={docType === 'FACTURA'}
+                >
+                  Factura
+                </button>
+                <button
+                  type="button"
+                  className={`m2-chip${docType === 'NOTA' ? ' is-active' : ''}`}
+                  onClick={() => setDocType('NOTA')}
+                  aria-pressed={docType === 'NOTA'}
+                >
+                  Nota de entrega
+                </button>
+              </div>
+            </div>
+            <label className="m2-field">
+              <span className="m2-field__label">
+                Número {docType === 'NOTA' ? 'de la nota' : 'de la factura'}
+              </span>
+              <input
+                className="m2-input"
+                value={docNumber}
+                onChange={(event) => setDocNumber(event.target.value)}
+                placeholder={isDocLoading ? 'Consultando…' : 'Ej. 00000012'}
+                inputMode="numeric"
+              />
+              <span className="m2-meta">
+                Cada tipo usa su propia numeración; puedes ajustar el número antes de finalizar.
+              </span>
+            </label>
+          </div>
+
           <div className="m2-paytools">
             <button
               type="button"
@@ -1820,7 +1881,11 @@ export function Mobile2Sell() {
                 {formatUsd(done.changeUsd)}
               </p>
             ) : null}
-            {done.docNumber ? <p className="m2-meta">Comprobante {done.docNumber}</p> : null}
+            {done.docNumber ? (
+              <p className="m2-meta">
+                {done.docType === 'NOTA' ? 'Nota de entrega' : 'Factura'} N.º {done.docNumber}
+              </p>
+            ) : null}
             {done.warning ? <M2Error message={done.warning} /> : null}
           </div>
 

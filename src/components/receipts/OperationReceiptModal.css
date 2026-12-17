@@ -174,6 +174,15 @@
   background: var(--surface-white);
 }
 
+.op-receipt-contacts {
+  flex: 1 1 100%;
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  color: var(--muted, #6b7280);
+  text-align: center;
+  word-break: break-word;
+}
+
 .op-receipt-btn {
   display: inline-flex;
   align-items: center;
@@ -188,6 +197,7 @@
   font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
+  text-decoration: none;
   transition: transform 120ms ease, opacity 120ms ease;
 }
 

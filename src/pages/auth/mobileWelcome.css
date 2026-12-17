@@ -136,7 +136,8 @@
 .mw-btn__label {
   display: inline-flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  text-align: center;
   line-height: 1.15;
 }
 

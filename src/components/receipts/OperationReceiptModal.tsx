@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Link2, MessageCircle, Printer, X } from 'lucide-react';
+import { ExternalLink, Link2, Mail, MessageCircle, Printer, X } from 'lucide-react';
 import type { ReceiptFormat } from '../../lib/receiptPrint';
 import {
   buildOperationReceiptShareText,
@@ -64,6 +64,11 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
   const businessName = receipt.snapshot?.business?.name || 'Frenyer';
   const publicUrl = getOperationReceiptPublicUrl(receipt.id);
   const partyLabel = operationReceiptPartyLabel(receipt.party_type);
+  const contactEmail = String(receipt.snapshot?.party?.email || '').trim();
+  const contactPhone = getOperationReceiptSharePhone(receipt);
+  const mailSubject = `${operationReceiptLabel(receipt)} N.º ${receipt.receipt_number || ''}`.trim();
+  const mailBody = [buildOperationReceiptShareText(receipt), publicUrl].filter(Boolean).join('\n\n');
+  const mailtoHref = `mailto:${contactEmail}?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(mailBody)}`;
 
   const handlePrint = async (format: ReceiptFormat) => {
     setFeedback(null);
@@ -191,6 +196,13 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
         </div>
 
         <div className="op-receipt-actions">
+          {contactEmail || contactPhone ? (
+            <p className="op-receipt-contacts">
+              {contactEmail ? `Correo: ${contactEmail}` : ''}
+              {contactEmail && contactPhone ? ' · ' : ''}
+              {contactPhone ? `WhatsApp: ${contactPhone}` : ''}
+            </p>
+          ) : null}
           <button
             type="button"
             className="op-receipt-btn op-receipt-btn--primary"
@@ -215,7 +227,19 @@ export function OperationReceiptModal({ receipt, warning, onClose }: OperationRe
           >
             <Printer size={15} /> 58 mm
           </button>
-          <button type="button" className="op-receipt-btn op-receipt-btn--accent" onClick={handleWhatsApp}>
+          <a
+            className="op-receipt-btn op-receipt-btn--accent"
+            href={mailtoHref}
+            title={contactEmail || 'Elegir destinatario'}
+          >
+            <Mail size={15} /> Correo
+          </a>
+          <button
+            type="button"
+            className="op-receipt-btn op-receipt-btn--accent"
+            onClick={handleWhatsApp}
+            title={contactPhone ? `WhatsApp ${contactPhone}` : 'Elegir contacto'}
+          >
             <MessageCircle size={15} /> WhatsApp
           </button>
           {publicUrl ? (

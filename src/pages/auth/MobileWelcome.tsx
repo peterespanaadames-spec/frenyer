@@ -81,10 +81,7 @@ export function MobileWelcome({ onStart, onLogin }: MobileWelcomeProps) {
 
       <div className="mw-actions">
         <button type="button" className="mw-btn mw-btn--dark" onClick={onLogin}>
-          <span className="mw-btn__label">
-            Empezar ahora
-            <small className="mw-btn__tag">Login</small>
-          </span>
+          <span className="mw-btn__label">Inicio Sesión</span>
           <ArrowRight size={20} strokeWidth={2.5} aria-hidden="true" />
         </button>
         <button type="button" className="mw-btn mw-btn--light" onClick={onStart}>

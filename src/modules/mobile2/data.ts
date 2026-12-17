@@ -411,6 +411,10 @@ export interface QuickSaleInput {
   /** Descuento ya resuelto por la caja: se envía el porcentaje y el monto que cuadra. */
   discountPercent?: number;
   discountUsd?: number;
+  /** Documento a emitir: factura o nota de entrega. */
+  docType?: 'FACTURA' | 'NOTA';
+  /** Número ya elegido en caja; si falta se toma el siguiente de la serie. */
+  docNumber?: string;
 }
 
 export interface QuickSaleResult {
@@ -475,7 +479,9 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     return { success: false, error: 'El total de la venta debe ser mayor que cero.' };
   }
 
-  const docNumber = await nextDocumentNumber('FACTURA');
+  const docType = input.docType === 'NOTA' ? 'NOTA' : 'FACTURA';
+  const docNumber =
+    String(input.docNumber || '').trim() || (await nextDocumentNumber(docType));
 
   const paymentInputs = (input.payments || []).filter(
     (payment) => roundMoney(payment.amountUsd) > 0
@@ -489,7 +495,7 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
   }));
 
   const sale = {
-    doc_type: 'FACTURA',
+    doc_type: docType,
     doc_number: docNumber,
     status: 'COMPLETADA',
     payment_type: input.paymentType,

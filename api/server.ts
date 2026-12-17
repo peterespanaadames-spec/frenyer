@@ -9258,7 +9258,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
     // 1. Obtener registro actual
     let currentRec: any = null;
     const fetchRes = await supabaseRestRequest(
-      `accounts_receivable?id=eq.${encodeURIComponent(id)}&select=*,customers(name,doc_number,doc_type,phone)&limit=1`
+      `accounts_receivable?id=eq.${encodeURIComponent(id)}&select=*,customers(name,doc_number,doc_type,phone,email)&limit=1`
     );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentRec = fetchRes.data[0];
@@ -9412,7 +9412,8 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
         id: currentRec.customer_id || null,
         name: currentRec.customers?.name || currentRec.customer_name || 'Cliente',
         doc: currentRec.customers?.doc_number || currentRec.customer_doc || null,
-        phone: currentRec.customers?.phone || null
+        phone: currentRec.customers?.phone || null,
+        email: currentRec.customers?.email || null
       },
       docNumber: currentRec.doc_number || id,
       concept: currentRec.concept || 'Abono a cuenta por cobrar',
@@ -9682,7 +9683,8 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
         id: advance.customer_id || raw.customer_id,
         name: customer.name,
         doc: customer.doc,
-        phone: customer.phone
+        phone: customer.phone,
+        email: customer.email
       },
       docNumber: advance.advance_number || null,
       concept: 'Anticipo recibido del cliente',
@@ -9775,7 +9777,8 @@ app.post('/api/customer-advances/:id/apply', async (req, res: AuthenticatedRespo
         id: advance.customer_id || null,
         name: customer.name,
         doc: customer.doc,
-        phone: customer.phone
+        phone: customer.phone,
+        email: customer.email
       },
       docNumber: advance.advance_number || null,
       concept: `Aplicación de anticipo a ${targetDoc ? `CxC ${targetDoc}` : 'cuenta por cobrar'}`,
@@ -9864,7 +9867,8 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
         id: advance.customer_id || null,
         name: customer.name,
         doc: customer.doc,
-        phone: customer.phone
+        phone: customer.phone,
+        email: customer.email
       },
       docNumber: advance.advance_number || null,
       concept: isVoid ? 'Anulación de anticipo sin uso' : 'Devolución de saldo a favor del cliente',
@@ -9959,7 +9963,8 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
         id: advance.customer_id || currentAdvance.customer_id || null,
         name: customer.name,
         doc: customer.doc,
-        phone: customer.phone
+        phone: customer.phone,
+        email: customer.email
       },
       docNumber: advance.advance_number || currentAdvance.advance_number || null,
       concept: 'Anulación de anticipo sin uso',
@@ -10957,7 +10962,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
     // 1. Obtener cuenta por pagar actual
     let currentPay: any = null;
     const fetchRes = await supabaseRestRequest(
-      `accounts_payable?id=eq.${encodeURIComponent(id)}&select=*,suppliers(name,doc_number,phone)&limit=1`
+      `accounts_payable?id=eq.${encodeURIComponent(id)}&select=*,suppliers(name,doc_number,phone,email)&limit=1`
     );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentPay = fetchRes.data[0];
@@ -11084,7 +11089,8 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
         id: currentPay.supplier_id || null,
         name: currentPay.suppliers?.name || currentPay.supplier_name || 'Proveedor',
         doc: currentPay.suppliers?.doc_number || currentPay.supplier_doc || null,
-        phone: currentPay.suppliers?.phone || null
+        phone: currentPay.suppliers?.phone || null,
+        email: currentPay.suppliers?.email || null
       },
       docNumber: currentPay.doc_number || id,
       concept: currentPay.concept || 'Abono a cuenta por pagar',

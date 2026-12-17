@@ -6,6 +6,7 @@ import { getActiveExchangeRate } from '../../lib/currency';
 import { getMobileVersion, resolveMobileLanding, useIsMobileViewport, useIsPhoneViewport } from '../../lib/mobileExperience';
 import { MobileWelcome } from './MobileWelcome';
 import { MobileLogin } from './MobileLogin';
+import { MobileRegister } from './MobileRegister';
 import {
   Sparkles,
   Mail,
@@ -284,6 +285,30 @@ export function LoginPage() {
         onSubmit={handleSubmit}
         onBack={() => goTo('welcome')}
         onRegister={() => goTo('register')}
+      />
+    );
+  }
+
+  // Registro en el teléfono: mismo fondo amarillo e ilustración del acceso.
+  if (showMobileLogin && view === 'register') {
+    return (
+      <MobileRegister
+        fullName={fullName}
+        onFullNameChange={setFullName}
+        email={email}
+        onEmailChange={setEmail}
+        password={password}
+        onPasswordChange={setPassword}
+        confirmPassword={confirmPassword}
+        onConfirmPasswordChange={setConfirmPassword}
+        showPassword={showPassword}
+        onTogglePassword={() => setShowPassword((visible) => !visible)}
+        loading={loading}
+        error={error}
+        successMessage={successMessage}
+        onSubmit={handleSubmit}
+        onBack={() => goTo('welcome')}
+        onLogin={() => goTo('login')}
       />
     );
   }
