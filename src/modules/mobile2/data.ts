@@ -8,6 +8,7 @@
 
 import { authenticatedFetch } from '../../lib/supabase/api';
 import { createProductInSupabase, fetchProductsFromSupabase, recordExpensePaymentInSupabase, type DbProduct } from '../../lib/supabase/db';
+import { saleSubtotalFor } from '../../lib/sales/totals';
 import {
   BASE_PER_UNIT,
   inferMeasureType,
@@ -436,9 +437,29 @@ export function discountPercentFor(subtotal: number, discountUsd: number): numbe
  * total = subtotal − descuento. El servidor valida stock y descuenta inventario.
  */
 export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleResult> {
-  const subtotal = roundMoney(
-    input.lines.reduce((sum, line) => sum + line.quantity * line.unitPriceUsd, 0)
-  );
+  const rate = input.rate > 0 ? input.rate : 1;
+
+  // El servidor revalida cada línea multiplicando cantidad × precio unitario a
+  // 2 decimales. El subtotal se calcula con esa misma base (sin redondear cada
+  // línea) para que ambos números coincidan al céntimo.
+  const items = input.lines.map((line) => {
+    const unitPrice = roundMoney(line.unitPriceUsd);
+    const lineTotal = roundMoney(line.quantity * unitPrice);
+    const quantityBase = Number(line.quantityBase);
+    return {
+      sku: line.sku,
+      name: line.name,
+      quantity: line.quantity,
+      ...(Number.isFinite(quantityBase) && quantityBase > 0
+        ? { quantity_base: Math.round(quantityBase) }
+        : {}),
+      unit_price_usd: unitPrice,
+      total_usd: lineTotal,
+      total_ves: roundMoney(lineTotal * rate)
+    };
+  });
+
+  const subtotal = saleSubtotalFor(input.lines);
   if (!(subtotal > 0) || input.lines.length === 0) {
     return { success: false, error: 'Agrega al menos un producto antes de cobrar.' };
   }
@@ -454,24 +475,7 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     return { success: false, error: 'El total de la venta debe ser mayor que cero.' };
   }
 
-  const rate = input.rate > 0 ? input.rate : 1;
   const docNumber = await nextDocumentNumber('FACTURA');
-
-  const items = input.lines.map((line) => {
-    const lineTotal = roundMoney(line.quantity * line.unitPriceUsd);
-    const quantityBase = Number(line.quantityBase);
-    return {
-      sku: line.sku,
-      name: line.name,
-      quantity: line.quantity,
-      ...(Number.isFinite(quantityBase) && quantityBase > 0
-        ? { quantity_base: Math.round(quantityBase) }
-        : {}),
-      unit_price_usd: roundMoney(line.unitPriceUsd),
-      total_usd: lineTotal,
-      total_ves: roundMoney(lineTotal * rate)
-    };
-  });
 
   const paymentInputs = (input.payments || []).filter(
     (payment) => roundMoney(payment.amountUsd) > 0

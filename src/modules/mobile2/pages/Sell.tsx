@@ -20,6 +20,7 @@ import {
   Wallet
 } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
+import { saleSubtotalFor } from '../../../lib/sales/totals';
 import {
   MEASURE_UNITS,
   formatBaseQuantity,
@@ -177,7 +178,8 @@ const stockInUnits = (product: M2Product, stockBase: number) => {
   return Math.max(0, Math.round((stockBase / perUnit) * 1000) / 1000);
 };
 
-const lineGross = (line: CartLine) => roundMoney(line.unitPriceUsd * line.quantity);
+const lineGrossRaw = (line: CartLine) => line.unitPriceUsd * line.quantity;
+const lineGross = (line: CartLine) => roundMoney(lineGrossRaw(line));
 
 const lineDiscountAmount = (line: CartLine) => {
   const gross = lineGross(line);
@@ -334,10 +336,7 @@ export function Mobile2Sell() {
 
   /* ------------------------------- Totales -------------------------------- */
 
-  const grossSubtotal = useMemo(
-    () => roundMoney(cart.reduce((sum, line) => sum + lineGross(line), 0)),
-    [cart]
-  );
+  const grossSubtotal = useMemo(() => saleSubtotalFor(cart), [cart]);
   const lineDiscounts = useMemo(
     () => roundMoney(cart.reduce((sum, line) => sum + lineDiscountAmount(line), 0)),
     [cart]
@@ -400,7 +399,9 @@ export function Mobile2Sell() {
   const makeLine = (product: M2Product, quantity: number): CartLine => ({
     sku: product.sku,
     name: product.name,
-    unitPriceUsd: product.priceUsd,
+    // El precio se fija a 2 decimales desde el carrito: es lo que se guarda en
+    // la venta y lo que el servidor usa para validar el subtotal.
+    unitPriceUsd: roundMoney(product.priceUsd),
     pricePreviousUsd: product.pricePreviousUsd,
     quantity: roundQty(quantity),
     quantityBase: Math.max(0, Math.round(quantity * product.basePerUnit)),

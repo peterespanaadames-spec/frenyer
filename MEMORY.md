@@ -428,6 +428,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: anticipo guardado con cliente/cuenta/monto/tasa y recibo, fiado reutilizado con sus cuatro filtros y PDF, retornos a Cuentas e inicio, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, subtotal de la venta en Móvil 2)
+- **Causa**: el carrito mostraba la línea con el precio completo de la base (ej. 0.1073 × 11 = $1.18), pero al guardar se enviaba el precio redondeado a 2 decimales (0.11) y el servidor recalculaba 11 × 0.11 = $1.21. El subtotal declarado no coincidía y la factura se bloqueaba.
+- **Arreglo**: `src/lib/sales/totals.ts` con `saleSubtotalFor` (única fuente de verdad: cantidad × precio unitario a 2 decimales, redondeo una sola vez al final) usado por el carrito y por `createQuickSale`; `makeLine` fija el precio unitario a 2 decimales desde que entra al carrito.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: 11 × 0.11 muestra $1.21, el total del carrito coincide, el payload envía 0.11 y subtotal 3.14 igual a la suma del servidor, y la venta se registra sin el error. 64/64 tests (4 nuevos), tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
