@@ -422,6 +422,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px con fecha fija: cuentas activas/habilitadas visibles e inactiva oculta, totales USD/Bs, cuatro periodos en una línea, filtrado correcto de la semana y del año, detalle con 4 periodos y totales, cuenta en Bs, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, anticipos de cliente y fiado reutilizado en Cuentas)
+- **Anticipos (`AccountsScreens.tsx`)**: botón «Registrar anticipo» con hoja de captura (cliente, monto y moneda, cuenta bancaria, fecha, forma de pago, referencia y notas), equivalencia Bs/USD en vivo y confirmación. Usa `POST /api/customer-advances` con el RPC del servidor (el dinero entra a la cuenta bancaria) y muestra el recibo con imprimir/PDF/WhatsApp. `createCustomerAdvance` nuevo en `data.ts`; `useRows` ahora expone `reload`.
+- **Fiaos en Cuentas**: la entrada del hub ya no es una pantalla resumen propia; renderiza directamente `Mobile2Credits` (la pantalla del menú principal) con una fila superior de retorno a Cuentas y al inicio.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: anticipo guardado con cliente/cuenta/monto/tasa y recibo, fiado reutilizado con sus cuatro filtros y PDF, retornos a Cuentas e inicio, sin desbordes ni targets <28 px. tsc, lint, 60/60 tests y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

@@ -2512,6 +2512,11 @@ button.m2-stepper__value {
   border-bottom: 2px solid var(--m2-line);
 }
 
+/* Reutilizar una pantalla existente con retorno a Cuentas y al inicio */
+.m2-reuse-head {
+  justify-content: space-between;
+}
+
 .m2-accounts__body {
   flex: 1 1 auto;
   min-height: 0;

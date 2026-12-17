@@ -697,6 +697,60 @@ export async function loadCustomerAdvances(): Promise<Result<M2Advance[]>> {
   };
 }
 
+export interface NewCustomerAdvanceInput {
+  customerId: string;
+  bankAccountId: string;
+  amountOriginal: number;
+  currency: 'USD' | 'VES';
+  exchangeRate: number;
+  receivedAt: string;
+  paymentMethod?: string;
+  reference?: string;
+  notes?: string;
+}
+
+/** Registra un anticipo de cliente: entra el dinero a la cuenta bancaria. */
+export async function createCustomerAdvance(
+  input: NewCustomerAdvanceInput
+): Promise<Result<{ receipt: any; receiptWarning: string | null }>> {
+  try {
+    const res = await authenticatedFetch('/api/customer-advances', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer_id: input.customerId,
+        bank_account_id: input.bankAccountId,
+        amount_original: roundMoney(input.amountOriginal),
+        currency: input.currency,
+        exchange_rate: input.exchangeRate,
+        received_at: input.receivedAt,
+        payment_method: input.paymentMethod || null,
+        reference: input.reference || null,
+        notes: input.notes || null
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (res.status === 409 || json?.code === 'MIGRATION_PENDING') {
+      return {
+        ok: false,
+        error: json?.error || 'Falta aplicar la migración de anticipos de clientes.'
+      };
+    }
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo registrar el anticipo.' };
+    }
+    return {
+      ok: true,
+      data: {
+        receipt: json.receipt || null,
+        receiptWarning: json.receiptWarning || null
+      }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo registrar el anticipo.' };
+  }
+}
+
 /** Busca la cuenta por cobrar creada por una venta a crédito. */
 export async function findReceivableBySale(saleId: string): Promise<string | null> {
   if (!saleId) return null;
