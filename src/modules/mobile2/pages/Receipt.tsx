@@ -17,7 +17,13 @@ import {
   formatUsd,
   useToast
 } from '../ui';
-import { receiptLink, isWhatsAppCompatible, shareReceipt } from '../receipt';
+import {
+  isWhatsAppCompatible,
+  prepareReceiptShare,
+  receiptLink,
+  sharePreparedReceipt,
+  type PreparedReceipt
+} from '../receipt';
 import {
   buildReceiptData,
   loadSale,
@@ -33,6 +39,9 @@ export function Mobile2Receipt() {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [preparedShare, setPreparedShare] = useState<PreparedReceipt | null>(null);
+  const [resolvedPhone, setResolvedPhone] = useState('');
+  const [isPreparingWhatsApp, setIsPreparingWhatsApp] = useState(true);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
 
   useEffect(() => {
@@ -84,26 +93,60 @@ export function Mobile2Receipt() {
     );
   };
 
+  // Deja el PDF y el teléfono listos antes del clic para que el menú nativo
+  // reciba el archivo adjunto junto al saludo y el agradecimiento.
+  useEffect(() => {
+    if (!receiptData || !sale) {
+      setPreparedShare(null);
+      setResolvedPhone('');
+      setIsPreparingWhatsApp(false);
+      return;
+    }
+    let active = true;
+    setIsPreparingWhatsApp(true);
+    setPreparedShare(null);
+    (async () => {
+      try {
+        const phone = await lookupCustomerPhone({
+          customerId: sale.customerId,
+          customerName: sale.customerName,
+          customerDoc: sale.customerDoc,
+          fallbackPhone: sale.customerPhone
+        });
+        if (!active) return;
+        setResolvedPhone(phone);
+        if (phone.trim() && isWhatsAppCompatible(phone)) {
+          const prepared = await prepareReceiptShare(receiptData, receiptLink(receiptData.saleId));
+          if (active) setPreparedShare(prepared);
+        }
+      } catch {
+        if (active) setPreparedShare(null);
+      } finally {
+        if (active) setIsPreparingWhatsApp(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [receiptData, sale]);
+
   const onWhatsAppPdf = async () => {
-    if (!receiptData || !sale || isSharingWhatsApp) return;
+    if (!sale || isSharingWhatsApp || isPreparingWhatsApp) return;
+    if (!resolvedPhone.trim()) {
+      show('El cliente no tiene teléfono registrado en la base de datos.');
+      return;
+    }
+    if (!isWhatsAppCompatible(resolvedPhone)) {
+      show('El teléfono del cliente no es compatible con WhatsApp.');
+      return;
+    }
+    if (!preparedShare) {
+      show('No se pudo preparar el PDF del recibo.');
+      return;
+    }
     setIsSharingWhatsApp(true);
     try {
-      const phone = await lookupCustomerPhone({
-        customerId: sale.customerId,
-        customerName: sale.customerName,
-        customerDoc: sale.customerDoc,
-        fallbackPhone: sale.customerPhone
-      });
-      if (!phone.trim()) {
-        show('El cliente no tiene teléfono registrado en la base de datos.');
-        return;
-      }
-      if (!isWhatsAppCompatible(phone)) {
-        show('El teléfono del cliente no es compatible con WhatsApp.');
-        return;
-      }
-      const link = receiptLink(receiptData.saleId);
-      const result = await shareReceipt(receiptData, link, phone);
+      const result = await sharePreparedReceipt(preparedShare, resolvedPhone);
       show(
         result === 'shared'
           ? 'Recibo compartido por WhatsApp.'
@@ -283,10 +326,14 @@ export function Mobile2Receipt() {
               type="button"
               className="m2-btn m2-btn--green"
               onClick={() => void onWhatsAppPdf()}
-              disabled={isSharingWhatsApp}
+              disabled={isPreparingWhatsApp || isSharingWhatsApp}
             >
               <MessageCircle size={19} strokeWidth={2.3} aria-hidden="true" />
-              {isSharingWhatsApp ? 'Preparando…' : 'WhatsApp'}
+              {isPreparingWhatsApp
+                ? 'Preparando…'
+                : isSharingWhatsApp
+                  ? 'Enviando…'
+                  : 'WhatsApp'}
             </button>
             <button type="button" className="m2-btn" onClick={onPrint}>
               <Printer size={19} strokeWidth={2.3} aria-hidden="true" />

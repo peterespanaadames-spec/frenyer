@@ -61,7 +61,13 @@ import {
   formatUsd,
   useToast
 } from '../ui';
-import { isWhatsAppCompatible, receiptLink, shareReceipt } from '../receipt';
+import {
+  isWhatsAppCompatible,
+  prepareReceiptShare,
+  receiptLink,
+  sharePreparedReceipt,
+  type PreparedReceipt
+} from '../receipt';
 import { loadReceiptDataForSale, lookupCustomerPhone } from '../saleReceipt';
 import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 import { codeMatches } from '../../../lib/barcode/codeMatching';
@@ -303,7 +309,12 @@ export function Mobile2Sell() {
   const [isParkedOpen, setIsParkedOpen] = useState(false);
   const [parkedOrders, setParkedOrders] = useState<M2ParkedOrder[]>([]);
   const [isLoadingParked, setIsLoadingParked] = useState(false);
+  const [isPreparingDone, setIsPreparingDone] = useState(false);
   const [isSharingDone, setIsSharingDone] = useState(false);
+  const [doneShare, setDoneShare] = useState<{
+    phone: string;
+    prepared: PreparedReceipt | null;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -355,6 +366,51 @@ export function Mobile2Sell() {
       active = false;
     };
   }, [docType, screen]);
+
+  // Deja el PDF y el teléfono listos al llegar a «Hecho», para que al tocar
+  // «Hablar con el cliente» el menú nativo reciba el archivo adjunto.
+  useEffect(() => {
+    if (!done) {
+      setDoneShare(null);
+      setIsPreparingDone(false);
+      setIsSharingDone(false);
+      return;
+    }
+    if (!(done.customerId || done.customerPhone)) {
+      setDoneShare(null);
+      setIsPreparingDone(false);
+      return;
+    }
+    let active = true;
+    setIsPreparingDone(true);
+    setDoneShare(null);
+    (async () => {
+      try {
+        const phone = await lookupCustomerPhone({
+          customerId: done.customerId,
+          customerName: done.customerName,
+          customerDoc: done.customerDoc,
+          fallbackPhone: done.customerPhone
+        });
+        if (!active) return;
+        let prepared: PreparedReceipt | null = null;
+        if (phone.trim() && isWhatsAppCompatible(phone) && done.saleId) {
+          const receiptData = await loadReceiptDataForSale(done.saleId);
+          if (receiptData) {
+            prepared = await prepareReceiptShare(receiptData, receiptLink(receiptData.saleId));
+          }
+        }
+        if (active) setDoneShare({ phone, prepared });
+      } catch {
+        if (active) setDoneShare({ phone: done.customerPhone || '', prepared: null });
+      } finally {
+        if (active) setIsPreparingDone(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [done]);
 
   /* ------------------------------- Totales -------------------------------- */
 
@@ -1015,6 +1071,8 @@ export function Mobile2Sell() {
       changeUsd: roundMoney(changeUsd),
       warning
     });
+    setDoneShare(null);
+    setIsPreparingDone(true);
     setCart([]);
     setCartDiscount(null);
     setPayments([]);
@@ -1219,35 +1277,32 @@ export function Mobile2Sell() {
     navigate(`/movil2/recibo/${done.saleId}`);
   };
 
-  /** «Hablar con el cliente»: envía el comprobante en PDF por WhatsApp. */
+  /** «Hablar con el cliente»: envía saludo, agradecimiento y PDF adjunto. */
   const shareDoneReceipt = async () => {
-    if (!done || isSharingDone) return;
-    if (!done.saleId) {
-      show('No se encontró el comprobante de esta venta.');
+    if (!done || isSharingDone || isPreparingDone) return;
+    if (!doneShare) {
+      show('No se pudo preparar el comprobante de esta venta.');
+      return;
+    }
+    if (!doneShare.phone.trim()) {
+      show('El cliente no tiene teléfono registrado en la base de datos.');
+      return;
+    }
+    if (!isWhatsAppCompatible(doneShare.phone)) {
+      show('El teléfono del cliente no es compatible con WhatsApp.');
+      return;
+    }
+    if (!doneShare.prepared) {
+      show(
+        done.saleId
+          ? 'No se pudo preparar el PDF del comprobante.'
+          : 'No se encontró el comprobante de esta venta.'
+      );
       return;
     }
     setIsSharingDone(true);
     try {
-      const phone = await lookupCustomerPhone({
-        customerId: done.customerId,
-        customerName: done.customerName,
-        customerDoc: done.customerDoc,
-        fallbackPhone: done.customerPhone
-      });
-      if (!phone.trim()) {
-        show('El cliente no tiene teléfono registrado en la base de datos.');
-        return;
-      }
-      if (!isWhatsAppCompatible(phone)) {
-        show('El teléfono del cliente no es compatible con WhatsApp.');
-        return;
-      }
-      const receiptData = await loadReceiptDataForSale(done.saleId);
-      if (!receiptData) {
-        show('No se encontró el comprobante de esta venta.');
-        return;
-      }
-      const result = await shareReceipt(receiptData, receiptLink(receiptData.saleId), phone);
+      const result = await sharePreparedReceipt(doneShare.prepared, doneShare.phone);
       show(
         result === 'shared'
           ? 'Recibo compartido por WhatsApp.'
@@ -1972,10 +2027,14 @@ export function Mobile2Sell() {
               type="button"
               className="m2-done__wa"
               onClick={() => void shareDoneReceipt()}
-              disabled={isSharingDone}
+              disabled={isPreparingDone || isSharingDone}
             >
               <span aria-hidden="true">💬</span>
-              {isSharingDone ? 'Preparando PDF…' : 'Hablar con el cliente'}
+              {isPreparingDone
+                ? 'Preparando PDF…'
+                : isSharingDone
+                  ? 'Enviando…'
+                  : 'Hablar con el cliente'}
             </button>
           ) : null}
 

@@ -44,18 +44,27 @@ export function receiptMessage(data: ReceiptData, link: string): string {
   const name = data.clientName && data.clientName !== 'Consumidor final' ? ` ${data.clientName}` : '';
   const docLabel = receiptDocLabel(data.docType).toLowerCase();
   const lines = [
-    `Hola${name}, ¡gracias por su compra!`,
-    `Le compartimos su ${docLabel} N.° ${data.docNumber} de ${data.business.name} en formato PDF.`,
+    `Hola${name}, saludos. ¡Gracias por su compra!`,
+    `Adjuntamos su ${docLabel} N.° ${data.docNumber} de ${data.business.name} en formato PDF.`,
     `Total: ${ves(data.totalVES)} (${usd(data.totalUSD)}).`,
     link ? `Puede verificarlo aquí: ${link}` : ''
   ];
   return lines.filter(Boolean).join(' ');
 }
 
-export function receiptWhatsappUrl(data: ReceiptData, link: string, phone: string): string {
+export function receiptUrlFor(
+  phone: string,
+  message: string,
+  fallbackData?: ReceiptData,
+  fallbackLink = ''
+): string {
   const target = whatsappNumber(phone);
-  const text = encodeURIComponent(receiptMessage(data, link));
+  const text = encodeURIComponent(message || (fallbackData ? receiptMessage(fallbackData, fallbackLink) : ''));
   return target ? `https://wa.me/${target}?text=${text}` : `https://wa.me/?text=${text}`;
+}
+
+export function receiptWhatsappUrl(data: ReceiptData, link: string, phone: string): string {
+  return receiptUrlFor(phone, receiptMessage(data, link));
 }
 
 /* --------------------------------- PDF ----------------------------------- */
@@ -256,9 +265,93 @@ export async function downloadReceiptPdf(data: ReceiptData): Promise<void> {
 }
 
 /**
- * Comparte el PDF y el enlace por WhatsApp. En teléfonos con Web Share se
- * adjunta el PDF; si no, se abre WhatsApp con el mensaje y el enlace.
+ * PDF y mensaje ya armados para compartir. Se preparan antes del clic para
+ * conservar la activación del usuario y poder adjuntar el archivo en móvil.
  */
+export interface PreparedReceipt {
+  file: File;
+  message: string;
+  title: string;
+}
+
+export async function prepareReceiptShare(
+  data: ReceiptData,
+  link: string
+): Promise<PreparedReceipt> {
+  const doc = await buildReceiptPdf(data);
+  const file = new File([doc.output('blob')], pdfFileName(data), {
+    type: 'application/pdf'
+  });
+  return {
+    file,
+    message: receiptMessage(data, link),
+    title: `Recibo ${data.docNumber}`
+  };
+}
+
+function downloadPreparedFile(file: File): void {
+  const url = URL.createObjectURL(file);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = file.name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Envía el comprobante por WhatsApp con el mensaje y el PDF adjunto. Debe
+ * llamarse directamente desde el clic: el PDF ya está armado, así el menú
+ * nativo de compartir recibe el archivo junto al saludo y el agradecimiento.
+ */
+export async function sharePreparedReceipt(
+  prepared: PreparedReceipt,
+  phone: string
+): Promise<'shared' | 'whatsapp'> {
+  if (!isWhatsAppCompatible(phone)) {
+    throw new Error('El teléfono del cliente no es compatible con WhatsApp.');
+  }
+  const nav = navigator as unknown as {
+    canShare?: (data?: ShareData & { files?: File[] }) => boolean;
+    share?: (data?: ShareData & { files?: File[] }) => Promise<void>;
+  };
+  let canShareFiles = false;
+  try {
+    canShareFiles = Boolean(
+      nav.share &&
+        nav.canShare?.({
+          files: [prepared.file],
+          text: prepared.message,
+          title: prepared.title
+        })
+    );
+  } catch {
+    canShareFiles = false;
+  }
+
+  if (canShareFiles && nav.share) {
+    try {
+      await nav.share({
+        files: [prepared.file],
+        text: prepared.message,
+        title: prepared.title
+      });
+      return 'shared';
+    } catch (error) {
+      // El usuario puede cancelar el diálogo del sistema: se trata como hecho.
+      if ((error as Error)?.name === 'AbortError') return 'shared';
+    }
+  }
+
+  // Sin compartir archivos (escritorio o navegador sin soporte): se descarga el
+  // PDF y se abre WhatsApp con el saludo y el agradecimiento ya escritos.
+  downloadPreparedFile(prepared.file);
+  window.open(receiptUrlFor(phone, prepared.message), '_blank', 'noopener');
+  return 'whatsapp';
+}
+
+/** Compatibilidad: prepara y comparte el comprobante en un solo paso. */
 export async function shareReceipt(
   data: ReceiptData,
   link: string,
@@ -267,28 +360,6 @@ export async function shareReceipt(
   if (!isWhatsAppCompatible(phone)) {
     throw new Error('El teléfono del cliente no es compatible con WhatsApp.');
   }
-  const message = receiptMessage(data, link);
-  const doc = await buildReceiptPdf(data);
-  try {
-    const file = new File([doc.output('blob')], pdfFileName(data), {
-      type: 'application/pdf'
-    });
-    const nav = navigator as Navigator & {
-      canShare?: (data?: ShareData & { files?: File[] }) => boolean;
-      share?: (data?: ShareData & { files?: File[] }) => Promise<void>;
-    };
-    if (nav.canShare?.({ files: [file] }) && nav.share) {
-      await nav.share({ files: [file], text: message, title: `Recibo ${data.docNumber}` });
-      return 'shared';
-    }
-  } catch (error) {
-    // El usuario puede cancelar el diálogo del sistema: se trata como hecho.
-    if ((error as Error)?.name === 'AbortError') return 'shared';
-  }
-
-  // Sin compartir archivos (escritorio o navegador sin soporte): se descarga el
-  // PDF y se abre WhatsApp con los datos de la factura ya escritos.
-  doc.save(pdfFileName(data));
-  window.open(receiptWhatsappUrl(data, link, phone), '_blank', 'noopener');
-  return 'whatsapp';
+  const prepared = await prepareReceiptShare(data, link);
+  return sharePreparedReceipt(prepared, phone);
 }

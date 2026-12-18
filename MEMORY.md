@@ -466,6 +466,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-18** (arnés temporal eliminado, 16/16 PASS) a 320/390/430 px: PDF `recibo-FACT-00000007.pdf` (397 KB), apertura de `wa.me/584141234567`, mensaje con «gracias por su compra» y tipo/número, compartición nativa en 390 y sin desbordes. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-18, PDF preparado antes del clic y mensaje de saludo)
+- **«Hablar con el cliente» y WhatsApp del recibo**: el PDF y el mensaje se preparan al cargar la pantalla (`prepareReceiptShare`) y el clic llama directo a `navigator.share` con `files` + `text` (`sharePreparedReceipt`), conservando la activación del usuario para adjuntar el archivo en el mismo envío. Antes el `await` de generar el PDF hacía fallar la compartición nativa y caía al respaldo.
+- **Mensaje**: «Hola …, saludos. ¡Gracias por su compra! Adjuntamos su factura/nota de entrega N.° … de … en formato PDF…». El botón muestra «Preparando PDF…» hasta que el archivo está listo; en escritorio sin Web Share mantiene descarga + `wa.me`.
+- **Verificación 2026-12-18** (arnés temporal eliminado, 16/16 PASS) a 320/390/430 px: `navigator.share` recibe el PDF adjunto y el texto con saludo/agradecimiento con activación activa, respaldo `wa.me` + PDF, recibo y Vender, sin desbordes. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
