@@ -7745,6 +7745,33 @@ const SALE_RECEIPTS_BUCKET = 'sale-receipts';
 const SALE_RECEIPTS_DIR = path.resolve(DATA_DIR, 'sale-receipts');
 const SALE_RECEIPT_MAX_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Garantiza que el bucket de comprobantes exista y sea privado: el PDF solo se
+ * entrega a través del dominio de la app, nunca con la URL de Supabase.
+ */
+async function ensureSaleReceiptsBucket(): Promise<void> {
+  try {
+    const info = await supabaseServer.storage.getBucket(SALE_RECEIPTS_BUCKET);
+    if (info.error) {
+      await supabaseServer.storage.createBucket(SALE_RECEIPTS_BUCKET, {
+        public: false,
+        fileSizeLimit: SALE_RECEIPT_MAX_BYTES,
+        allowedMimeTypes: ['application/pdf']
+      });
+      return;
+    }
+    if (info.data?.public) {
+      await supabaseServer.storage.updateBucket(SALE_RECEIPTS_BUCKET, {
+        public: false,
+        fileSizeLimit: SALE_RECEIPT_MAX_BYTES,
+        allowedMimeTypes: ['application/pdf']
+      });
+    }
+  } catch {
+    // Best-effort: si falla la consulta, la subida decide si puede continuar.
+  }
+}
+
 app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext?.organizationId;
@@ -7808,17 +7835,20 @@ app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
     const safeDoc = String(saleDocNumber || saleId).replace(/[^\w-]+/g, '-');
     const fileName = `recibo-${safeDoc}.pdf`;
     const storagePath = `tenants/${orgId}/receipts/${saleId}/recibo.pdf`;
+    const localUrl = `/api/public/sale-receipts/tenants/${encodeURIComponent(orgId)}/receipts/${encodeURIComponent(saleId)}/recibo.pdf`;
 
-    // 1) Bucket de objetos de Supabase Storage
+    // 1) Bucket privado de Supabase Storage: se descarga mediante el proxy de
+    // la app para no exponer la dirección del proyecto Supabase.
     if (isSupabaseConfigured && SUPABASE_SERVICE_ROLE_KEY) {
       try {
+        await ensureSaleReceiptsBucket();
         let uploadRes = await supabaseServer.storage
           .from(SALE_RECEIPTS_BUCKET)
           .upload(storagePath, buffer, { contentType: 'application/pdf', upsert: true });
 
         if (uploadRes.error && /not found|bucket/i.test(uploadRes.error.message || '')) {
           await supabaseServer.storage.createBucket(SALE_RECEIPTS_BUCKET, {
-            public: true,
+            public: false,
             fileSizeLimit: SALE_RECEIPT_MAX_BYTES,
             allowedMimeTypes: ['application/pdf']
           });
@@ -7828,15 +7858,10 @@ app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
         }
 
         if (!uploadRes.error) {
-          const publicUrl = supabaseServer.storage
-            .from(SALE_RECEIPTS_BUCKET)
-            .getPublicUrl(storagePath)?.data?.publicUrl;
-          if (publicUrl) {
-            return res.json({
-              success: true,
-              data: { url: publicUrl, path: storagePath, fileName, storage: 'supabase' }
-            });
-          }
+          return res.json({
+            success: true,
+            data: { url: localUrl, path: storagePath, fileName, storage: 'supabase' }
+          });
         }
       } catch (storageErr) {
         console.warn('Aviso subiendo comprobante PDF a Supabase Storage, usando respaldo local:', storageErr);
@@ -7852,7 +7877,6 @@ app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
     }
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(targetFile, buffer);
-    const localUrl = `/api/public/sale-receipts/tenants/${encodeURIComponent(orgId)}/receipts/${encodeURIComponent(saleId)}/recibo.pdf`;
     return res.json({
       success: true,
       data: { url: localUrl, path: storagePath, fileName, storage: 'local' }
@@ -7862,8 +7886,10 @@ app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
   }
 });
 
-// Lectura pública del respaldo local de comprobantes de venta en PDF.
-app.get('/api/public/sale-receipts/tenants/:orgId/receipts/:saleId/recibo.pdf', (req, res) => {
+// Lectura pública del comprobante en PDF a través del dominio de la app.
+// Primero busca el respaldo local y, si no existe, lo descarga el servidor
+// desde el bucket privado de Supabase (nunca se redirige a la URL de Storage).
+app.get('/api/public/sale-receipts/tenants/:orgId/receipts/:saleId/recibo.pdf', async (req, res) => {
   const orgId = String(req.params.orgId || '').trim();
   const saleId = String(req.params.saleId || '').trim();
   if (!/^[a-zA-Z0-9_-]{2,64}$/.test(orgId) || !isValidUuid(saleId)) {
@@ -7875,15 +7901,39 @@ app.get('/api/public/sale-receipts/tenants/:orgId/receipts/:saleId/recibo.pdf', 
   if (!resolvedPath.startsWith(baseDir + path.sep)) {
     return res.status(403).json({ success: false, error: 'Acceso denegado.' });
   }
-  if (!fs.existsSync(resolvedPath)) {
-    return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
+
+  const sendPdf = (pdf: Buffer) => {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="recibo.pdf"');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(pdf);
+  };
+
+  try {
+    if (fs.existsSync(resolvedPath)) {
+      return sendPdf(fs.readFileSync(resolvedPath));
+    }
+  } catch {
+    // Si el archivo local no se puede leer, se intenta el bucket.
   }
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'inline; filename="recibo.pdf"');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  return res.sendFile(resolvedPath);
+  if (isSupabaseConfigured && SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const storagePath = `tenants/${orgId}/receipts/${saleId}/recibo.pdf`;
+      const { data, error } = await supabaseServer.storage
+        .from(SALE_RECEIPTS_BUCKET)
+        .download(storagePath);
+      if (!error && data) {
+        const pdfBuffer = Buffer.from(await data.arrayBuffer());
+        if (pdfBuffer.length > 0) return sendPdf(pdfBuffer);
+      }
+    } catch (storageErr) {
+      console.warn('Aviso descargando comprobante PDF desde Supabase Storage:', storageErr);
+    }
+  }
+
+  return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
 });
 
 // ---------------------------------------------------------------------------

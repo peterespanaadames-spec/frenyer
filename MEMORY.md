@@ -480,6 +480,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-18** (arnés temporal eliminado, 14/14 PASS) a 320/390/430 px: subida del PDF (base64 `%PDF-`), apertura directa de `wa.me/584141234567` sin `navigator.share`, mensaje con PDF y verificación, respaldo con descarga si falla la subida, recibo y Vender, sin desbordes. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-18, PDF servido desde el dominio de la app sin exponer Supabase)
+- **Enlace del comprobante**: `POST /api/sales/receipt-pdf` devuelve siempre la ruta relativa de la app `/api/public/sale-receipts/tenants/{orgId}/receipts/{saleId}/recibo.pdf`; el cliente la resuelve contra `window.location.origin` antes de armar el mensaje de WhatsApp. Nunca se usa `getPublicUrl` ni se muestra `*.supabase.co`.
+- **Bucket privado**: `ensureSaleReceiptsBucket` crea `sale-receipts` con `public: false` y, si ya existía público, lo actualiza a privado (best-effort). `GET /api/public/sale-receipts/...` sirve el PDF local o lo descarga el servidor con service role desde Storage y lo entrega con `application/pdf`, sin redirigir a Supabase.
+- **Verificación 2026-12-18** (arnés temporal eliminado, 13/13 PASS) a 320/390/430 px: el mensaje de Vender y Recibo contiene la URL de la app y ninguna mención a `supabase.co`, sin desbordes ni errores JS. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita; los enlaces directos de Supabase ya enviados dejan de funcionar al volver privado el bucket.
+
 
 
 

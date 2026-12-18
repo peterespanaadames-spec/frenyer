@@ -303,7 +303,11 @@ export async function uploadReceiptPdf(saleId: string, file: File): Promise<stri
   if (!res.ok || !payload?.success || !payload?.data?.url) {
     throw new Error(payload?.error || 'No se pudo almacenar el PDF del comprobante.');
   }
-  return String(payload.data.url);
+  const rawUrl = String(payload.data.url);
+  if (rawUrl.startsWith('/') && typeof window !== 'undefined') {
+    return `${window.location.origin}${rawUrl}`;
+  }
+  return rawUrl;
 }
 
 export async function prepareReceiptShare(
