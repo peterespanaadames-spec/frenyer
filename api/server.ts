@@ -12479,6 +12479,100 @@ app.get('/api/auth/session', async (req, res) => {
   });
 });
 
+/** Cambio de contraseña del usuario autenticado; valida la contraseña actual. */
+app.post('/api/auth/change-password', authenticateSupabaseRequest, async (req: Request, res: AuthenticatedResponse) => {
+  const ip = getClientIp(req);
+  const ctx = res.locals.supabaseContext;
+
+  if (!ctx || ctx.isLocalSession) {
+    return res.status(400).json({
+      success: false,
+      error: 'La sesión local no usa contraseña de usuario. Inicia sesión con tu correo para cambiarla.'
+    });
+  }
+
+  const userId = String(ctx.userId || '');
+  const email = String(ctx.userEmail || '').trim().toLowerCase();
+  if (!userId || !email) {
+    return res.status(401).json({
+      success: false,
+      error: 'Sesión requerida. Inicia sesión para cambiar tu contraseña.'
+    });
+  }
+
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({ success: false, error: 'Supabase no está configurado en el servidor.' });
+  }
+
+  const limit = checkRateLimit(`change-password:${userId}`, 5, 15 * 60_000);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Demasiados intentos. Espera ${limit.retryAfterSeconds} segundos antes de reintentar.`
+    });
+  }
+
+  const { currentPassword, newPassword } = req.body || {};
+  const current = typeof currentPassword === 'string' ? currentPassword : '';
+  const next = typeof newPassword === 'string' ? newPassword : '';
+
+  if (!current || !next) {
+    return res.status(400).json({
+      success: false,
+      error: 'Debes indicar tu contraseña actual y la nueva contraseña.'
+    });
+  }
+  if (next.length < 6) {
+    return res.status(400).json({
+      success: false,
+      error: 'La nueva contraseña debe tener al menos 6 caracteres.'
+    });
+  }
+  if (next.length > 72) {
+    return res.status(400).json({
+      success: false,
+      error: 'La nueva contraseña no puede superar los 72 caracteres.'
+    });
+  }
+  if (current === next) {
+    return res.status(400).json({
+      success: false,
+      error: 'La nueva contraseña debe ser distinta a la actual.'
+    });
+  }
+
+  // Verificar la contraseña actual con una sesión temporal que se revoca de inmediato.
+  const verify = await supabaseAuthRequest('token?grant_type=password', {
+    email,
+    password: current
+  });
+  if (verify.error || !verify.data?.access_token) {
+    logAuthEvent('CAMBIO_CLAVE_FALLIDO', ip, `usuario=${userId} motivo=clave_actual`);
+    return res.status(400).json({ success: false, error: 'La contraseña actual no es correcta.' });
+  }
+  try {
+    await supabaseAuthRequest('logout', {}, 'POST', verify.data.access_token);
+  } catch {
+    // La sesión temporal expira por sí sola si no se pudo revocar.
+  }
+
+  const { error: updateError } = await supabaseServer.auth.admin.updateUserById(userId, { password: next });
+  if (updateError) {
+    logAuthEvent('CAMBIO_CLAVE_ERROR', ip, `usuario=${userId} motivo=${updateError.message}`);
+    return res.status(500).json({
+      success: false,
+      error: 'No se pudo actualizar la contraseña. Intenta nuevamente.'
+    });
+  }
+
+  resetRateLimit(`change-password:${userId}`);
+  logAuthEvent('CAMBIO_CLAVE_OK', ip, `usuario=${userId}`);
+  return res.json({
+    success: true,
+    data: { message: 'Contraseña actualizada correctamente.' }
+  });
+});
+
 /** Lista las organizaciones a las que pertenece el usuario autenticado. */
 app.get('/api/auth/organizations', authenticateSupabaseRequest, async (req, res: AuthenticatedResponse) => {
   const userId = res.locals.supabaseContext?.userId;

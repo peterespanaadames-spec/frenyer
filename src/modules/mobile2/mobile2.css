@@ -1341,7 +1341,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 24px 2px;
+  padding: 24px 2px 4px;
 }
 
 .m2-profile__name {
@@ -1386,6 +1386,195 @@
   text-align: right;
   color: var(--m2-ink);
   overflow-wrap: anywhere;
+}
+
+/* Gestión de cuentas y seguridad dentro del perfil */
+
+.m2-profile__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m2-profile__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.m2-profile__section-title {
+  font-family: var(--m2-font);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--m2-ink);
+}
+
+.m2-profile__add {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.m2-profile__card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  background: var(--m2-card);
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+}
+
+.m2-profile__card .m2-empty {
+  padding: 18px 8px;
+}
+
+.m2-profile__hint {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--m2-muted);
+}
+
+.m2-profile__subhead {
+  padding: 10px 0 2px;
+  font-family: var(--m2-font);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--m2-muted);
+}
+
+.m2-accountrow {
+  width: 100%;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--m2-soft);
+  background: none;
+  color: var(--m2-ink);
+  text-align: left;
+}
+
+.m2-accountrow:last-child {
+  border-bottom: 0;
+}
+
+.m2-accountrow:active {
+  transform: scale(0.99);
+}
+
+.m2-accountrow__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m2-accountrow__name {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.m2-accountrow__sub {
+  font-size: 12.5px;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+.m2-accountrow__side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.m2-accountrow__amount {
+  font-family: var(--m2-font);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.m2-accountrow--inactive .m2-accountrow__name,
+.m2-accountrow--inactive .m2-accountrow__amount {
+  color: var(--m2-muted);
+}
+
+.m2-accountrow__chevron {
+  flex: 0 0 auto;
+  color: var(--m2-muted);
+}
+
+.m2-linkbtn--row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m2-sheet__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m2-sheet__actions-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m2-sheet__actions .m2-btn,
+.m2-sheet__actions-row .m2-btn {
+  min-height: 50px;
+}
+
+.m2-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 2px solid #fecaca;
+  border-radius: var(--m2-radius-sm);
+  background: #fef2f2;
+}
+
+.m2-confirm__text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #b91c1c;
+}
+
+@media (max-width: 360px) {
+  .m2-profile__card {
+    padding: 8px 12px;
+  }
+
+  .m2-profile__add {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .m2-accountrow__amount {
+    font-size: 13.5px;
+  }
 }
 
 /* --------------------------- Venta (6 pantallas) -------------------------- */

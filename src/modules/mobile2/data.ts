@@ -129,9 +129,20 @@ export interface M2Receivable {
 export interface M2Account {
   id: string;
   name: string;
+  number?: string;
   currency: 'USD' | 'VES';
   type: string;
+  status?: string;
   balance?: number;
+}
+
+export interface M2BankAccountInput {
+  bank_name: string;
+  account_number: string;
+  account_type: string;
+  currency: 'USD' | 'VES';
+  balance?: number;
+  status?: string;
 }
 
 export interface M2Customer {
@@ -1469,6 +1480,18 @@ export async function payReceivable(
 
 /* ------------------------------- Catálogos -------------------------------- */
 
+function mapBankAccount(a: any): M2Account {
+  return {
+    id: pick(a?.id),
+    name: pick(a?.bank_name, 'Caja'),
+    number: pick(a?.account_number),
+    currency: a?.currency === 'VES' ? 'VES' : 'USD',
+    type: pick(a?.account_type, 'Efectivo'),
+    status: pick(a?.status, 'Activo'),
+    balance: num(a?.balance)
+  };
+}
+
 export async function loadBankAccounts(includeInactive = false): Promise<Result<M2Account[]>> {
   const result = await readJson('/api/bank-accounts');
   if (!result.ok) return { ok: false, error: result.error };
@@ -1488,14 +1511,92 @@ export async function loadBankAccounts(includeInactive = false): Promise<Result<
             status !== 'papelera')
         );
       })
-      .map((a: any) => ({
-        id: pick(a.id),
-        name: pick(a.bank_name, 'Caja'),
-        currency: a.currency === 'VES' ? 'VES' : 'USD',
-        type: pick(a.account_type, 'Efectivo'),
-        balance: num(a.balance)
-      }))
+      .map(mapBankAccount)
   };
+}
+
+/** Crea una cuenta bancaria desde Móvil 2. */
+export async function createBankAccount(input: M2BankAccountInput): Promise<Result<M2Account>> {
+  try {
+    const res = await authenticatedFetch('/api/bank-accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...input,
+        balance: roundMoney(input.balance ?? 0),
+        status: input.status || 'Activo'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo crear la cuenta bancaria.' };
+    }
+    return { ok: true, data: mapBankAccount(json.data || input) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo crear la cuenta bancaria.' };
+  }
+}
+
+/** Actualiza los datos de una cuenta bancaria existente. */
+export async function updateBankAccount(
+  id: string,
+  updates: Partial<M2BankAccountInput>
+): Promise<Result<M2Account>> {
+  try {
+    const res = await authenticatedFetch(`/api/bank-accounts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates)
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo actualizar la cuenta bancaria.' };
+    }
+    return { ok: true, data: mapBankAccount({ id, ...updates, ...(json.data || {}) }) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo actualizar la cuenta bancaria.' };
+  }
+}
+
+/** Desactiva una cuenta bancaria (o la elimina definitivamente si permanent = true). */
+export async function deleteBankAccount(
+  id: string,
+  permanent = false
+): Promise<Result<{ permanent: boolean }>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/bank-accounts/${encodeURIComponent(id)}${permanent ? '?permanent=true' : ''}`,
+      { method: 'DELETE' }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo desactivar la cuenta bancaria.' };
+    }
+    return { ok: true, data: { permanent: Boolean(json.permanent) } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo desactivar la cuenta bancaria.' };
+  }
+}
+
+/** Cambia la contraseña del usuario autenticado validando la contraseña actual. */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<Result<{ message: string }>> {
+  try {
+    const res = await authenticatedFetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo cambiar la contraseña.' };
+    }
+    return { ok: true, data: { message: json.data?.message || 'Contraseña actualizada correctamente.' } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Error de conexión al cambiar la contraseña.' };
+  }
 }
 
 export interface M2BankMovement {
