@@ -18,10 +18,19 @@ const ves = (value: number) =>
 export function whatsappNumber(phone: string): string {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return '';
+  if (digits.startsWith('0058')) return `58${digits.slice(4)}`;
   if (digits.startsWith('58')) return digits;
-  if (digits.length === 10) return `58${digits}`;
   if (digits.length === 11 && digits.startsWith('0')) return `58${digits.slice(1)}`;
+  if (digits.length === 10) return `58${digits}`;
   return digits;
+}
+
+/** Verifica que el número normalizado tenga formato válido para WhatsApp. */
+export function isWhatsAppCompatible(phone: string): boolean {
+  const target = whatsappNumber(phone);
+  if (!target) return false;
+  if (/^58\d{10}$/.test(target)) return true;
+  return /^\d{10,15}$/.test(target);
 }
 
 /** Enlace público del comprobante (página de verificación). */
@@ -32,10 +41,13 @@ export function receiptLink(saleId?: string): string {
 
 /** Mensaje que recibe el cliente por WhatsApp. */
 export function receiptMessage(data: ReceiptData, link: string): string {
+  const name = data.clientName && data.clientName !== 'Consumidor final' ? ` ${data.clientName}` : '';
+  const docLabel = receiptDocLabel(data.docType).toLowerCase();
   const lines = [
-    `Hola ${data.clientName || 'cliente'}, aquí está su comprobante ${data.docNumber} de ${data.business.name}.`,
+    `Hola${name}, ¡gracias por su compra!`,
+    `Le compartimos su ${docLabel} N.° ${data.docNumber} de ${data.business.name} en formato PDF.`,
     `Total: ${ves(data.totalVES)} (${usd(data.totalUSD)}).`,
-    link ? `Puede verlo aquí: ${link}` : ''
+    link ? `Puede verificarlo aquí: ${link}` : ''
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -252,6 +264,9 @@ export async function shareReceipt(
   link: string,
   phone: string
 ): Promise<'shared' | 'whatsapp'> {
+  if (!isWhatsAppCompatible(phone)) {
+    throw new Error('El teléfono del cliente no es compatible con WhatsApp.');
+  }
   const message = receiptMessage(data, link);
   const doc = await buildReceiptPdf(data);
   try {

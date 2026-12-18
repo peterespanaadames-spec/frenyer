@@ -20,7 +20,8 @@ import {
   formatUsd,
   useToast
 } from '../ui';
-import { receiptLink, shareReceipt } from '../receipt';
+import { receiptLink, isWhatsAppCompatible, shareReceipt } from '../receipt';
+import { loadCustomers } from '../data';
 
 interface ReceiptItem {
   id: string;
@@ -55,6 +56,7 @@ interface SaleDetail {
   totalUsd: number;
   totalVes: number;
   notes: string;
+  customerId: string;
   customerName: string;
   customerDoc: string;
   customerPhone: string;
@@ -136,6 +138,7 @@ async function loadSale(id: string): Promise<SaleDetail | null> {
     totalUsd: Number(sale.total_usd) || 0,
     totalVes: Number(sale.total_ves) || (Number(sale.total_usd) || 0) * exchangeRate,
     notes: sale.notes || '',
+    customerId: sale.customer_id || '',
     customerName: customer?.name || 'Consumidor final',
     customerDoc: customer
       ? `${customer.doc_type ? `${customer.doc_type} ` : ''}${customer.doc_number || ''}`.trim()
@@ -154,6 +157,7 @@ export function Mobile2Receipt() {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -246,20 +250,64 @@ export function Mobile2Receipt() {
     );
   };
 
-  const onWhatsAppPdf = async () => {
-    if (!receiptData) return;
-    const link = receiptLink(receiptData.saleId);
+  /**
+   * Busca el teléfono vigente del cliente en la base de datos de clientes.
+   * Si la consulta falla o el cliente no está enlazado, usa el del reporte.
+   */
+  const lookupCustomerPhone = async (): Promise<string> => {
+    if (!sale) return '';
     try {
-      const result = await shareReceipt(receiptData, link, sale?.customerPhone || '');
+      const result = await loadCustomers();
+      if (result.ok && result.data && result.data.length > 0) {
+        if (sale.customerId) {
+          const byId = result.data.find((entry) => entry.id === sale.customerId);
+          if (byId?.phone) return byId.phone;
+        }
+        const saleDoc = sale.customerDoc.replace(/\D/g, '');
+        if (saleDoc) {
+          const byDoc = result.data.find(
+            (entry) => entry.docNumber && entry.docNumber.replace(/\D/g, '') === saleDoc
+          );
+          if (byDoc?.phone) return byDoc.phone;
+        }
+        const saleName = sale.customerName.trim().toLowerCase();
+        if (saleName && saleName !== 'consumidor final') {
+          const byName = result.data.find(
+            (entry) => entry.name.trim().toLowerCase() === saleName && Boolean(entry.phone)
+          );
+          if (byName?.phone) return byName.phone;
+        }
+      }
+    } catch {
+      // La consulta es de apoyo: se continúa con el teléfono ya cargado.
+    }
+    return sale.customerPhone || '';
+  };
+
+  const onWhatsAppPdf = async () => {
+    if (!receiptData || !sale || isSharingWhatsApp) return;
+    setIsSharingWhatsApp(true);
+    try {
+      const phone = await lookupCustomerPhone();
+      if (!phone.trim()) {
+        show('El cliente no tiene teléfono registrado en la base de datos.');
+        return;
+      }
+      if (!isWhatsAppCompatible(phone)) {
+        show('El teléfono del cliente no es compatible con WhatsApp.');
+        return;
+      }
+      const link = receiptLink(receiptData.saleId);
+      const result = await shareReceipt(receiptData, link, phone);
       show(
         result === 'shared'
-          ? 'Recibo compartido.'
-          : sale?.customerPhone
-            ? 'PDF descargado y WhatsApp del cliente abierto.'
-            : 'PDF descargado. Elige el contacto en WhatsApp.'
+          ? 'Recibo compartido por WhatsApp.'
+          : 'PDF descargado y WhatsApp del cliente abierto.'
       );
     } catch (error: any) {
       show(error?.message || 'No se pudo generar el PDF.');
+    } finally {
+      setIsSharingWhatsApp(false);
     }
   };
 
@@ -426,9 +474,14 @@ export function Mobile2Receipt() {
           </div>
 
           <div className="m2-receipt__actions">
-            <button type="button" className="m2-btn m2-btn--green" onClick={() => void onWhatsAppPdf()}>
+            <button
+              type="button"
+              className="m2-btn m2-btn--green"
+              onClick={() => void onWhatsAppPdf()}
+              disabled={isSharingWhatsApp}
+            >
               <MessageCircle size={19} strokeWidth={2.3} aria-hidden="true" />
-              WhatsApp
+              {isSharingWhatsApp ? 'Preparando…' : 'WhatsApp'}
             </button>
             <button type="button" className="m2-btn" onClick={onPrint}>
               <Printer size={19} strokeWidth={2.3} aria-hidden="true" />

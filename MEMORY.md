@@ -454,6 +454,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px: fila única con número no editable, cliente como acción principal, aviso y no envío sin nombre, guardado y recuperación del pedido con borrado, descarga de PDF real (397 KB) y apertura de `wa.me/584141234567` con el mensaje. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, WhatsApp del recibo con búsqueda en base de datos)
+- **Botón WhatsApp del recibo**: al pulsarlo busca el teléfono vigente en `/api/customers` (por `customer_id`, documento o nombre; respaldo: teléfono del reporte). Valida compatibilidad con `isWhatsAppCompatible` (normaliza `0058`/`0…`/10 dígitos a `58…` y exige 10-15 dígitos; Venezuela `58` + 10). Si falta o es inválido, avisa y no envía.
+- **Envío**: genera el PDF real con jsPDF y el mensaje «Hola …, ¡gracias por su compra! Le compartimos su factura/nota de entrega N.° … en formato PDF…». En móvil usa `navigator.share({ files })`; como respaldo descarga el PDF y abre `wa.me` con el número internacional y el texto.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: PDF de la nota, teléfono tomado de la base de datos, mensaje con agradecimiento y tipo de documento, rechazo de número inválido y de cliente sin teléfono, compartición nativa del archivo y sin desbordes. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
