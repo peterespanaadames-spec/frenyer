@@ -486,6 +486,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-18** (arnés temporal eliminado, 13/13 PASS) a 320/390/430 px: el mensaje de Vender y Recibo contiene la URL de la app y ninguna mención a `supabase.co`, sin desbordes ni errores JS. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita; los enlaces directos de Supabase ya enviados dejan de funcionar al volver privado el bucket.
 
+## Estado (2026-12-18, Móvil 2: tarjetas de cuentas bancarias)
+- **Cuentas bancarias**: `/movil2/cuentas/bancos` muestra un resumen de saldo total (USD y VES por separado) y una tarjeta por cada cuenta activa registrada; sin totales globales de ingresos/egresos ni listado global de movimientos. Si hay más cuentas, se agregan más tarjetas.
+- **Detalle**: al tocar una tarjeta se abre `/movil2/cuentas/bancos/:accountId` con pestañas Día/Semana/Mes/Año, Entradas/Salidas/Neto y todas las transacciones del periodo.
+- **Verificación 2026-12-18** (arnés temporal eliminado, 32/32 PASS) a 320/390/430 px, incluyendo 5 cuentas y exclusión de inactivas. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: resto de la ronda Móvil 2 (comprobantes, reporte, perfil); commit/publicación solo con orden explícita.
+
 
 
 

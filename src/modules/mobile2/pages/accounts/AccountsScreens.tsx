@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, House } from 'lucide-react';
+import { ArrowLeft, ChevronRight, House, Landmark } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
 import { OperationReceiptModal } from '../../../../components/receipts/OperationReceiptModal';
 import type { OperationReceiptRow } from '../../../../lib/operationReceiptPrint';
@@ -234,91 +234,63 @@ function BankPeriodTabs({
   );
 }
 
-/** Referencia estable para cargar los movimientos de todas las cuentas. */
-const loadAllBankMovements = () => loadBankMovements();
-
 export function Mobile2BankAccountsScreen() {
   const navigate = useNavigate();
-  const [period, setPeriod] = useState<BankPeriod>('month');
   const { rows, isLoading, error } = useRows<M2Account>(loadBankAccounts);
-  const {
-    rows: movements,
-    isLoading: isLoadingMovements,
-    error: movementsError
-  } = useRows<M2BankMovement>(loadAllBankMovements);
   const totalUsd = roundMoney(rows.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + (row.balance || 0), 0));
   const totalVes = roundMoney(rows.filter((row) => row.currency === 'VES').reduce((sum, row) => sum + (row.balance || 0), 0));
 
-  const accountsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
-  const periodMovements = useMemo(
-    () =>
-      movements
-        .filter((movement) => inBankPeriod(movement.createdAt, period))
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-        .slice(0, 80),
-    [movements, period]
-  );
-
   return (
     <AccountsFrame title="Cuentas bancarias">
-      <TotalCard label="Total disponible" usd={totalUsd} ves={totalVes} />
-      <RowList
-        rows={rows.map((row) => ({
-          id: row.id,
-          title: row.name,
-          subtitle: row.type,
-          value: row.currency === 'VES' ? formatBs(row.balance || 0) : formatUsd(row.balance || 0),
-          valueSub: row.currency,
-          onClick: () => navigate(`/movil2/cuentas/bancos/${encodeURIComponent(row.id)}`)
-        }))}
-        isLoading={isLoading}
-        error={error}
-        emptyTitle="Sin cuentas bancarias"
-        emptyHint="Registra tus cuentas para ver aquí sus saldos."
-      />
-
-      <div className="m2-card m2-stack">
-        <div className="m2-inline">
-          <span className="m2-meta">Ingresos y egresos</span>
-          <span className="m2-amount m2-amount--sm">{periodMovements.length}</span>
+      <div className="m2-bank-summary">
+        <div className="m2-bank-summary__head">
+          <span className="m2-bank-summary__label">Saldo total en cuentas</span>
+          <span className="m2-bank-summary__count">
+            {rows.length} {rows.length === 1 ? 'cuenta' : 'cuentas'}
+          </span>
         </div>
-        <BankPeriodTabs value={period} onChange={setPeriod} />
-        {isLoadingMovements ? (
-          <M2Loading label="Cargando movimientos…" />
-        ) : movementsError ? (
-          <M2Error message={movementsError} />
-        ) : periodMovements.length === 0 ? (
-          <M2Empty title="Sin movimientos" hint="No hay ingresos ni egresos en este periodo." />
-        ) : (
-          <div className="m2-list">
-            {periodMovements.map((movement) => {
-              const account = accountsById.get(movement.bankAccountId);
-              const isEntry = movement.type === 'ENTRADA';
-              const money = account?.currency === 'VES' ? formatBs : formatUsd;
-              return (
-                <div key={movement.id} className="m2-row">
-                  <div className="m2-row__main">
-                    <div className="m2-row__title">{movement.concept}</div>
-                    <div className="m2-row__sub">
-                      {[
-                        account?.name || 'Cuenta',
-                        (movement.createdAt || '').slice(0, 10),
-                        movement.reference
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </div>
-                  </div>
-                  <div className={`m2-row__value ${isEntry ? 'm2-movement-in' : 'm2-movement-out'}`}>
-                    {isEntry ? '+' : '−'}
-                    {money(movement.amount)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className="m2-bank-summary__amounts">
+          <span className="m2-bank-summary__amount">{formatUsd(totalUsd)}</span>
+          <span className="m2-bank-summary__amount m2-bank-summary__amount--ves">{formatBs(totalVes)}</span>
+        </div>
       </div>
+
+      {error ? (
+        <M2Error message={error} />
+      ) : isLoading ? (
+        <M2Loading label="Cargando cuentas…" />
+      ) : rows.length === 0 ? (
+        <M2Empty
+          title="Sin cuentas bancarias"
+          hint="Registra tus cuentas para ver aquí sus saldos."
+        />
+      ) : (
+        <div className="m2-bankgrid">
+          {rows.map((account) => (
+            <button
+              key={account.id}
+              type="button"
+              className="m2-bankcard"
+              onClick={() => navigate(`/movil2/cuentas/bancos/${encodeURIComponent(account.id)}`)}
+              aria-label={`Ver ingresos y egresos de ${account.name}`}
+            >
+              <span className="m2-bankcard__head">
+                <span className="m2-bankcard__icon" aria-hidden="true">
+                  <Landmark size={18} strokeWidth={2.2} />
+                </span>
+                <ChevronRight size={17} strokeWidth={2.5} className="m2-bankcard__chevron" aria-hidden="true" />
+              </span>
+              <span className="m2-bankcard__name">{account.name}</span>
+              <span className="m2-bankcard__meta">
+                {account.type} · {account.currency}
+              </span>
+              <span className="m2-bankcard__amount">
+                {account.currency === 'VES' ? formatBs(account.balance || 0) : formatUsd(account.balance || 0)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </AccountsFrame>
   );
 }

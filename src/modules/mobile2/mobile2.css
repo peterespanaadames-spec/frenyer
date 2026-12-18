@@ -2674,6 +2674,139 @@ button.m2-stepper__value {
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* Resumen y tarjetas de cuentas bancarias registradas */
+.m2-bank-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--m2-radius);
+  background: var(--m2-ink);
+  color: #ffffff;
+}
+
+.m2-bank-summary__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.m2-bank-summary__label {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.m2-bank-summary__count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+}
+
+.m2-bank-summary__amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  min-width: 0;
+}
+
+.m2-bank-summary__amount {
+  font-family: var(--m2-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.m2-bank-summary__amount--ves {
+  font-size: 16px;
+  color: var(--m2-yellow);
+}
+
+.m2-bankgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m2-bankcard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 138px;
+  padding: 12px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+  text-align: left;
+  transition: transform 100ms ease-out;
+}
+
+.m2-bankcard:active {
+  transform: scale(0.97);
+}
+
+.m2-bankcard:focus-visible {
+  outline: 3px solid var(--m2-ink);
+  outline-offset: 2px;
+}
+
+.m2-bankcard__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.m2-bankcard__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--m2-green);
+  color: var(--m2-ink);
+}
+
+.m2-bankcard__chevron {
+  flex: 0 0 auto;
+  color: var(--m2-muted);
+}
+
+.m2-bankcard__name {
+  font-family: var(--m2-font);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.m2-bankcard__meta {
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+.m2-bankcard__amount {
+  margin-top: auto;
+  max-width: 100%;
+  font-family: var(--m2-font);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(14px, 4.1vw, 17px);
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
 .m2-accounts-total {
   display: flex;
   flex-direction: column;
@@ -2742,6 +2875,31 @@ button.m2-stepper__value {
   }
 
   .m2-hubcard__label {
+    font-size: 14px;
+  }
+
+  .m2-bank-summary {
+    padding: 12px 13px;
+  }
+
+  .m2-bank-summary__amount {
+    font-size: 21px;
+  }
+
+  .m2-bank-summary__amount--ves {
+    font-size: 15px;
+  }
+
+  .m2-bankgrid {
+    gap: 8px;
+  }
+
+  .m2-bankcard {
+    min-height: 132px;
+    padding: 10px;
+  }
+
+  .m2-bankcard__name {
     font-size: 14px;
   }
 }
