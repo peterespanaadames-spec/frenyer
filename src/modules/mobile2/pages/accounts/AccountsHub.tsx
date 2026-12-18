@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  CreditCard,
   FileMinus,
   FileText,
   HandCoins,
@@ -18,6 +19,7 @@ interface HubSection {
 
 const SECTIONS: HubSection[] = [
   { to: '/movil2/cuentas/bancos', label: 'Cuentas bancarias', icon: Landmark, tone: 'green' },
+  { to: '/movil2/cuentas/metodos-pago', label: 'Métodos de pago', icon: CreditCard, tone: 'dark' },
   { to: '/movil2/cuentas/anticipos', label: 'Anticipo de clientes', icon: HandCoins, tone: 'yellow' },
   { to: '/movil2/cuentas/cobrar', label: 'Fiaos', icon: Receipt, tone: 'red' },
   { to: '/movil2/cuentas/pagar', label: 'Cuentas por pagar', icon: FileMinus, tone: 'dark' },

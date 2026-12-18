@@ -1611,6 +1611,20 @@ export interface M2BankMovement {
   rate: number;
 }
 
+function mapBankMovement(m: any): M2BankMovement {
+  return {
+    id: pick(m?.id),
+    bankAccountId: pick(m?.bank_account_id),
+    type: pick(m?.type, 'SALIDA').toUpperCase(),
+    amount: num(m?.amount),
+    concept: pick(m?.concept, 'Movimiento'),
+    reference: pick(m?.reference),
+    createdAt: pick(m?.created_at),
+    userName: pick(m?.user_name),
+    rate: num(m?.rate)
+  };
+}
+
 /** Movimientos (entradas y salidas) de una cuenta bancaria o de todas. */
 export async function loadBankMovements(accountId?: string): Promise<Result<M2BankMovement[]>> {
   const query = accountId ? `?bank_account_id=${encodeURIComponent(accountId)}` : '';
@@ -1621,18 +1635,237 @@ export async function loadBankMovements(accountId?: string): Promise<Result<M2Ba
     ok: true,
     data: rows
       .filter((m: any) => !accountId || m.bank_account_id === accountId)
-      .map((m: any) => ({
-        id: pick(m.id),
-        bankAccountId: pick(m.bank_account_id),
-        type: pick(m.type, 'SALIDA').toUpperCase(),
-        amount: num(m.amount),
-        concept: pick(m.concept, 'Movimiento'),
-        reference: pick(m.reference),
-        createdAt: pick(m.created_at),
-        userName: pick(m.user_name),
-        rate: num(m.rate)
-      }))
+      .map(mapBankMovement)
   };
+}
+
+/* ------------------- Operaciones bancarias (depósitos, retiros) ----------- */
+
+export interface M2BankMovementInput {
+  bankAccountId: string;
+  type: 'ENTRADA' | 'SALIDA';
+  amount: number;
+  /** Tasa de referencia del momento de la operación (histórico de auditoría). */
+  rate: number;
+  concept?: string;
+  reference?: string;
+  currency?: 'USD' | 'VES';
+  userName?: string;
+}
+
+export interface M2BankMovementSaved {
+  movement: M2BankMovement | null;
+  /** Saldo que dejó el movimiento, si el servidor lo informó. */
+  newBalance: number | null;
+}
+
+/** Registra un depósito (ENTRADA) o un retiro (SALIDA) en una cuenta bancaria. */
+export async function createBankMovement(
+  input: M2BankMovementInput
+): Promise<Result<M2BankMovementSaved>> {
+  const amount = roundMoney(input.amount);
+  if (!input.bankAccountId) return { ok: false, error: 'Elige la cuenta bancaria.' };
+  if (!(amount > 0)) return { ok: false, error: 'El monto debe ser mayor que cero.' };
+
+  const isDeposit = input.type === 'ENTRADA';
+  try {
+    const res = await authenticatedFetch('/api/bank-movements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bank_account_id: input.bankAccountId,
+        type: input.type,
+        concept: String(input.concept || '').trim() || (isDeposit ? 'Depósito en cuenta' : 'Retiro de cuenta'),
+        reference: String(input.reference || '').trim() || (isDeposit ? 'Depósito' : 'Retiro'),
+        user_name: input.userName || 'Móvil 2',
+        rate: input.rate,
+        commission: 0,
+        currency: input.currency,
+        amount
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo registrar el movimiento bancario.' };
+    }
+    return {
+      ok: true,
+      data: {
+        movement: json.data ? mapBankMovement(json.data) : null,
+        newBalance: json.new_balance == null ? null : num(json.new_balance)
+      }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo registrar el movimiento bancario.' };
+  }
+}
+
+/* --------------------- Transferencias entre cuentas ----------------------- */
+
+/** Convierte un monto entre monedas usando la tasa del día. */
+export function convertAmount(
+  amount: number,
+  from: 'USD' | 'VES',
+  to: 'USD' | 'VES',
+  rate: number
+): number {
+  if (from === to) return roundMoney(amount);
+  const safeRate = rate > 0 ? rate : 1;
+  return from === 'VES' ? roundMoney(amount / safeRate) : roundMoney(amount * safeRate);
+}
+
+export interface M2BankTransferInput {
+  sourceAccountId: string;
+  targetAccountId: string;
+  sourceAmount: number;
+  targetAmount: number;
+  rate: number;
+  commission?: number;
+  commissionType?: 'Fija' | 'Porcentual';
+  concept?: string;
+  reference?: string;
+}
+
+/** Mueve dinero de una cuenta a otra, con conversión cuando cambian de moneda. */
+export async function createBankTransfer(input: M2BankTransferInput): Promise<Result<null>> {
+  if (!input.sourceAccountId || !input.targetAccountId) {
+    return { ok: false, error: 'Elige las cuentas de origen y destino.' };
+  }
+  if (input.sourceAccountId === input.targetAccountId) {
+    return { ok: false, error: 'Las cuentas de origen y destino deben ser diferentes.' };
+  }
+  const sourceAmount = roundMoney(input.sourceAmount);
+  const targetAmount = roundMoney(input.targetAmount);
+  if (!(sourceAmount > 0)) return { ok: false, error: 'El monto debe ser mayor que cero.' };
+  if (!(targetAmount > 0)) return { ok: false, error: 'El monto a recibir debe ser mayor que cero.' };
+
+  try {
+    const res = await authenticatedFetch('/api/bank-transfers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source_account_id: input.sourceAccountId,
+        target_account_id: input.targetAccountId,
+        source_amount: sourceAmount,
+        target_amount: targetAmount,
+        rate: input.rate,
+        commission: roundMoney(input.commission || 0),
+        commission_type: input.commissionType || 'Fija',
+        concept: String(input.concept || '').trim() || 'Transferencia entre cuentas bancarias',
+        reference: String(input.reference || '').trim() || 'Transferencia'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo completar la transferencia.' };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo completar la transferencia.' };
+  }
+}
+
+/* --------------------------- Métodos de pago ------------------------------ */
+
+export interface M2PaymentMethod {
+  id: string;
+  name: string;
+  currency: string;
+  type: string;
+  bankAccountId: string;
+}
+
+export interface M2PaymentMethodInput {
+  name: string;
+  currency: string;
+  type: string;
+  bankAccountId?: string | null;
+}
+
+function mapPaymentMethod(pm: any): M2PaymentMethod {
+  return {
+    id: pick(pm?.id),
+    name: pick(pm?.name, 'Método de pago'),
+    currency: pick(pm?.currency, 'VES'),
+    type: pick(pm?.type, 'Transferencia'),
+    bankAccountId: pick(pm?.bank_account_id)
+  };
+}
+
+/** Métodos de pago configurados por el negocio. */
+export async function loadPaymentMethods(): Promise<Result<M2PaymentMethod[]>> {
+  const result = await readJson('/api/payment-methods');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return { ok: true, data: rows.map(mapPaymentMethod).filter((pm) => pm.id) };
+}
+
+export async function createPaymentMethod(
+  input: M2PaymentMethodInput
+): Promise<Result<M2PaymentMethod>> {
+  const name = String(input.name || '').trim();
+  if (!name) return { ok: false, error: 'Escribe el nombre del método de pago.' };
+  try {
+    const res = await authenticatedFetch('/api/payment-methods', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        currency: input.currency,
+        type: input.type,
+        bank_account_id: input.bankAccountId || null
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo guardar el método de pago.' };
+    }
+    return { ok: true, data: mapPaymentMethod(json.data || input) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar el método de pago.' };
+  }
+}
+
+export async function updatePaymentMethod(
+  id: string,
+  input: M2PaymentMethodInput
+): Promise<Result<M2PaymentMethod>> {
+  const name = String(input.name || '').trim();
+  if (!name) return { ok: false, error: 'Escribe el nombre del método de pago.' };
+  try {
+    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        currency: input.currency,
+        type: input.type,
+        bank_account_id: input.bankAccountId || null
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo actualizar el método de pago.' };
+    }
+    return { ok: true, data: mapPaymentMethod({ id, ...input, ...(json.data || {}) }) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo actualizar el método de pago.' };
+  }
+}
+
+export async function deletePaymentMethod(id: string): Promise<Result<null>> {
+  try {
+    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo eliminar el método de pago.' };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo eliminar el método de pago.' };
+  }
 }
 
 export async function loadCustomers(): Promise<Result<M2Customer[]>> {

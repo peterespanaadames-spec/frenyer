@@ -5373,7 +5373,8 @@ app.post('/api/payment-methods', async (req, res) => {
       await authenticatedSupabaseRestRequest(res, 'payment_methods', {
         method: 'POST',
         headers: { 'Prefer': 'return=representation' },
-        body: method
+        // El mismo id local y remoto evita duplicados al editar o eliminar.
+        body: { ...method, id: created.id }
       });
     } catch {}
 
@@ -5742,7 +5743,17 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
 
     if (!rpcSuccess) {
       const accListRes = await authenticatedSupabaseRestRequest(res, 'bank_accounts?select=*');
-      const accounts: any[] = (!accListRes.error && Array.isArray(accListRes.data)) ? accListRes.data : [];
+      const remoteAccounts: any[] = (!accListRes.error && Array.isArray(accListRes.data)) ? accListRes.data : [];
+      // Igual que GET /api/bank-accounts: se suman las cuentas locales para que
+      // una transferencia funcione aunque la cuenta aún no exista en Supabase.
+      const accountMap = new Map<string, any>();
+      for (const acc of loadPersistedBankAccounts()) {
+        if (acc?.id) accountMap.set(acc.id, acc);
+      }
+      for (const acc of remoteAccounts) {
+        if (acc?.id) accountMap.set(acc.id, acc);
+      }
+      const accounts = Array.from(accountMap.values());
       const srcAcc = accounts.find((a: any) => a.id === sourceAccountId);
       const tgtAcc = accounts.find((a: any) => a.id === targetAccountId);
 

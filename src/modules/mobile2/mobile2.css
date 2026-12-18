@@ -3002,6 +3002,33 @@ button.m2-stepper__value {
   gap: 4px;
 }
 
+/* Operaciones de una cuenta: depósito, retiro y transferencia */
+.m2-bank-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m2-bank-actions .m2-btn {
+  min-height: 58px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 4px;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+/* Conversión previa de una transferencia entre monedas */
+.m2-transfer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px dashed var(--m2-line);
+  border-radius: 12px;
+  background: var(--m2-soft);
+}
+
 /* Fila que abre el desglose de una cuenta */
 .m2-row--action {
   width: 100%;

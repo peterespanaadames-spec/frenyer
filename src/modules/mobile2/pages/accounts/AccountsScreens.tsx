@@ -1,6 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, Download, Eye, House, Landmark, Printer } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  ChevronRight,
+  Download,
+  Eye,
+  House,
+  Landmark,
+  Plus,
+  Printer,
+  Trash2
+} from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
 import { getBusinessProfile } from '../../../../lib/businessProfile';
 import { OperationReceiptModal } from '../../../../components/receipts/OperationReceiptModal';
@@ -11,7 +24,12 @@ import {
   type ReceiptFormat
 } from '../../../../lib/operationReceiptPrint';
 import {
+  convertAmount,
+  createBankMovement,
+  createBankTransfer,
   createCustomerAdvance,
+  createPaymentMethod,
+  deletePaymentMethod,
   isInPeriod,
   loadBankAccounts,
   loadBankMovements,
@@ -21,12 +39,14 @@ import {
   loadExpenses,
   loadOperationReceipts,
   loadPayables,
+  loadPaymentMethods,
   loadReceiptDetail,
   loadReceipts,
   loadReceivables,
   loadSalesReport,
   periodLabel,
   roundMoney,
+  updatePaymentMethod,
   type M2Account,
   type M2Advance,
   type M2BankMovement,
@@ -34,6 +54,7 @@ import {
   type M2Expense,
   type M2ExpensePayment,
   type M2Payable,
+  type M2PaymentMethod,
   type M2Receipt,
   type M2Receivable,
   type Period,
@@ -317,9 +338,15 @@ export function Mobile2BankAccountDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [period, setPeriod] = useState<BankPeriod>('month');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [action, setAction] = useState<'deposit' | 'withdraw' | 'transfer' | null>(null);
+  const [transferAccounts, setTransferAccounts] = useState<M2Account[]>([]);
+  const [isLoadingTransferAccounts, setIsLoadingTransferAccounts] = useState(false);
+  const { message, show } = useToast();
 
   useEffect(() => {
     let active = true;
+    setIsLoading(true);
     const run = async () => {
       const [accountsResult, movementsResult] = await Promise.all([
         loadBankAccounts(true),
@@ -329,15 +356,38 @@ export function Mobile2BankAccountDetailScreen() {
       if (accountsResult.ok) {
         setAccount((accountsResult.data || []).find((row) => row.id === accountId) || null);
       }
-      if (movementsResult.ok) setMovements(movementsResult.data || []);
-      else setError(movementsResult.error || 'No se pudieron cargar los movimientos.');
+      if (movementsResult.ok) {
+        setMovements(movementsResult.data || []);
+        setError(null);
+      } else {
+        setError(movementsResult.error || 'No se pudieron cargar los movimientos.');
+      }
       setIsLoading(false);
     };
     void run();
     return () => {
       active = false;
     };
-  }, [accountId]);
+  }, [accountId, reloadKey]);
+
+  const reload = () => setReloadKey((key) => key + 1);
+
+  const finishAction = (text: string) => {
+    setAction(null);
+    show(text);
+    reload();
+  };
+
+  const openTransfer = async () => {
+    setAction('transfer');
+    setTransferAccounts([]);
+    setIsLoadingTransferAccounts(true);
+    const result = await loadBankAccounts();
+    setIsLoadingTransferAccounts(false);
+    if (result.ok) {
+      setTransferAccounts((result.data || []).filter((row) => row.id !== accountId));
+    }
+  };
 
   const periodMovements = useMemo(
     () =>
@@ -381,6 +431,35 @@ export function Mobile2BankAccountDetailScreen() {
               {movements.length === 1 ? 'movimiento registrado' : 'movimientos registrados'} en total
             </span>
           </div>
+
+          {account ? (
+            <div className="m2-bank-actions" role="group" aria-label="Operaciones de la cuenta">
+              <button
+                type="button"
+                className="m2-btn m2-btn--green"
+                onClick={() => setAction('deposit')}
+              >
+                <ArrowDownLeft size={19} strokeWidth={2.4} aria-hidden="true" />
+                Depositar
+              </button>
+              <button
+                type="button"
+                className="m2-btn m2-btn--danger"
+                onClick={() => setAction('withdraw')}
+              >
+                <ArrowUpRight size={19} strokeWidth={2.4} aria-hidden="true" />
+                Retirar
+              </button>
+              <button
+                type="button"
+                className="m2-btn m2-btn--primary"
+                onClick={() => void openTransfer()}
+              >
+                <ArrowLeftRight size={19} strokeWidth={2.4} aria-hidden="true" />
+                Transferir
+              </button>
+            </div>
+          ) : null}
 
           <BankPeriodTabs value={period} onChange={setPeriod} />
 
@@ -433,7 +512,419 @@ export function Mobile2BankAccountDetailScreen() {
           )}
         </>
       )}
+
+      {account && (action === 'deposit' || action === 'withdraw') ? (
+        <MovementSheet
+          mode={action}
+          account={account}
+          rate={rate}
+          onClose={() => setAction(null)}
+          onSaved={finishAction}
+        />
+      ) : null}
+
+      {account && action === 'transfer' ? (
+        <TransferSheet
+          account={account}
+          accounts={transferAccounts}
+          isLoadingAccounts={isLoadingTransferAccounts}
+          rate={rate}
+          onClose={() => setAction(null)}
+          onSaved={finishAction}
+        />
+      ) : null}
+
+      <M2Toast message={message} />
     </AccountsFrame>
+  );
+}
+
+/** Depósito o retiro de una cuenta bancaria. */
+function MovementSheet({
+  mode,
+  account,
+  rate,
+  onClose,
+  onSaved
+}: {
+  mode: 'deposit' | 'withdraw';
+  account: M2Account;
+  rate: number;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const isDeposit = mode === 'deposit';
+  const [amount, setAmount] = useState('');
+  const [concept, setConcept] = useState('');
+  const [reference, setReference] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const parsed = parseFloat(amount.replace(',', '.'));
+  const amountValid = Number.isFinite(parsed) && parsed > 0;
+  const balance = account.balance || 0;
+  const exceedsBalance = !isDeposit && amountValid && roundMoney(parsed) > balance + 0.009;
+  const money = (value: number) =>
+    account.currency === 'VES' ? formatBs(value) : formatUsd(value);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (isSaving) return;
+    if (!amountValid) {
+      setError('Escribe un monto mayor que cero.');
+      return;
+    }
+    if (exceedsBalance) {
+      setError(`El monto supera el saldo disponible (${money(balance)}).`);
+      return;
+    }
+    setIsSaving(true);
+    setError(null);
+    const result = await createBankMovement({
+      bankAccountId: account.id,
+      type: isDeposit ? 'ENTRADA' : 'SALIDA',
+      amount: parsed,
+      rate,
+      concept: concept.trim() || undefined,
+      reference: reference.trim() || undefined,
+      currency: account.currency
+    });
+    setIsSaving(false);
+    if (!result.ok) {
+      setError(result.error || 'No se pudo registrar el movimiento.');
+      return;
+    }
+    onSaved(isDeposit ? 'Depósito registrado en la cuenta.' : 'Retiro registrado en la cuenta.');
+  };
+
+  return (
+    <M2Sheet
+      title={isDeposit ? 'Depositar en la cuenta' : 'Retirar de la cuenta'}
+      onClose={() => (isSaving ? null : onClose())}
+    >
+      <form className="m2-stack" onSubmit={save} noValidate>
+        <div className="m2-card m2-accounts-total">
+          <span className="m2-meta">
+            {account.name} · {account.currency}
+          </span>
+          <span className="m2-amount m2-amount--md">Saldo: {money(balance)}</span>
+        </div>
+
+        <label className="m2-field">
+          <span className="m2-field__label">Monto ({account.currency})</span>
+          <input
+            className="m2-input"
+            inputMode="decimal"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            placeholder="0,00"
+            disabled={isSaving}
+            autoFocus
+          />
+        </label>
+        {amountValid ? (
+          <p className="m2-meta">
+            {account.currency === 'VES'
+              ? `Equivale a ${formatUsd(roundMoney(parsed / (rate || 1)))}`
+              : `Equivale a ${formatBs(roundMoney(parsed * rate))}`}
+          </p>
+        ) : null}
+
+        <label className="m2-field">
+          <span className="m2-field__label">Concepto</span>
+          <input
+            className="m2-input"
+            value={concept}
+            onChange={(event) => setConcept(event.target.value)}
+            placeholder={isDeposit ? 'Depósito' : 'Retiro'}
+            maxLength={80}
+            disabled={isSaving}
+          />
+        </label>
+
+        <label className="m2-field">
+          <span className="m2-field__label">Referencia</span>
+          <input
+            className="m2-input"
+            value={reference}
+            onChange={(event) => setReference(event.target.value)}
+            placeholder="Opcional"
+            maxLength={60}
+            disabled={isSaving}
+          />
+        </label>
+
+        {error ? <M2Error message={error} /> : null}
+
+        <div className="m2-sheet__actions">
+          <button
+            type="submit"
+            className="m2-btn m2-btn--primary m2-btn--block"
+            disabled={isSaving}
+          >
+            {isSaving ? 'Registrando…' : isDeposit ? 'Confirmar depósito' : 'Confirmar retiro'}
+          </button>
+          <button
+            type="button"
+            className="m2-btn m2-btn--quiet m2-btn--block"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            Cancelar
+          </button>
+        </div>
+      </form>
+    </M2Sheet>
+  );
+}
+
+/** Transferencia entre dos cuentas, con conversión si cambian de moneda. */
+function TransferSheet({
+  account,
+  accounts,
+  isLoadingAccounts,
+  rate,
+  onClose,
+  onSaved
+}: {
+  account: M2Account;
+  accounts: M2Account[];
+  isLoadingAccounts: boolean;
+  rate: number;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [targetId, setTargetId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [rateText, setRateText] = useState(rate > 0 ? String(rate) : '');
+  const [commission, setCommission] = useState('');
+  const [commissionType, setCommissionType] = useState<'Fija' | 'Porcentual'>('Fija');
+  const [concept, setConcept] = useState('');
+  const [reference, setReference] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const target = accounts.find((row) => row.id === targetId) || null;
+  const parsedAmount = parseFloat(amount.replace(',', '.')) || 0;
+  const parsedRate = parseFloat(rateText.replace(',', '.')) || 0;
+  const parsedCommission = parseFloat(commission.replace(',', '.')) || 0;
+  const effectiveCommission =
+    commissionType === 'Porcentual'
+      ? roundMoney(parsedAmount * (parsedCommission / 100))
+      : roundMoney(parsedCommission);
+  const isCrossCurrency = Boolean(target && target.currency !== account.currency);
+  const targetAmount = target
+    ? convertAmount(
+        parsedAmount,
+        account.currency,
+        target.currency,
+        parsedRate > 0 ? parsedRate : rate
+      )
+    : 0;
+  const balance = account.balance || 0;
+  const money = (value: number, currency: 'USD' | 'VES') =>
+    currency === 'VES' ? formatBs(value) : formatUsd(value);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (isSaving) return;
+    if (!target) {
+      setError('Elige la cuenta de destino.');
+      return;
+    }
+    if (!(parsedAmount > 0)) {
+      setError('Escribe un monto mayor que cero.');
+      return;
+    }
+    if (isCrossCurrency && !(parsedRate > 0)) {
+      setError('Escribe la tasa de cambio entre las cuentas.');
+      return;
+    }
+    if (roundMoney(parsedAmount + effectiveCommission) > balance + 0.009) {
+      setError(
+        `El monto más la comisión supera el saldo disponible (${money(balance, account.currency)}).`
+      );
+      return;
+    }
+    if (!(targetAmount > 0)) {
+      setError('El monto a recibir debe ser mayor que cero.');
+      return;
+    }
+    setIsSaving(true);
+    setError(null);
+    const result = await createBankTransfer({
+      sourceAccountId: account.id,
+      targetAccountId: target.id,
+      sourceAmount: parsedAmount,
+      targetAmount,
+      rate: parsedRate > 0 ? parsedRate : rate,
+      commission: parsedCommission,
+      commissionType,
+      concept: concept.trim() || undefined,
+      reference: reference.trim() || undefined
+    });
+    setIsSaving(false);
+    if (!result.ok) {
+      setError(result.error || 'No se pudo completar la transferencia.');
+      return;
+    }
+    onSaved(`Transferencia a ${target.name} realizada.`);
+  };
+
+  return (
+    <M2Sheet
+      title="Transferir entre cuentas"
+      onClose={() => (isSaving ? null : onClose())}
+    >
+      <form className="m2-stack" onSubmit={save} noValidate>
+        <div className="m2-card m2-accounts-total">
+          <span className="m2-meta">
+            Desde {account.name} · {account.currency}
+          </span>
+          <span className="m2-amount m2-amount--md">
+            Saldo: {money(balance, account.currency)}
+          </span>
+        </div>
+
+        <label className="m2-field">
+          <span className="m2-field__label">Cuenta destino</span>
+          <select
+            className="m2-select"
+            value={targetId}
+            onChange={(event) => setTargetId(event.target.value)}
+            disabled={isSaving || isLoadingAccounts}
+          >
+            <option value="">{isLoadingAccounts ? 'Cargando cuentas…' : 'Elige la cuenta destino'}</option>
+            {accounts.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.name} · {row.currency}
+              </option>
+            ))}
+          </select>
+          {!isLoadingAccounts && accounts.length === 0 ? (
+            <span className="m2-meta">
+              No hay otra cuenta activa para recibir la transferencia.
+            </span>
+          ) : null}
+        </label>
+
+        <div className="m2-grid-2">
+          <label className="m2-field">
+            <span className="m2-field__label">Monto a enviar ({account.currency})</span>
+            <input
+              className="m2-input"
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              placeholder="0,00"
+              disabled={isSaving}
+            />
+          </label>
+          <label className="m2-field">
+            <span className="m2-field__label">Tasa de cambio</span>
+            <input
+              className="m2-input"
+              inputMode="decimal"
+              value={rateText}
+              onChange={(event) => setRateText(event.target.value)}
+              placeholder="0,00"
+              disabled={isSaving || !isCrossCurrency}
+            />
+          </label>
+        </div>
+
+        {target ? (
+          <div className="m2-transfer-preview">
+            <span className="m2-meta">La cuenta destino recibe</span>
+            <span className="m2-amount m2-amount--md">
+              {money(targetAmount, target.currency)}
+            </span>
+            {isCrossCurrency ? (
+              <span className="m2-meta">
+                Se convierte con la tasa {parsedRate > 0 ? parsedRate : rate}.
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="m2-grid-2">
+          <label className="m2-field">
+            <span className="m2-field__label">Comisión</span>
+            <input
+              className="m2-input"
+              inputMode="decimal"
+              value={commission}
+              onChange={(event) => setCommission(event.target.value)}
+              placeholder="0,00"
+              disabled={isSaving}
+            />
+          </label>
+          <label className="m2-field">
+            <span className="m2-field__label">Tipo de comisión</span>
+            <select
+              className="m2-select"
+              value={commissionType}
+              onChange={(event) =>
+                setCommissionType(event.target.value === 'Porcentual' ? 'Porcentual' : 'Fija')
+              }
+              disabled={isSaving}
+            >
+              <option value="Fija">Monto fijo</option>
+              <option value="Porcentual">Porcentaje</option>
+            </select>
+          </label>
+        </div>
+        {effectiveCommission > 0 ? (
+          <p className="m2-meta">
+            Comisión: {money(effectiveCommission, account.currency)}
+          </p>
+        ) : null}
+
+        <label className="m2-field">
+          <span className="m2-field__label">Concepto</span>
+          <input
+            className="m2-input"
+            value={concept}
+            onChange={(event) => setConcept(event.target.value)}
+            placeholder="Transferencia entre cuentas"
+            maxLength={80}
+            disabled={isSaving}
+          />
+        </label>
+
+        <label className="m2-field">
+          <span className="m2-field__label">Referencia</span>
+          <input
+            className="m2-input"
+            value={reference}
+            onChange={(event) => setReference(event.target.value)}
+            placeholder="Opcional"
+            maxLength={60}
+            disabled={isSaving}
+          />
+        </label>
+
+        {error ? <M2Error message={error} /> : null}
+
+        <div className="m2-sheet__actions">
+          <button
+            type="submit"
+            className="m2-btn m2-btn--primary m2-btn--block"
+            disabled={isSaving || isLoadingAccounts}
+          >
+            {isSaving ? 'Transfiriendo…' : 'Confirmar transferencia'}
+          </button>
+          <button
+            type="button"
+            className="m2-btn m2-btn--quiet m2-btn--block"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            Cancelar
+          </button>
+        </div>
+      </form>
+    </M2Sheet>
   );
 }
 
@@ -1823,6 +2314,266 @@ export function Mobile2AccountsReport() {
         receipt={detailDocument}
         onClose={() => setDetailDocument(null)}
       />
+    </AccountsFrame>
+  );
+}
+
+const PAYMENT_METHOD_TYPES = ['Pago Móvil', 'Transferencia', 'Efectivo', 'Punto de Venta'];
+const PAYMENT_METHOD_CURRENCIES = ['VES', 'USD'];
+
+/** Métodos de pago del negocio: listar, crear, editar y eliminar. */
+export function Mobile2PaymentMethodsScreen() {
+  const { rows, isLoading, error, reload } = useRows(loadPaymentMethods);
+  const [accounts, setAccounts] = useState<M2Account[]>([]);
+  const [sheet, setSheet] = useState<
+    { mode: 'new' } | { mode: 'edit'; method: M2PaymentMethod } | null
+  >(null);
+  const [name, setName] = useState('');
+  const [currency, setCurrency] = useState('VES');
+  const [type, setType] = useState(PAYMENT_METHOD_TYPES[0]);
+  const [bankId, setBankId] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const { message, show } = useToast();
+
+  useEffect(() => {
+    let active = true;
+    loadBankAccounts().then((result) => {
+      if (active && result.ok) setAccounts(result.data || []);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const openNew = () => {
+    setName('');
+    setCurrency('VES');
+    setType(PAYMENT_METHOD_TYPES[0]);
+    setBankId('');
+    setFormError(null);
+    setIsConfirmingDelete(false);
+    setSheet({ mode: 'new' });
+  };
+
+  const openEdit = (method: M2PaymentMethod) => {
+    setName(method.name);
+    setCurrency(method.currency || 'VES');
+    setType(method.type || PAYMENT_METHOD_TYPES[0]);
+    setBankId(method.bankAccountId);
+    setFormError(null);
+    setIsConfirmingDelete(false);
+    setSheet({ mode: 'edit', method });
+  };
+
+  const closeSheet = () => {
+    if (isSaving) return;
+    setSheet(null);
+    setFormError(null);
+    setIsConfirmingDelete(false);
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (isSaving || !sheet) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setFormError('Escribe el nombre del método de pago.');
+      return;
+    }
+    setIsSaving(true);
+    setFormError(null);
+    const input = { name: trimmed, currency, type, bankAccountId: bankId || null };
+    const result =
+      sheet.mode === 'edit'
+        ? await updatePaymentMethod(sheet.method.id, input)
+        : await createPaymentMethod(input);
+    setIsSaving(false);
+    if (!result.ok) {
+      setFormError(result.error || 'No se pudo guardar el método de pago.');
+      return;
+    }
+    setSheet(null);
+    show(sheet.mode === 'edit' ? 'Método de pago actualizado.' : 'Método de pago creado.');
+    reload();
+  };
+
+  const remove = async () => {
+    if (isSaving || !sheet || sheet.mode !== 'edit') return;
+    setIsSaving(true);
+    setFormError(null);
+    const result = await deletePaymentMethod(sheet.method.id);
+    setIsSaving(false);
+    if (!result.ok) {
+      setFormError(result.error || 'No se pudo eliminar el método de pago.');
+      return;
+    }
+    setSheet(null);
+    setIsConfirmingDelete(false);
+    show('Método de pago eliminado.');
+    reload();
+  };
+
+  const bankName = (id: string) => accounts.find((account) => account.id === id)?.name || '';
+  const currencyOptions = PAYMENT_METHOD_CURRENCIES.includes(currency)
+    ? PAYMENT_METHOD_CURRENCIES
+    : [currency, ...PAYMENT_METHOD_CURRENCIES];
+  const typeOptions = PAYMENT_METHOD_TYPES.includes(type)
+    ? PAYMENT_METHOD_TYPES
+    : [type, ...PAYMENT_METHOD_TYPES];
+
+  return (
+    <AccountsFrame title="Métodos de pago">
+      <button type="button" className="m2-btn m2-btn--yellow m2-btn--block" onClick={openNew}>
+        <Plus size={18} strokeWidth={2.6} aria-hidden="true" />
+        Nuevo método
+      </button>
+
+      <RowList
+        rows={rows.map((method) => ({
+          id: method.id,
+          title: method.name,
+          subtitle: [method.type, method.currency, bankName(method.bankAccountId)]
+            .filter(Boolean)
+            .join(' · '),
+          value: method.currency,
+          onClick: () => openEdit(method)
+        }))}
+        isLoading={isLoading}
+        error={error}
+        emptyTitle="Sin métodos de pago"
+        emptyHint="Agrega los métodos con los que cobras: Pago Móvil, transferencia, efectivo o punto de venta."
+      />
+
+      {sheet ? (
+        <M2Sheet
+          title={sheet.mode === 'new' ? 'Nuevo método de pago' : 'Editar método de pago'}
+          onClose={closeSheet}
+        >
+          <form className="m2-stack" onSubmit={save} noValidate>
+            <label className="m2-field">
+              <span className="m2-field__label">Nombre del método</span>
+              <input
+                className="m2-input"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Ej. Pago Móvil Banesco, Zelle, Transferencia"
+                maxLength={80}
+                disabled={isSaving}
+              />
+            </label>
+
+            <div className="m2-grid-2">
+              <label className="m2-field">
+                <span className="m2-field__label">Moneda</span>
+                <select
+                  className="m2-select"
+                  value={currency}
+                  onChange={(event) => setCurrency(event.target.value)}
+                  disabled={isSaving}
+                >
+                  {currencyOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="m2-field">
+                <span className="m2-field__label">Tipo</span>
+                <select
+                  className="m2-select"
+                  value={type}
+                  onChange={(event) => setType(event.target.value)}
+                  disabled={isSaving}
+                >
+                  {typeOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <label className="m2-field">
+              <span className="m2-field__label">Fijar a cuenta</span>
+              <select
+                className="m2-select"
+                value={bankId}
+                onChange={(event) => setBankId(event.target.value)}
+                disabled={isSaving}
+              >
+                <option value="">Sin fijar (efectivo u otro)</option>
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name} · {account.currency}
+                  </option>
+                ))}
+              </select>
+              <span className="m2-meta">
+                Indica a qué cuenta entra el dinero cuando cobras con este método.
+              </span>
+            </label>
+
+            {formError ? <M2Error message={formError} /> : null}
+
+            {isConfirmingDelete && sheet.mode === 'edit' ? (
+              <div className="m2-confirm" role="alert">
+                <p className="m2-confirm__text">
+                  ¿Eliminar «{sheet.method.name}»? Dejará de aparecer al cobrar.
+                </p>
+                <div className="m2-sheet__actions-row">
+                  <button
+                    type="button"
+                    className="m2-btn m2-btn--quiet"
+                    onClick={() => setIsConfirmingDelete(false)}
+                    disabled={isSaving}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="m2-btn m2-btn--danger"
+                    onClick={() => void remove()}
+                    disabled={isSaving}
+                  >
+                    {isSaving ? 'Eliminando…' : 'Sí, eliminar'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="m2-sheet__actions">
+                <button
+                  type="submit"
+                  className="m2-btn m2-btn--primary m2-btn--block"
+                  disabled={isSaving}
+                >
+                  {isSaving
+                    ? 'Guardando…'
+                    : sheet.mode === 'new'
+                      ? 'Crear método'
+                      : 'Guardar cambios'}
+                </button>
+                {sheet.mode === 'edit' ? (
+                  <button
+                    type="button"
+                    className="m2-btn m2-btn--quiet m2-btn--block"
+                    onClick={() => setIsConfirmingDelete(true)}
+                    disabled={isSaving}
+                  >
+                    <Trash2 size={17} strokeWidth={2.4} aria-hidden="true" />
+                    Eliminar método
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </form>
+        </M2Sheet>
+      ) : null}
+
+      <M2Toast message={message} />
     </AccountsFrame>
   );
 }
