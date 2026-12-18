@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prueba — Botones de pago POS (reproducción del CSS real)</title>
+<style>
+  body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #f1f5f9; }
+  .pos-root { padding: 12px; }
+  /* Regla que apila cuadrículas (globals.css línea 4476, <=360px block) */
+  @media (max-width: 360px) {
+    .pos-root [style*="grid-template-columns: 1fr 1fr"] { grid-template-columns: 1fr !important; }
+    .pos-root .pos-paymode-btn { padding: 5px 4px !important; font-size: 10.5px !important; }
+  }
+  /* Bloque final real (globals.css líneas 5510-5530) */
+  @media (max-width: 640px) {
+    .pos-root div[style*="grid-template-columns: 1fr 1fr"]:has(> .pos-paymode-btn),
+    .pos-root .pos-paymode-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 5px !important;
+    }
+    .pos-root .pos-paymode-btn {
+      padding: 6px 4px !important;
+      font-size: 10px !important;
+      border-radius: 9px !important;
+      letter-spacing: 0 !important;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+  @media (max-width: 360px) {
+    .pos-root .pos-paymode-btn { padding: 5px 3px !important; font-size: 9.5px !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="pos-root">
+    <div style="max-width: 960px; margin: 0 auto;">
+      <!-- Marcado idéntico al JSX de Sales.tsx (React serializa el estilo inline así) -->
+      <div class="pos-paymode-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 2px solid #111827; background: #111827; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer;">
+          $ AL CONTADO
+        </button>
+        <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 1px solid #94a3b8; background: #E2E8F0; color: #1e293b; font-size: 13px; font-weight: 700; cursor: pointer;">
+          📄 CRÉDITO (CxC)
+        </button>
+      </div>
+      <p style="font-size: 11px; color: #64748b; margin-top: 10px;">Escritorio (>640px): reglas finales no aplican.</p>
+
+      <div style="width: 390px; border: 2px dashed #94a3b8; margin-top: 18px; padding: 10px;">
+        <b style="font-size: 12px;">Simulación 390px — reglas ≤640px activas</b>
+        <div class="pos-paymode-grid sim640" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;">
+          <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 2px solid #111827; background: #111827; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer;">
+            $ AL CONTADO
+          </button>
+          <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 1px solid #94a3b8; background: #E2E8F0; color: #1e293b; font-size: 13px; font-weight: 700; cursor: pointer;">
+            📄 CRÉDITO (CxC)
+          </button>
+        </div>
+        <b style="font-size: 12px; display: block; margin-top: 14px;">Simulación 320px — reglas ≤360px activas</b>
+        <div class="pos-paymode-grid sim360" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;">
+          <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 2px solid #111827; background: #111827; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer;">
+            $ AL CONTADO
+          </button>
+          <button class="pos-paymode-btn" style="padding: 10px; border-radius: 9999px; border: 1px solid #94a3b8; background: #E2E8F0; color: #1e293b; font-size: 13px; font-weight: 700; cursor: pointer;">
+            📄 CRÉDITO (CxC)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <style>
+    /* Mismas reglas finales, activadas sin media query para simular el ancho */
+    .sim640 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 5px !important; }
+    .sim640 .pos-paymode-btn { padding: 6px 4px !important; font-size: 10px !important; border-radius: 9px !important; letter-spacing: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sim360 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 5px !important; }
+    .sim360 .pos-paymode-btn { padding: 5px 3px !important; font-size: 9.5px !important; }
+  </style>
+</body>
+</html>

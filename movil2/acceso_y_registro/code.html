@@ -1,0 +1,343 @@
+<!DOCTYPE html><html lang="es"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Acceso y Registro — Mi Bodega</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy-action': '#18181B',
+        'on-navy-action': '#FFFFFF',
+        'green-action': '#60F018',
+        'on-green-action': '#141414',
+        'light-primary': '#F2EF3F',
+        'light-on-primary': '#141414',
+        'light-primary-container': '#FEF9C3',
+        'light-on-primary-container': '#141414',
+        'light-secondary': '#D93829',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FEE2E2',
+        'light-on-secondary-container': '#7F1D1D',
+        'light-tertiary': '#18181B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#E4E4E7',
+        'light-on-tertiary-container': '#141414',
+        'light-error': '#D93829',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#7F1D1D',
+        'light-background': '#F4F4F5',
+        'light-on-background': '#141414',
+        'light-surface': '#F4F4F5',
+        'light-surface-dim': '#E4E4E7',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FEFCE8',
+        'light-surface-container': '#E4E4E7',
+        'light-surface-container-high': '#D4D4D8',
+        'light-surface-container-highest': '#A1A1AA',
+        'light-on-surface': '#141414',
+        'light-surface-variant': '#E4E4E7',
+        'light-on-surface-variant': '#3F3F46',
+        'light-outline': '#71717A',
+        'light-outline-variant': '#D4D4D8',
+        'light-inverse-surface': '#18181B',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#F2EF3F',
+        'dark-primary': '#F7E835',
+        'dark-on-primary': '#141414',
+        'dark-primary-container': '#CA8A04',
+        'dark-on-primary-container': '#30302C',
+        'dark-secondary': '#FCA5A5',
+        'dark-on-secondary': '#7F1D1D',
+        'dark-secondary-container': '#991B1B',
+        'dark-on-secondary-container': '#FEE2E2',
+        'dark-tertiary': '#FCD34D',
+        'dark-on-tertiary': '#451A03',
+        'dark-tertiary-container': '#92400E',
+        'dark-on-tertiary-container': '#FEF3C7',
+        'dark-error': '#FCA5A5',
+        'dark-on-error': '#7F1D1D',
+        'dark-error-container': '#991B1B',
+        'dark-on-error-container': '#FEE2E2',
+        'dark-background': '#111827',
+        'dark-on-background': '#F9FAFB',
+        'dark-surface': '#111827',
+        'dark-surface-dim': '#111827',
+        'dark-surface-bright': '#1F2937',
+        'dark-surface-container-lowest': '#0B0F19',
+        'dark-surface-container-low': '#1F2937',
+        'dark-surface-container': '#263042',
+        'dark-surface-container-high': '#374151',
+        'dark-surface-container-highest': '#4B5563',
+        'dark-on-surface': '#F9FAFB',
+        'dark-surface-variant': '#374151',
+        'dark-on-surface-variant': '#D1D5DB',
+        'dark-outline': '#9CA3AF',
+        'dark-outline-variant': '#374151',
+        'dark-inverse-surface': '#F9FAFB',
+        'dark-inverse-on-surface': '#1F2937',
+        'dark-inverse-primary': '#F7E835',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'headline': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'title': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'body': ['"Varela Round"', 'sans-serif'],
+        'label': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['18px', { lineHeight: '22px', letterSpacing: '0.4px', fontWeight: '700' }],
+        'label-md': ['15px', { lineHeight: '20px', letterSpacing: '0.3px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&amp;family=Varela+Round&amp;family=Source+Code+Pro:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-md mx-auto flex flex-col justify-between bg-light-surface px-page-margin py-gutter-xl gap-gutter-lg" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Identidad simple de la bodega -->
+    <header class="flex flex-col items-center text-center gap-gutter-sm pt-gutter-sm">
+      <div class="w-16 h-16 flex items-center justify-center bg-light-primary text-light-on-primary border-2 border-light-on-surface rounded-lg">
+        <span class="material-symbols-outlined text-display-lg-mobile" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">storefront</span>
+      </div>
+      <div class="flex flex-col gap-gutter-xs">
+        <h1 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-on-surface">
+          La Ñapa</h1>
+        <p data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface-variant text-pretty">
+          Entre a su cuenta o registre su abasto en segundos
+        </p>
+      </div>
+    </header>
+
+    <!-- Selector de modo: Entrar o Registrar -->
+    <main class="flex-1 flex flex-col gap-gutter-md">
+      <div class="grid grid-cols-2 gap-gutter-sm" role="tablist" aria-label="Tipo de acceso">
+        <button id="tab-entrar" type="button" role="tab" aria-selected="true" class="min-h-14 px-gutter-sm py-gutter-xs bg-navy-action text-on-navy-action border-2 border-light-on-surface rounded-md font-label text-label-md uppercase">
+          <span data-design-text-token="label-md">ENTRAR</span>
+        </button>
+        <button id="tab-registrar" type="button" role="tab" aria-selected="false" class="min-h-14 px-gutter-sm py-gutter-xs bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-label text-label-md uppercase">
+          <span data-design-text-token="label-md">REGISTRARME</span>
+        </button>
+      </div>
+
+      <!-- Panel 1: Entrar (Inicio de sesión simple) -->
+      <section id="panel-entrar" aria-label="Entrar a mi bodega" class="w-full bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="login-phone" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Su número de teléfono
+          </label>
+          <input id="login-phone" type="tel" inputmode="tel" placeholder="0414-555-0192" value="0414-555-0192" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-display text-title-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-light-primary">
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="login-pin" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Clave o Contraseña</label>
+          <div class="flex items-stretch gap-gutter-sm">
+            <input id="login-pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••" value="1234" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-display text-headline-md tabular-nums focus:outline-none focus:ring-2 focus:ring-light-primary">
+            <button id="toggle-login-pin" type="button" class="min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-low text-light-on-surface border-2 border-light-on-surface rounded-md font-label text-label-md shrink-0 active:scale-95">
+              <span data-design-text-token="label-md">VER</span>
+            </button>
+          </div>
+        </div>
+
+        <a href="../inicio-bodega/InicioBodega.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full min-h-16 flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm bg-light-primary text-light-on-primary border-2 border-light-on-surface rounded-lg transition-transform duration-state-change ease-state-change active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-on-surface">
+          <span class="material-symbols-outlined text-headline-md shrink-0" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">login</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg uppercase">ENTRAR A MI BODEGA</span>
+        </a>
+      </section>
+
+      <!-- Panel 2: Registrar bodega / usuario (oculto al inicio) -->
+      <section id="panel-registrar" aria-label="Registrar nuevo comercio" hidden class="w-full bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="reg-store" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Nombre de la bodega
+          </label>
+          <input id="reg-store" type="text" placeholder="Ej. Abasto La Esquina" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-body text-body-lg focus:outline-none focus:ring-2 focus:ring-light-primary">
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="reg-owner" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Su nombre y apellido
+          </label>
+          <input id="reg-owner" type="text" placeholder="Ej. Sr. José Rodríguez" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-body text-body-lg focus:outline-none focus:ring-2 focus:ring-light-primary">
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="reg-phone" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Teléfono celular
+          </label>
+          <input id="reg-phone" type="tel" inputmode="tel" placeholder="0414-000-0000" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-display text-title-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-light-primary">
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="reg-pin" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">
+            Cree su clave de 4 números
+          </label>
+          <input id="reg-pin" type="password" inputmode="numeric" maxlength="4" placeholder="Ej. 4580" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-display text-headline-md tabular-nums focus:outline-none focus:ring-2 focus:ring-light-primary">
+        </div>
+
+        <a href="../inicio-bodega/InicioBodega.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full min-h-16 flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm bg-light-tertiary text-light-on-tertiary border-2 border-light-on-surface rounded-lg transition-transform duration-state-change ease-state-change active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-on-surface">
+          <span class="material-symbols-outlined text-headline-md shrink-0" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">store</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg uppercase">CREAR MI BODEGA</span>
+        </a>
+      </section>
+    </main>
+
+    <!-- Ayuda para recuperar clave -->
+    <footer class="w-full pt-gutter-sm">
+      <button id="btn-forgot-pin" type="button" class="w-full min-h-14 flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-label text-label-md active:scale-95">
+        <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">help</span>
+        <span data-design-text-token="label-md">¿Olvidó su clave? Pedir ayuda</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <!-- Modal: Recuperar clave -->
+  <div id="forgot-modal" class="fixed inset-0 z-50 bg-light-on-surface/60 flex items-center justify-center p-page-margin" hidden role="dialog" aria-modal="true" aria-labelledby="forgot-title">
+    <div class="w-full max-w-sm bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <h2 id="forgot-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">
+          Recuperar su clave
+        </h2>
+        <button id="close-forgot" type="button" aria-label="Cerrar" class="min-w-12 min-h-12 flex items-center justify-center bg-light-surface-container-low text-light-on-surface border-2 border-light-on-surface rounded-md">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">close</span>
+        </button>
+      </div>
+
+      <p data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface text-pretty">
+        Le enviaremos un mensaje de texto con una clave nueva a su teléfono registrado.
+      </p>
+
+      <button id="ok-forgot" type="button" class="w-full min-h-14 px-gutter-md py-gutter-sm bg-navy-action text-on-navy-action border-2 border-light-on-surface rounded-md font-label text-label-lg">
+        <span data-design-text-token="label-lg">ENVIAR CLAVE NUEVA</span>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var tabEntrar = document.getElementById('tab-entrar');
+      var tabRegistrar = document.getElementById('tab-registrar');
+      var panelEntrar = document.getElementById('panel-entrar');
+      var panelRegistrar = document.getElementById('panel-registrar');
+
+      var pinInput = document.getElementById('login-pin');
+      var togglePinBtn = document.getElementById('toggle-login-pin');
+
+      var forgotModal = document.getElementById('forgot-modal');
+      var openForgotBtn = document.getElementById('btn-forgot-pin');
+      var closeForgotBtn = document.getElementById('close-forgot');
+      var okForgotBtn = document.getElementById('ok-forgot');
+
+      tabEntrar.addEventListener('click', function () {
+        panelEntrar.hidden = false;
+        panelRegistrar.hidden = true;
+        tabEntrar.className = 'min-h-14 px-gutter-sm py-gutter-xs bg-navy-action text-on-navy-action border-2 border-light-on-surface rounded-md font-label text-label-md uppercase';
+        tabRegistrar.className = 'min-h-14 px-gutter-sm py-gutter-xs bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-label text-label-md uppercase';
+        tabEntrar.setAttribute('aria-selected', 'true');
+        tabRegistrar.setAttribute('aria-selected', 'false');
+      });
+
+      tabRegistrar.addEventListener('click', function () {
+        panelEntrar.hidden = true;
+        panelRegistrar.hidden = false;
+        tabRegistrar.className = 'min-h-14 px-gutter-sm py-gutter-xs bg-navy-action text-on-navy-action border-2 border-light-on-surface rounded-md font-label text-label-md uppercase';
+        tabEntrar.className = 'min-h-14 px-gutter-sm py-gutter-xs bg-light-surface-container-lowest text-light-on-surface border-2 border-light-on-surface rounded-md font-label text-label-md uppercase';
+        tabRegistrar.setAttribute('aria-selected', 'true');
+        tabEntrar.setAttribute('aria-selected', 'false');
+      });
+
+      if (togglePinBtn && pinInput) {
+        togglePinBtn.addEventListener('click', function () {
+          var isHidden = pinInput.type === 'password';
+          pinInput.type = isHidden ? 'text' : 'password';
+          togglePinBtn.querySelector('span').textContent = isHidden ? 'OCULTAR' : 'VER';
+        });
+      }
+
+      if (openForgotBtn) {
+        openForgotBtn.addEventListener('click', function () {
+          forgotModal.hidden = false;
+        });
+      }
+      if (closeForgotBtn) {
+        closeForgotBtn.addEventListener('click', function () {
+          forgotModal.hidden = true;
+        });
+      }
+      if (okForgotBtn) {
+        okForgotBtn.addEventListener('click', function () {
+          forgotModal.hidden = true;
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
