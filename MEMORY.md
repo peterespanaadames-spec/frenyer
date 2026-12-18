@@ -460,6 +460,12 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 24/24 PASS) a 320/390/430 px: PDF de la nota, teléfono tomado de la base de datos, mensaje con agradecimiento y tipo de documento, rechazo de número inválido y de cliente sin teléfono, compartición nativa del archivo y sin desbordes. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-18, «Hablar con el cliente» envía el PDF)
+- **Pantalla «Hecho» de Vender**: el botón «Hablar con el cliente» ya no abre solo un mensaje: busca el teléfono del cliente en `/api/customers` (respaldo: el del cliente elegido), valida compatibilidad, carga el comprobante de la venta y envía el **PDF real** por `shareReceipt` (menú nativo en móvil; descarga + `wa.me` como respaldo) con el mensaje de agradecimiento.
+- **Código compartido**: nuevo `src/modules/mobile2/saleReceipt.ts` con `loadSale`, `buildReceiptData`, `loadReceiptDataForSale` y `lookupCustomerPhone`; lo reutilizan la pantalla de recibo y Vender.
+- **Verificación 2026-12-18** (arnés temporal eliminado, 16/16 PASS) a 320/390/430 px: PDF `recibo-FACT-00000007.pdf` (397 KB), apertura de `wa.me/584141234567`, mensaje con «gracias por su compra» y tipo/número, compartición nativa en 390 y sin desbordes. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

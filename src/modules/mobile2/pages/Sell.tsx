@@ -61,6 +61,8 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { isWhatsAppCompatible, receiptLink, shareReceipt } from '../receipt';
+import { loadReceiptDataForSale, lookupCustomerPhone } from '../saleReceipt';
 import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 import { codeMatches } from '../../../lib/barcode/codeMatching';
 import type { DetectedCode } from '../../../lib/barcode/scanner';
@@ -110,7 +112,9 @@ interface DoneState {
   docType: 'FACTURA' | 'NOTA';
   docNumber: string;
   totalUsd: number;
+  customerId: string;
   customerName: string;
+  customerDoc: string;
   customerPhone: string;
   changeUsd: number;
   warning: string;
@@ -198,16 +202,6 @@ const lineDiscountAmount = (line: CartLine) => {
 };
 
 const lineNet = (line: CartLine) => roundMoney(lineGross(line) - lineDiscountAmount(line));
-
-/** Normaliza el teléfono venezolano para el enlace de WhatsApp. */
-const whatsappNumber = (phone: string) => {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('58')) return digits;
-  if (digits.startsWith('0')) return `58${digits.slice(1)}`;
-  if (digits.length === 10) return `58${digits}`;
-  return digits;
-};
 
 function SellHead({
   title,
@@ -309,6 +303,7 @@ export function Mobile2Sell() {
   const [isParkedOpen, setIsParkedOpen] = useState(false);
   const [parkedOrders, setParkedOrders] = useState<M2ParkedOrder[]>([]);
   const [isLoadingParked, setIsLoadingParked] = useState(false);
+  const [isSharingDone, setIsSharingDone] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -1013,7 +1008,9 @@ export function Mobile2Sell() {
       docType,
       docNumber: result.docNumber || docNumber,
       totalUsd,
+      customerId: customer?.id || '',
       customerName: customer?.name || '',
+      customerDoc: customer?.docNumber || '',
       customerPhone: customer?.phone || '',
       changeUsd: roundMoney(changeUsd),
       warning
@@ -1222,16 +1219,46 @@ export function Mobile2Sell() {
     navigate(`/movil2/recibo/${done.saleId}`);
   };
 
-  const doneWhatsapp = done
-    ? (() => {
-        const phone = whatsappNumber(done.customerPhone);
-        if (!phone) return '';
-        const text = `Hola ${done.customerName}, su compra quedó registrada. Total: ${formatBs(
-          roundMoney(done.totalUsd * safeRate)
-        )} (${formatUsd(done.totalUsd)}). ¡Gracias!`;
-        return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
-      })()
-    : '';
+  /** «Hablar con el cliente»: envía el comprobante en PDF por WhatsApp. */
+  const shareDoneReceipt = async () => {
+    if (!done || isSharingDone) return;
+    if (!done.saleId) {
+      show('No se encontró el comprobante de esta venta.');
+      return;
+    }
+    setIsSharingDone(true);
+    try {
+      const phone = await lookupCustomerPhone({
+        customerId: done.customerId,
+        customerName: done.customerName,
+        customerDoc: done.customerDoc,
+        fallbackPhone: done.customerPhone
+      });
+      if (!phone.trim()) {
+        show('El cliente no tiene teléfono registrado en la base de datos.');
+        return;
+      }
+      if (!isWhatsAppCompatible(phone)) {
+        show('El teléfono del cliente no es compatible con WhatsApp.');
+        return;
+      }
+      const receiptData = await loadReceiptDataForSale(done.saleId);
+      if (!receiptData) {
+        show('No se encontró el comprobante de esta venta.');
+        return;
+      }
+      const result = await shareReceipt(receiptData, receiptLink(receiptData.saleId), phone);
+      show(
+        result === 'shared'
+          ? 'Recibo compartido por WhatsApp.'
+          : 'PDF descargado y WhatsApp del cliente abierto.'
+      );
+    } catch (error: any) {
+      show(error?.message || 'No se pudo generar el PDF.');
+    } finally {
+      setIsSharingDone(false);
+    }
+  };
 
   const consumidorFinalOption = (
     <button type="button" className="m2-product" onClick={() => selectCustomer(null)}>
@@ -1940,11 +1967,16 @@ export function Mobile2Sell() {
             {done.warning ? <M2Error message={done.warning} /> : null}
           </div>
 
-          {doneWhatsapp ? (
-            <a className="m2-done__wa" href={doneWhatsapp} target="_blank" rel="noreferrer">
+          {done.customerId || done.customerPhone ? (
+            <button
+              type="button"
+              className="m2-done__wa"
+              onClick={() => void shareDoneReceipt()}
+              disabled={isSharingDone}
+            >
               <span aria-hidden="true">💬</span>
-              Hablar con cliente
-            </a>
+              {isSharingDone ? 'Preparando PDF…' : 'Hablar con el cliente'}
+            </button>
           ) : null}
 
           <button type="button" className="m2-btn m2-btn--yellow m2-btn--block" onClick={openReceipt}>

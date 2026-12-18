@@ -2070,6 +2070,7 @@ button.m2-stepper__value {
   gap: 8px;
   min-height: 40px;
   padding: 0 14px;
+  border: 0;
   border-radius: 999px;
   background: #f0fdf4;
   color: #15803d;
@@ -2077,6 +2078,11 @@ button.m2-stepper__value {
   font-size: 16px;
   font-weight: 700;
   text-decoration: none;
+  cursor: pointer;
+}
+
+.m2-done__wa:disabled {
+  opacity: 0.6;
 }
 
 /* Lista dentro de las hojas */
