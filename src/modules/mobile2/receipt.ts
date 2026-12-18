@@ -6,6 +6,7 @@
 import { jsPDF } from 'jspdf';
 import type { ReceiptData } from '../../lib/receiptPrint';
 import { getReceiptQrDataUrl, receiptDocLabel } from '../../lib/receiptPrint';
+import { authenticatedFetch } from '../../lib/supabase/api';
 
 const usd = (value: number) => `$ ${(Number(value) || 0).toFixed(2)}`;
 const ves = (value: number) =>
@@ -40,12 +41,13 @@ export function receiptLink(saleId?: string): string {
 }
 
 /** Mensaje que recibe el cliente por WhatsApp. */
-export function receiptMessage(data: ReceiptData, link: string): string {
+export function receiptMessage(data: ReceiptData, link: string, pdfUrl = ''): string {
   const name = data.clientName && data.clientName !== 'Consumidor final' ? ` ${data.clientName}` : '';
   const docLabel = receiptDocLabel(data.docType).toLowerCase();
   const lines = [
     `Hola${name}, saludos. ¡Gracias por su compra!`,
     `Adjuntamos su ${docLabel} N.° ${data.docNumber} de ${data.business.name} en formato PDF.`,
+    pdfUrl ? `Descargue su PDF aquí: ${pdfUrl}` : '',
     `Total: ${ves(data.totalVES)} (${usd(data.totalUSD)}).`,
     link ? `Puede verificarlo aquí: ${link}` : ''
   ];
@@ -265,13 +267,43 @@ export async function downloadReceiptPdf(data: ReceiptData): Promise<void> {
 }
 
 /**
- * PDF y mensaje ya armados para compartir. Se preparan antes del clic para
- * conservar la activación del usuario y poder adjuntar el archivo en móvil.
+ * PDF, enlace público y mensaje ya armados para el envío por WhatsApp. Se
+ * preparan antes del clic: el PDF queda almacenado en el servidor y el mensaje
+ * incluye su enlace de descarga junto al saludo y el agradecimiento.
  */
 export interface PreparedReceipt {
   file: File;
   message: string;
   title: string;
+  pdfUrl: string;
+  verificationLink: string;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, Array.from(chunk));
+  }
+  return btoa(binary);
+}
+
+/** Sube el PDF del comprobante al almacenamiento del servidor y devuelve su enlace público. */
+export async function uploadReceiptPdf(saleId: string, file: File): Promise<string> {
+  if (!saleId) return '';
+  const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
+  const res = await authenticatedFetch('/api/sales/receipt-pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ saleId, fileName: file.name, dataBase64 })
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok || !payload?.success || !payload?.data?.url) {
+    throw new Error(payload?.error || 'No se pudo almacenar el PDF del comprobante.');
+  }
+  return String(payload.data.url);
 }
 
 export async function prepareReceiptShare(
@@ -282,9 +314,19 @@ export async function prepareReceiptShare(
   const file = new File([doc.output('blob')], pdfFileName(data), {
     type: 'application/pdf'
   });
+  let pdfUrl = '';
+  try {
+    pdfUrl = await uploadReceiptPdf(data.saleId || '', file);
+  } catch {
+    // Si el almacenamiento no está disponible, el clic descarga el PDF local
+    // y abre WhatsApp con el enlace de verificación.
+    pdfUrl = '';
+  }
   return {
     file,
-    message: receiptMessage(data, link),
+    pdfUrl,
+    verificationLink: link,
+    message: receiptMessage(data, link, pdfUrl),
     title: `Recibo ${data.docNumber}`
   };
 }
@@ -301,65 +343,19 @@ function downloadPreparedFile(file: File): void {
 }
 
 /**
- * Envía el comprobante por WhatsApp con el mensaje y el PDF adjunto. Debe
- * llamarse directamente desde el clic: el PDF ya está armado, así el menú
- * nativo de compartir recibe el archivo junto al saludo y el agradecimiento.
+ * Abre directamente WhatsApp con el saludo, el agradecimiento y el enlace al
+ * PDF almacenado. Debe llamarse de forma síncrona desde el clic para que el
+ * navegador móvil abra la aplicación sin bloquear la ventana.
  */
-export async function sharePreparedReceipt(
+export function sharePreparedReceipt(
   prepared: PreparedReceipt,
   phone: string
-): Promise<'shared' | 'whatsapp'> {
+): 'whatsapp' | 'whatsapp-download' {
   if (!isWhatsAppCompatible(phone)) {
     throw new Error('El teléfono del cliente no es compatible con WhatsApp.');
   }
-  const nav = navigator as unknown as {
-    canShare?: (data?: ShareData & { files?: File[] }) => boolean;
-    share?: (data?: ShareData & { files?: File[] }) => Promise<void>;
-  };
-  let canShareFiles = false;
-  try {
-    canShareFiles = Boolean(
-      nav.share &&
-        nav.canShare?.({
-          files: [prepared.file],
-          text: prepared.message,
-          title: prepared.title
-        })
-    );
-  } catch {
-    canShareFiles = false;
-  }
-
-  if (canShareFiles && nav.share) {
-    try {
-      await nav.share({
-        files: [prepared.file],
-        text: prepared.message,
-        title: prepared.title
-      });
-      return 'shared';
-    } catch (error) {
-      // El usuario puede cancelar el diálogo del sistema: se trata como hecho.
-      if ((error as Error)?.name === 'AbortError') return 'shared';
-    }
-  }
-
-  // Sin compartir archivos (escritorio o navegador sin soporte): se descarga el
-  // PDF y se abre WhatsApp con el saludo y el agradecimiento ya escritos.
-  downloadPreparedFile(prepared.file);
+  const result = prepared.pdfUrl ? 'whatsapp' : 'whatsapp-download';
   window.open(receiptUrlFor(phone, prepared.message), '_blank', 'noopener');
-  return 'whatsapp';
-}
-
-/** Compatibilidad: prepara y comparte el comprobante en un solo paso. */
-export async function shareReceipt(
-  data: ReceiptData,
-  link: string,
-  phone: string
-): Promise<'shared' | 'whatsapp'> {
-  if (!isWhatsAppCompatible(phone)) {
-    throw new Error('El teléfono del cliente no es compatible con WhatsApp.');
-  }
-  const prepared = await prepareReceiptShare(data, link);
-  return sharePreparedReceipt(prepared, phone);
+  if (!prepared.pdfUrl) downloadPreparedFile(prepared.file);
+  return result;
 }

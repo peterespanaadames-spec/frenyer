@@ -146,10 +146,10 @@ export function Mobile2Receipt() {
     }
     setIsSharingWhatsApp(true);
     try {
-      const result = await sharePreparedReceipt(preparedShare, resolvedPhone);
+      const result = sharePreparedReceipt(preparedShare, resolvedPhone);
       show(
-        result === 'shared'
-          ? 'Recibo compartido por WhatsApp.'
+        result === 'whatsapp'
+          ? 'WhatsApp del cliente abierto con el PDF almacenado.'
           : 'PDF descargado y WhatsApp del cliente abierto.'
       );
     } catch (error: any) {

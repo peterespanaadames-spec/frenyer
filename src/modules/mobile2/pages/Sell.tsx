@@ -1277,7 +1277,7 @@ export function Mobile2Sell() {
     navigate(`/movil2/recibo/${done.saleId}`);
   };
 
-  /** «Hablar con el cliente»: envía saludo, agradecimiento y PDF adjunto. */
+  /** «Hablar con el cliente»: abre WhatsApp con el saludo, el agradecimiento y el PDF almacenado. */
   const shareDoneReceipt = async () => {
     if (!done || isSharingDone || isPreparingDone) return;
     if (!doneShare) {
@@ -1302,10 +1302,10 @@ export function Mobile2Sell() {
     }
     setIsSharingDone(true);
     try {
-      const result = await sharePreparedReceipt(doneShare.prepared, doneShare.phone);
+      const result = sharePreparedReceipt(doneShare.prepared, doneShare.phone);
       show(
-        result === 'shared'
-          ? 'Recibo compartido por WhatsApp.'
+        result === 'whatsapp'
+          ? 'WhatsApp del cliente abierto con el PDF almacenado.'
           : 'PDF descargado y WhatsApp del cliente abierto.'
       );
     } catch (error: any) {

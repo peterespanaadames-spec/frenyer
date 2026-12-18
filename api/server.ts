@@ -7737,6 +7737,156 @@ const isValidUuid = (val?: string | null): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
 // ---------------------------------------------------------------------------
+// COMPROBANTES DE VENTA EN PDF: se almacenan en Supabase Storage (o respaldo
+// local) para enviarlos por WhatsApp con un enlace público de descarga.
+// Ruta: tenants/{organización}/receipts/{venta}/recibo.pdf
+// ---------------------------------------------------------------------------
+const SALE_RECEIPTS_BUCKET = 'sale-receipts';
+const SALE_RECEIPTS_DIR = path.resolve(DATA_DIR, 'sale-receipts');
+const SALE_RECEIPT_MAX_BYTES = 5 * 1024 * 1024;
+
+app.post('/api/sales/receipt-pdf', async (req, res: AuthenticatedResponse) => {
+  try {
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId || !/^[a-zA-Z0-9_-]{2,64}$/.test(orgId)) {
+      return res.status(401).json({ success: false, error: 'Sesión no válida. Inicia sesión de nuevo.' });
+    }
+
+    const limit = checkRateLimit(`sale-receipt-pdf:${orgId}`, 60, 60_000);
+    if (!limit.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: `Demasiadas subidas de comprobantes. Espera ${limit.retryAfterSeconds} segundos.`
+      });
+    }
+
+    const saleId = String(req.body?.saleId || '').trim();
+    if (!isValidUuid(saleId)) {
+      return res.status(400).json({ success: false, error: 'Venta inválida para almacenar el comprobante.' });
+    }
+
+    const rawBase64 = String(req.body?.dataBase64 || '').trim();
+    const cleanBase64 = rawBase64.replace(/^data:application\/pdf;base64,/i, '');
+    if (!cleanBase64 || !/^[A-Za-z0-9+/=\r\n]+$/.test(cleanBase64)) {
+      return res.status(400).json({ success: false, error: 'Contenido de PDF inválido.' });
+    }
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (
+      buffer.length === 0 ||
+      buffer.length > SALE_RECEIPT_MAX_BYTES ||
+      buffer.subarray(0, 5).toString('latin1') !== '%PDF-'
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'El archivo no es un PDF válido o excede el tamaño máximo permitido (5 MB).'
+      });
+    }
+
+    // La venta debe pertenecer a la organización de la sesión.
+    const saleResult = await authenticatedSupabaseRestRequest(
+      res,
+      `sales?id=eq.${encodeURIComponent(saleId)}&select=id,doc_number,doc_type&limit=1`
+    );
+    const saleRow = !saleResult.error && Array.isArray(saleResult.data) ? saleResult.data[0] : null;
+    let saleDocNumber = String(saleRow?.doc_number || '').trim();
+    if (!saleRow) {
+      // Respaldo local del mismo tenant (desarrollo sin Supabase).
+      const localRow = localSales
+        .load(orgId)
+        .find((row: any) => row.id === saleId && (!row.organization_id || row.organization_id === orgId));
+      if (!localRow) {
+        return res.status(saleResult.error ? 502 : 404).json({
+          success: false,
+          error: saleResult.error
+            ? 'No se pudo validar la venta en la base de datos.'
+            : 'La venta no existe o no pertenece a tu organización.'
+        });
+      }
+      saleDocNumber = String(localRow.doc_number || '').trim();
+    }
+
+    const safeDoc = String(saleDocNumber || saleId).replace(/[^\w-]+/g, '-');
+    const fileName = `recibo-${safeDoc}.pdf`;
+    const storagePath = `tenants/${orgId}/receipts/${saleId}/recibo.pdf`;
+
+    // 1) Bucket de objetos de Supabase Storage
+    if (isSupabaseConfigured && SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        let uploadRes = await supabaseServer.storage
+          .from(SALE_RECEIPTS_BUCKET)
+          .upload(storagePath, buffer, { contentType: 'application/pdf', upsert: true });
+
+        if (uploadRes.error && /not found|bucket/i.test(uploadRes.error.message || '')) {
+          await supabaseServer.storage.createBucket(SALE_RECEIPTS_BUCKET, {
+            public: true,
+            fileSizeLimit: SALE_RECEIPT_MAX_BYTES,
+            allowedMimeTypes: ['application/pdf']
+          });
+          uploadRes = await supabaseServer.storage
+            .from(SALE_RECEIPTS_BUCKET)
+            .upload(storagePath, buffer, { contentType: 'application/pdf', upsert: true });
+        }
+
+        if (!uploadRes.error) {
+          const publicUrl = supabaseServer.storage
+            .from(SALE_RECEIPTS_BUCKET)
+            .getPublicUrl(storagePath)?.data?.publicUrl;
+          if (publicUrl) {
+            return res.json({
+              success: true,
+              data: { url: publicUrl, path: storagePath, fileName, storage: 'supabase' }
+            });
+          }
+        }
+      } catch (storageErr) {
+        console.warn('Aviso subiendo comprobante PDF a Supabase Storage, usando respaldo local:', storageErr);
+      }
+    }
+
+    // 2) Respaldo local por tenant/venta si Storage no está disponible
+    const baseDir = path.resolve(SALE_RECEIPTS_DIR);
+    const targetDir = path.resolve(baseDir, 'tenants', orgId, 'receipts', saleId);
+    const targetFile = path.resolve(targetDir, 'recibo.pdf');
+    if (!targetDir.startsWith(baseDir + path.sep) || !targetFile.startsWith(baseDir + path.sep)) {
+      return res.status(403).json({ success: false, error: 'Ruta de almacenamiento inválida.' });
+    }
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(targetFile, buffer);
+    const localUrl = `/api/public/sale-receipts/tenants/${encodeURIComponent(orgId)}/receipts/${encodeURIComponent(saleId)}/recibo.pdf`;
+    return res.json({
+      success: true,
+      data: { url: localUrl, path: storagePath, fileName, storage: 'local' }
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Error almacenando el comprobante en PDF.' });
+  }
+});
+
+// Lectura pública del respaldo local de comprobantes de venta en PDF.
+app.get('/api/public/sale-receipts/tenants/:orgId/receipts/:saleId/recibo.pdf', (req, res) => {
+  const orgId = String(req.params.orgId || '').trim();
+  const saleId = String(req.params.saleId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{2,64}$/.test(orgId) || !isValidUuid(saleId)) {
+    return res.status(400).json({ success: false, error: 'Ruta de archivo inválida.' });
+  }
+
+  const baseDir = path.resolve(SALE_RECEIPTS_DIR);
+  const resolvedPath = path.resolve(baseDir, 'tenants', orgId, 'receipts', saleId, 'recibo.pdf');
+  if (!resolvedPath.startsWith(baseDir + path.sep)) {
+    return res.status(403).json({ success: false, error: 'Acceso denegado.' });
+  }
+  if (!fs.existsSync(resolvedPath)) {
+    return res.status(404).json({ success: false, error: 'Comprobante no encontrado.' });
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename="recibo.pdf"');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(resolvedPath);
+});
+
+// ---------------------------------------------------------------------------
 // Unidades fraccionadas (migración 0048): gramos, mililitros, milímetros o
 // unidades. Si la base todavía no tiene las columnas nuevas, el servidor sigue
 // usando las columnas numéricas históricas sin romper la venta.

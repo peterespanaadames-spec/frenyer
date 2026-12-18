@@ -472,6 +472,14 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-18** (arnés temporal eliminado, 16/16 PASS) a 320/390/430 px: `navigator.share` recibe el PDF adjunto y el texto con saludo/agradecimiento con activación activa, respaldo `wa.me` + PDF, recibo y Vender, sin desbordes. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-18, WhatsApp directo + PDF almacenado en el servidor)
+- **«Hablar con el cliente» y WhatsApp del recibo**: se elimina el menú nativo de compartir (`navigator.share`); al pulsar se abre directamente `https://wa.me/<teléfono>?text=…` en una pestaña nueva, como antes, con el mensaje de saludo y agradecimiento.
+- **PDF almacenado**: al preparar el comprobante se sube el PDF real a `POST /api/sales/receipt-pdf` (valida sesión, venta del tenant, cabecera `%PDF-` y tamaño ≤ 5 MB). Se guarda en Supabase Storage bucket `sale-receipts` (`tenants/{orgId}/receipts/{saleId}/recibo.pdf`, upsert) o respaldo local `data/sale-receipts/`; el respaldo local se sirve en `GET /api/public/sale-receipts/tenants/:orgId/receipts/:saleId/recibo.pdf` con `application/pdf`.
+- **Mensaje**: «Hola …, saludos. ¡Gracias por su compra! Adjuntamos su factura/nota N.° … en formato PDF. Descargue su PDF aquí: <url> Total: … Puede verificarlo aquí: <link>». Si el almacenamiento falla, el clic descarga el PDF local y abre WhatsApp con el enlace de verificación.
+- **Limitación**: `wa.me` no permite adjuntar archivos automáticamente; el PDF viaja como enlace público directo al archivo almacenado. Para adjuntarlo de forma nativa haría falta WhatsApp Business/Cloud API con credenciales (no configuradas).
+- **Verificación 2026-12-18** (arnés temporal eliminado, 14/14 PASS) a 320/390/430 px: subida del PDF (base64 `%PDF-`), apertura directa de `wa.me/584141234567` sin `navigator.share`, mensaje con PDF y verificación, respaldo con descarga si falla la subida, recibo y Vender, sin desbordes. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 
