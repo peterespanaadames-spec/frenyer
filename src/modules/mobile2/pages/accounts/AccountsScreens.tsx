@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, House, Landmark } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, Eye, House, Landmark, Printer } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
+import { getBusinessProfile } from '../../../../lib/businessProfile';
 import { OperationReceiptModal } from '../../../../components/receipts/OperationReceiptModal';
-import type { OperationReceiptRow } from '../../../../lib/operationReceiptPrint';
+import { downloadOperationReceiptPdf } from '../../../../lib/operationReceiptPdf';
+import {
+  printOperationReceipt,
+  type OperationReceiptRow,
+  type ReceiptFormat
+} from '../../../../lib/operationReceiptPrint';
 import {
   createCustomerAdvance,
   isInPeriod,
@@ -11,7 +17,11 @@ import {
   loadBankMovements,
   loadCustomerAdvances,
   loadCustomers,
+  loadExpensePayments,
+  loadExpenses,
+  loadOperationReceipts,
   loadPayables,
+  loadReceiptDetail,
   loadReceipts,
   loadReceivables,
   loadSalesReport,
@@ -21,13 +31,16 @@ import {
   type M2Advance,
   type M2BankMovement,
   type M2Customer,
+  type M2Expense,
+  type M2ExpensePayment,
   type M2Payable,
+  type M2Receipt,
   type M2Receivable,
   type Period,
   type Result,
   type SalesReport
 } from '../../data';
-import { M2Empty, M2Error, M2Loading, M2Sheet, M2Toast, formatBs, formatUsd, useToast } from '../../ui';
+import { M2Empty, M2Error, M2Loading, M2Sheet, M2Toast, formatBs, formatShortDate, formatUsd, useToast } from '../../ui';
 import { Mobile2Credits } from '../Credits';
 
 /* ------------------------------ Marco común ------------------------------- */
@@ -729,9 +742,102 @@ const RECEIPT_LABELS: Record<string, string> = {
   PAGO_GASTO: 'Pago de gasto'
 };
 
+const RECEIPT_PRINT_FORMATS: { value: ReceiptFormat; label: string }[] = [
+  { value: 'letter', label: 'Carta' },
+  { value: '80mm', label: '80 mm' },
+  { value: '58mm', label: '58 mm' }
+];
+
+type ReceiptAction = 'pdf' | 'print';
+
 export function Mobile2ReceiptsScreen() {
   const { rows, isLoading, error } = useRows(loadReceipts);
   const rate = getActiveExchangeRate();
+  const [selected, setSelected] = useState<M2Receipt | null>(null);
+  const [detail, setDetail] = useState<OperationReceiptRow | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [busy, setBusy] = useState<ReceiptAction | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [printFormat, setPrintFormat] = useState<ReceiptFormat>('letter');
+  const [viewing, setViewing] = useState<OperationReceiptRow | null>(null);
+  const { message, show } = useToast();
+
+  // Al abrir la hoja se carga el detalle para que Ver, PDF e Imprimir respondan
+  // de inmediato y la ventana de impresión conserve la activación del toque.
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(true);
+    loadReceiptDetail(selected.id).then((result) => {
+      if (!active) return;
+      if (result.ok && result.data) {
+        setDetail(result.data);
+      } else {
+        setDetailError(
+          result.ok ? 'Comprobante no encontrado.' : result.error || 'No se pudo cargar el comprobante.'
+        );
+      }
+      setDetailLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selected, detailAttempt]);
+
+  const openReceipt = (receipt: M2Receipt) => {
+    setActionError(null);
+    setPrintFormat('letter');
+    setSelected(receipt);
+  };
+
+  const closeSheet = () => {
+    if (busy) return;
+    setSelected(null);
+    setActionError(null);
+  };
+
+  const handleView = () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setSelected(null);
+    setViewing(detail);
+  };
+
+  const handleDownload = async () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setBusy('pdf');
+    try {
+      const fileName = await downloadOperationReceiptPdf(detail);
+      setSelected(null);
+      show(`PDF descargado: ${fileName}`);
+    } catch {
+      setActionError('No se pudo generar el PDF del comprobante.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePrint = async () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setBusy('print');
+    try {
+      // Se invoca sin esperar antes para abrir la ventana dentro del toque.
+      const task = printOperationReceipt(detail, printFormat);
+      await task;
+      setSelected(null);
+    } catch (err: unknown) {
+      const text = err instanceof Error ? err.message : '';
+      setActionError(text || 'No se pudo abrir la impresión del comprobante.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <AccountsFrame title="Comprobantes">
@@ -745,15 +851,327 @@ export function Mobile2ReceiptsScreen() {
           title: RECEIPT_LABELS[row.type] || row.type || 'Comprobante',
           subtitle: [row.number ? `N.º ${row.number}` : '', row.partyName].filter(Boolean).join(' · '),
           value: formatUsd(row.amountUsd),
-          valueSub: row.issuedAt ? row.issuedAt.slice(0, 10) : formatBs(roundMoney(row.amountUsd * rate))
+          valueSub: row.issuedAt ? row.issuedAt.slice(0, 10) : formatBs(roundMoney(row.amountUsd * rate)),
+          onClick: () => openReceipt(row)
         }))}
         isLoading={isLoading}
         error={error}
         emptyTitle="Sin comprobantes"
         emptyHint="Los comprobantes de cobros, pagos y anticipos aparecerán aquí."
       />
+
+      {selected ? (
+        <M2Sheet title="Comprobante" onClose={closeSheet}>
+          <div className="m2-receipt-sheet">
+            <div className="m2-receipt-sheet__head">
+              <span className="m2-receipt-sheet__type">
+                {RECEIPT_LABELS[selected.type] || selected.type || 'Comprobante'}
+              </span>
+              <strong className="m2-receipt-sheet__number">
+                N.º {selected.number || '—'}
+              </strong>
+            </div>
+            <div className="m2-receipt-sheet__meta">
+              <span>{selected.partyName || 'Sin tercero'}</span>
+              <span>{formatShortDate(selected.issuedAt)}</span>
+            </div>
+            <div className="m2-receipt-sheet__amounts">
+              <span className="m2-receipt-sheet__usd">{formatUsd(selected.amountUsd)}</span>
+              <span className="m2-receipt-sheet__ves">
+                {selected.amountVes > 0
+                  ? formatBs(selected.amountVes)
+                  : formatBs(roundMoney(selected.amountUsd * rate))}
+              </span>
+            </div>
+          </div>
+
+          {detailLoading ? <M2Loading label="Preparando comprobante…" /> : null}
+          {detailError ? (
+            <div className="m2-stack">
+              <M2Error message={detailError} />
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet m2-btn--block"
+                onClick={() => setDetailAttempt((value) => value + 1)}
+              >
+                Reintentar
+              </button>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className="m2-btn m2-btn--primary m2-btn--block"
+            onClick={handleView}
+            disabled={!detail || busy !== null}
+          >
+            <Eye size={19} strokeWidth={2.3} aria-hidden="true" />
+            Ver
+          </button>
+
+          <button
+            type="button"
+            className="m2-btn m2-btn--yellow m2-btn--block"
+            onClick={handleDownload}
+            disabled={!detail || busy !== null}
+          >
+            <Download size={19} strokeWidth={2.3} aria-hidden="true" />
+            {busy === 'pdf' ? 'Generando PDF…' : 'Descargar PDF'}
+          </button>
+
+          <div className="m2-receipt-print">
+            <span className="m2-meta">Formato de impresión</span>
+            <div className="m2-chips" role="group" aria-label="Formato de impresión">
+              {RECEIPT_PRINT_FORMATS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`m2-chip${printFormat === option.value ? ' is-active' : ''}`}
+                  aria-pressed={printFormat === option.value}
+                  onClick={() => setPrintFormat(option.value)}
+                  disabled={busy !== null}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="m2-btn m2-btn--block"
+              onClick={handlePrint}
+              disabled={!detail || busy !== null}
+            >
+              <Printer size={19} strokeWidth={2.3} aria-hidden="true" />
+              {busy === 'print' ? 'Abriendo…' : 'Imprimir'}
+            </button>
+          </div>
+
+          {actionError ? <M2Error message={actionError} /> : null}
+        </M2Sheet>
+      ) : null}
+
+      <OperationReceiptModal receipt={viewing} onClose={() => setViewing(null)} />
+      <M2Toast message={message} />
     </AccountsFrame>
   );
+}
+
+type ReportSectionId = 'banks' | 'receivables' | 'payables' | 'advances';
+
+const REPORT_SECTIONS: Array<{
+  id: ReportSectionId;
+  label: string;
+  emptyTitle: string;
+  emptyHint: string;
+}> = [
+  {
+    id: 'banks',
+    label: 'Bancos',
+    emptyTitle: 'Sin cuentas bancarias',
+    emptyHint: 'Agrega una cuenta bancaria para ver su saldo aquí.'
+  },
+  {
+    id: 'receivables',
+    label: 'Por cobrar',
+    emptyTitle: 'Sin cuentas por cobrar',
+    emptyHint: 'Los fiados y créditos pendientes aparecerán aquí.'
+  },
+  {
+    id: 'payables',
+    label: 'Por pagar y gastos',
+    emptyTitle: 'Sin cuentas por pagar',
+    emptyHint: 'Las facturas pendientes y los gastos por pagar aparecerán aquí.'
+  },
+  {
+    id: 'advances',
+    label: 'Anticipos',
+    emptyTitle: 'Sin anticipos',
+    emptyHint: 'Los anticipos de clientes con saldo aparecerán aquí.'
+  }
+];
+
+const payablePaid = (item: M2Payable): boolean => {
+  const status = item.status.toUpperCase();
+  return status === 'PAGADO' || status === 'PAGADA' || item.balanceUsd <= 0.009;
+};
+
+const expensePaid = (expense: M2Expense): boolean =>
+  expense.status.toUpperCase() === 'PAGADO';
+
+/** Un gasto ya pagado o enviado a cuentas por pagar no se cuenta dos veces. */
+const expenseAttended = (expense: M2Expense): boolean =>
+  expensePaid(expense) || /En cuentas por pagar:/i.test(expense.notes || '');
+
+const expenseExchangeRate = (expense: M2Expense, fallbackRate: number): number =>
+  expense.exchangeRate > 0 ? expense.exchangeRate : fallbackRate > 0 ? fallbackRate : 1;
+
+/** Monto del gasto en USD usando su tasa histórica cuando existe. */
+const expenseUsdValue = (expense: M2Expense, fallbackRate: number): number => {
+  const exchangeRate = expenseExchangeRate(expense, fallbackRate);
+  return expense.currency === 'VES'
+    ? roundMoney(expense.amount / exchangeRate)
+    : roundMoney(expense.amount);
+};
+
+const uniqueMethods = (methods: Array<string | null | undefined>): string[] =>
+  Array.from(new Set(methods.map((method) => String(method || '').trim()).filter(Boolean)));
+
+const matchesMethodFilter = (methods: string[], filter: string): boolean => {
+  if (filter === 'all') return true;
+  if (filter === 'none') return methods.length === 0;
+  return methods.includes(filter);
+};
+
+const methodsSummary = (methods: string[]): string =>
+  methods.length > 0 ? methods.join(', ') : 'Sin pago';
+
+function fallbackBusinessSnapshot() {
+  const profile = getBusinessProfile();
+  return {
+    name: profile.businessName,
+    rif: profile.rif,
+    address: profile.address,
+    phone: profile.phone,
+    email: profile.email,
+    whatsapp: profile.whatsapp,
+    slogan: profile.slogan
+  };
+}
+
+/** Documento de respaldo de un gasto cuando aún no tiene comprobante emitido. */
+function buildFallbackExpenseDocument(expense: M2Expense, rate: number): OperationReceiptRow {
+  const exchangeRate = expenseExchangeRate(expense, rate);
+  const amountUsd = expenseUsdValue(expense, rate);
+  const amountVes =
+    expense.currency === 'VES'
+      ? roundMoney(expense.amount)
+      : roundMoney(amountUsd * exchangeRate);
+  const shortId = expense.id.replace(/-/g, '').slice(0, 8).toUpperCase() || 'GASTO';
+  return {
+    id: '',
+    receipt_number: `EXP-${shortId}`,
+    receipt_type: 'GASTO',
+    issued_at: expense.createdAt || new Date().toISOString(),
+    issued_by: 'Sistema',
+    party_type: 'GASTO',
+    party_name: expense.name,
+    party_doc: null,
+    doc_number: null,
+    concept: [expense.name, expense.category].filter(Boolean).join(' · '),
+    amount_usd: amountUsd,
+    amount_ves: amountVes,
+    exchange_rate: exchangeRate,
+    currency: expense.currency,
+    payment_method: 'Registro de gasto',
+    reference: expense.description || null,
+    balance_before_usd: null,
+    balance_after_usd: amountUsd,
+    status: expense.status || 'PENDIENTE',
+    snapshot: {
+      receiptType: 'GASTO',
+      receiptTypeLabel: 'COMPROBANTE DE GASTO',
+      business: fallbackBusinessSnapshot(),
+      party: { type: 'GASTO', id: null, name: expense.name, doc: null, phone: null, email: null }
+    }
+  };
+}
+
+/** Documento de respaldo de una cuenta por pagar sin comprobante de pago. */
+function buildFallbackPayableDocument(payable: M2Payable, rate: number): OperationReceiptRow {
+  const exchangeRate = rate > 0 ? rate : 1;
+  return {
+    id: '',
+    receipt_number: payable.docNumber || 'S/N',
+    receipt_type: 'CUENTA_POR_PAGAR',
+    issued_at:
+      payable.createdAt ||
+      (payable.issueDate ? `${payable.issueDate}T00:00:00` : new Date().toISOString()),
+    issued_by: 'Sistema',
+    party_type: 'PROVEEDOR',
+    party_name: payable.supplierName,
+    party_doc: payable.supplierDoc || null,
+    doc_number: payable.docNumber || null,
+    concept: payable.concept || 'Cuenta por pagar',
+    amount_usd: payable.totalUsd,
+    amount_ves: roundMoney(payable.totalUsd * exchangeRate),
+    exchange_rate: exchangeRate,
+    currency: 'USD',
+    payment_method: 'Cuenta por pagar',
+    reference: payable.origin || null,
+    balance_before_usd: payable.totalUsd,
+    balance_after_usd: payable.balanceUsd,
+    status: payable.status || 'PENDIENTE',
+    snapshot: {
+      receiptType: 'CUENTA_POR_PAGAR',
+      receiptTypeLabel: 'COMPROBANTE DE CUENTA POR PAGAR',
+      business: fallbackBusinessSnapshot(),
+      party: {
+        type: 'PROVEEDOR',
+        id: payable.supplierId || null,
+        name: payable.supplierName,
+        doc: payable.supplierDoc || null,
+        phone: payable.supplierPhone || null,
+        email: payable.supplierEmail || null
+      }
+    }
+  };
+}
+
+function ReportMethodFilter({
+  methods,
+  includeNone,
+  value,
+  onChange
+}: {
+  methods: string[];
+  includeNone: boolean;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  if (methods.length === 0 && !includeNone) return null;
+  return (
+    <div className="m2-chips m2-report-chips" role="group" aria-label="Filtrar por método de pago">
+      <button
+        type="button"
+        className={`m2-chip${value === 'all' ? ' is-active' : ''}`}
+        onClick={() => onChange('all')}
+      >
+        Todos
+      </button>
+      {methods.map((method) => (
+        <button
+          key={method}
+          type="button"
+          className={`m2-chip${value === method ? ' is-active' : ''}`}
+          onClick={() => onChange(method)}
+        >
+          {method}
+        </button>
+      ))}
+      {includeNone ? (
+        <button
+          type="button"
+          className={`m2-chip${value === 'none' ? ' is-active' : ''}`}
+          onClick={() => onChange('none')}
+        >
+          Sin pago
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+interface ReportPayableItem {
+  key: string;
+  kind: 'payable' | 'expense';
+  id: string;
+  title: string;
+  subtitle: string;
+  amountUsd: number;
+  dueDate: string;
+  methods: string[];
+  payable?: M2Payable;
+  expense?: M2Expense;
 }
 
 export function Mobile2AccountsReport() {
@@ -765,29 +1183,44 @@ export function Mobile2AccountsReport() {
     banks: M2Account[];
     receivables: M2Receivable[];
     payables: M2Payable[];
+    expenses: M2Expense[];
     advances: M2Advance[];
   } | null>(null);
   const [sales, setSales] = useState<SalesReport | null>(null);
   const [period, setPeriod] = useState<Period>('day');
 
+  const [detailSection, setDetailSection] = useState<ReportSectionId | null>(null);
+  const sectionRef = useRef<ReportSectionId | null>(null);
+  const [methodFilter, setMethodFilter] = useState('all');
+  const [expensePayments, setExpensePayments] = useState<Record<string, M2ExpensePayment[]>>({});
+  const [expensePaymentsState, setExpensePaymentsState] = useState({
+    loaded: false,
+    error: null as string | null
+  });
+  const [paymentsAttempt, setPaymentsAttempt] = useState(0);
+  const [docLoadingId, setDocLoadingId] = useState<string | null>(null);
+  const [detailDocument, setDetailDocument] = useState<OperationReceiptRow | null>(null);
+
   useEffect(() => {
     let active = true;
     const run = async () => {
-      const [banks, receivables, payables, advances, salesResult] = await Promise.all([
+      const [banks, receivables, payables, expenses, advances, salesResult] = await Promise.all([
         loadBankAccounts(),
         loadReceivables(),
         loadPayables(),
+        loadExpenses(),
         loadCustomerAdvances(),
         loadSalesReport()
       ]);
       if (!active) return;
-      if (!banks.ok || !receivables.ok || !payables.ok || !advances.ok) {
+      if (!banks.ok || !receivables.ok || !payables.ok || !expenses.ok || !advances.ok) {
         setError('No se pudieron cargar todas las cuentas.');
       }
       setData({
         banks: banks.data || [],
         receivables: receivables.data || [],
         payables: payables.data || [],
+        expenses: expenses.data || [],
         advances: advances.data || []
       });
       if (salesResult.ok && salesResult.data) setSales(salesResult.data);
@@ -799,16 +1232,88 @@ export function Mobile2AccountsReport() {
     };
   }, []);
 
+  const pending = useMemo(() => {
+    const payables = (data?.payables || []).filter((row) => !payablePaid(row));
+    const expenses = (data?.expenses || []).filter((row) => !expenseAttended(row));
+    const receivables = (data?.receivables || []).filter((row) => !receivablePaid(row));
+    const receivableTotal = roundMoney(receivables.reduce((sum, row) => sum + row.balanceUsd, 0));
+    const payableTotal = roundMoney(payables.reduce((sum, row) => sum + row.balanceUsd, 0));
+    const expenseTotal = roundMoney(
+      expenses.reduce((sum, row) => sum + expenseUsdValue(row, rate), 0)
+    );
+    return {
+      receivables,
+      payables,
+      expenses,
+      receivableTotal,
+      payableTotal,
+      expenseTotal,
+      payableAndExpenses: roundMoney(payableTotal + expenseTotal)
+    };
+  }, [data, rate]);
+
   const totals = useMemo(() => {
     const banks = data?.banks || [];
-    const bankUsd = roundMoney(banks.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + (row.balance || 0), 0));
-    const bankVes = roundMoney(banks.filter((row) => row.currency === 'VES').reduce((sum, row) => sum + (row.balance || 0), 0));
-    const receivable = roundMoney((data?.receivables || []).filter((row) => !receivablePaid(row)).reduce((sum, row) => sum + row.balanceUsd, 0));
-    const payable = roundMoney((data?.payables || []).reduce((sum, row) => sum + row.balanceUsd, 0));
-    const advance = roundMoney((data?.advances || []).reduce((sum, row) => sum + row.balanceUsd, 0));
-    const net = roundMoney(bankUsd + receivable - payable - advance);
-    return { bankUsd, bankVes, receivable, payable, advance, net };
-  }, [data]);
+    const bankUsd = roundMoney(
+      banks.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + (row.balance || 0), 0)
+    );
+    const bankVes = roundMoney(
+      banks.filter((row) => row.currency === 'VES').reduce((sum, row) => sum + (row.balance || 0), 0)
+    );
+    const advance = roundMoney(
+      (data?.advances || []).reduce((sum, row) => sum + row.balanceUsd, 0)
+    );
+    const net = roundMoney(
+      bankUsd + pending.receivableTotal - pending.payableAndExpenses - advance
+    );
+    return {
+      bankUsd,
+      bankVes,
+      receivable: pending.receivableTotal,
+      payable: pending.payableAndExpenses,
+      advance,
+      net
+    };
+  }, [data, pending]);
+
+  // Pagos de gastos bajo demanda: se consultan al abrir el detalle de Por pagar y gastos.
+  useEffect(() => {
+    if (detailSection !== 'payables') return;
+    const pendingExpenses = pending.expenses;
+    if (pendingExpenses.length === 0) {
+      setExpensePayments({});
+      setExpensePaymentsState({ loaded: true, error: null });
+      return;
+    }
+    let active = true;
+    setExpensePaymentsState({ loaded: false, error: null });
+    Promise.all(
+      pendingExpenses.map(async (expense) => ({
+        id: expense.id,
+        result: await loadExpensePayments(expense.id)
+      }))
+    ).then((results) => {
+      if (!active) return;
+      const next: Record<string, M2ExpensePayment[]> = {};
+      let failed = false;
+      for (const { id, result } of results) {
+        if (result.ok) {
+          next[id] = result.data || [];
+        } else {
+          next[id] = [];
+          failed = true;
+        }
+      }
+      setExpensePayments(next);
+      setExpensePaymentsState({
+        loaded: true,
+        error: failed ? 'No se pudieron cargar todos los pagos de gastos.' : null
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [detailSection, paymentsAttempt, pending.expenses]);
 
   const periodSales = useMemo(() => {
     if (!sales) return [];
@@ -817,6 +1322,158 @@ export function Mobile2AccountsReport() {
     );
   }, [sales, period]);
   const periodTotal = roundMoney(periodSales.reduce((sum, sale) => sum + sale.totalUsd, 0));
+
+  const receivableItems = useMemo(
+    () =>
+      pending.receivables.map((row) => ({
+        row,
+        methods: uniqueMethods(row.payments.map((payment) => payment.method))
+      })),
+    [pending.receivables]
+  );
+
+  const receivableMethods = useMemo(() => {
+    const all = new Set<string>();
+    receivableItems.forEach((item) => item.methods.forEach((method) => all.add(method)));
+    return Array.from(all).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [receivableItems]);
+
+  const hasReceivableWithoutPayments = receivableItems.some((item) => item.methods.length === 0);
+  const visibleReceivables = receivableItems.filter((item) =>
+    matchesMethodFilter(item.methods, methodFilter)
+  );
+  const visibleReceivableTotal = roundMoney(
+    visibleReceivables.reduce((sum, item) => sum + item.row.balanceUsd, 0)
+  );
+
+  const payableItems = useMemo<ReportPayableItem[]>(() => {
+    const list: ReportPayableItem[] = [
+      ...pending.payables.map((payable) => ({
+        key: `payable:${payable.id}`,
+        kind: 'payable' as const,
+        id: payable.id,
+        title: payable.supplierName,
+        subtitle: ['Cuenta por pagar', payable.docNumber, payable.concept].filter(Boolean).join(' · '),
+        amountUsd: payable.balanceUsd,
+        dueDate: payable.dueDate || payable.issueDate || payable.createdAt,
+        methods: uniqueMethods(payable.payments.map((payment) => payment.method)),
+        payable
+      })),
+      ...pending.expenses.map((expense) => ({
+        key: `expense:${expense.id}`,
+        kind: 'expense' as const,
+        id: expense.id,
+        title: expense.name,
+        subtitle: ['Gasto', expense.category, expense.description].filter(Boolean).join(' · '),
+        amountUsd: expenseUsdValue(expense, rate),
+        dueDate: expense.dueDate || expense.createdAt,
+        methods: uniqueMethods(
+          (expensePayments[expense.id] || []).map((payment) => payment.method)
+        ),
+        expense
+      }))
+    ];
+    return list.sort((a, b) => {
+      const left = a.dueDate || '';
+      const right = b.dueDate || '';
+      if (left && right && left !== right) return left.localeCompare(right);
+      if (left && !right) return -1;
+      if (!left && right) return 1;
+      return a.title.localeCompare(b.title, 'es');
+    });
+  }, [pending.payables, pending.expenses, expensePayments, rate]);
+
+  const payableMethods = useMemo(() => {
+    const all = new Set<string>();
+    payableItems.forEach((item) => item.methods.forEach((method) => all.add(method)));
+    return Array.from(all).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [payableItems]);
+
+  const hasPayableWithoutPayments = payableItems.some((item) => item.methods.length === 0);
+  const visiblePayableItems = payableItems.filter((item) =>
+    matchesMethodFilter(item.methods, methodFilter)
+  );
+  const visiblePayableTotal = roundMoney(
+    visiblePayableItems.reduce((sum, item) => sum + item.amountUsd, 0)
+  );
+
+  const needsExpensePayments = pending.expenses.length > 0;
+
+  const activeSection = REPORT_SECTIONS.find((section) => section.id === detailSection) || null;
+
+  const openSection = (section: ReportSectionId) => {
+    sectionRef.current = section;
+    setDetailSection(section);
+    setMethodFilter('all');
+    if (section === 'payables') {
+      setExpensePaymentsState({ loaded: false, error: null });
+    }
+  };
+
+  const closeSection = () => {
+    sectionRef.current = null;
+    setDetailSection(null);
+    setMethodFilter('all');
+  };
+
+  const goTo = (path: string) => {
+    closeSection();
+    navigate(path);
+  };
+
+  const openPayableDocument = async (item: ReportPayableItem) => {
+    if (docLoadingId) return;
+    setDocLoadingId(item.key);
+    try {
+      if (item.kind === 'expense' && item.expense) {
+        const found = await loadOperationReceipts({
+          type: 'GASTO',
+          operationId: item.expense.id,
+          limit: 1
+        });
+        if (sectionRef.current !== 'payables') return;
+        setDetailDocument(
+          found.ok && found.data && found.data[0]
+            ? found.data[0]
+            : buildFallbackExpenseDocument(item.expense, rate)
+        );
+        return;
+      }
+      if (item.kind === 'payable' && item.payable) {
+        const payable = item.payable;
+        const found = await loadOperationReceipts({
+          type: 'PAGO_CXP',
+          partyId: payable.supplierId || undefined,
+          limit: 200
+        });
+        if (sectionRef.current !== 'payables') return;
+        const match =
+          found.ok && found.data
+            ? found.data.find((row) => String(row.snapshot?.payable?.id || '') === payable.id)
+            : undefined;
+        setDetailDocument(match || buildFallbackPayableDocument(payable, rate));
+      }
+    } finally {
+      setDocLoadingId(null);
+    }
+  };
+
+  const sectionSummary = (section: ReportSectionId): string => {
+    if (section === 'banks') {
+      const count = data?.banks.length || 0;
+      return `${count} ${count === 1 ? 'cuenta' : 'cuentas'} · ${formatUsd(totals.bankUsd)} · ${formatBs(totals.bankVes)}`;
+    }
+    if (section === 'receivables') {
+      const count = pending.receivables.length;
+      return `${count} ${count === 1 ? 'pendiente' : 'pendientes'} · ${formatUsd(totals.receivable)}`;
+    }
+    if (section === 'payables') {
+      const count = pending.payables.length + pending.expenses.length;
+      return `${count} ${count === 1 ? 'pendiente' : 'pendientes'} · ${formatUsd(totals.payable)}`;
+    }
+    const count = data?.advances.length || 0;
+    return `${count} ${count === 1 ? 'cliente' : 'clientes'} · ${formatUsd(totals.advance)}`;
+  };
 
   return (
     <AccountsFrame title="Reporte de cuentas">
@@ -838,7 +1495,7 @@ export function Mobile2AccountsReport() {
               <span className="m2-meta">{formatBs(roundMoney(totals.receivable * rate))}</span>
             </div>
             <div className="m2-card m2-accounts-reportcard">
-              <span className="m2-meta">Por pagar</span>
+              <span className="m2-meta">Por pagar y gastos</span>
               <span className="m2-amount m2-amount--md">{formatUsd(totals.payable)}</span>
               <span className="m2-meta">{formatBs(roundMoney(totals.payable * rate))}</span>
             </div>
@@ -852,7 +1509,33 @@ export function Mobile2AccountsReport() {
           <div className="m2-card m2-accounts-net">
             <span className="m2-meta">Balance neto estimado</span>
             <span className="m2-amount m2-amount--xl">{formatUsd(totals.net)}</span>
-            <span className="m2-meta">Bancos + por cobrar − por pagar − anticipos</span>
+            <span className="m2-meta">Bancos + por cobrar − por pagar y gastos − anticipos</span>
+          </div>
+
+          <div className="m2-card m2-stack">
+            <span className="m2-meta">Detalle de cuentas</span>
+            <div className="m2-list">
+              {REPORT_SECTIONS.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  className="m2-row m2-row--action m2-report-section"
+                  onClick={() => openSection(section.id)}
+                >
+                  <div className="m2-row__main">
+                    <div className="m2-row__title">{section.label}</div>
+                    <div className="m2-row__sub">{sectionSummary(section.id)}</div>
+                    <span className="m2-report-section__cta">Ver detalle de la cuenta</span>
+                  </div>
+                  <ChevronRight
+                    size={16}
+                    strokeWidth={2.4}
+                    className="m2-row__chevron"
+                    aria-hidden="true"
+                  />
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="m2-card m2-stack">
@@ -890,6 +1573,256 @@ export function Mobile2AccountsReport() {
           </div>
         </>
       )}
+
+      {detailSection && activeSection ? (
+        <M2Sheet title={activeSection.label} onClose={closeSection}>
+          {detailSection === 'banks' ? (
+            <>
+              <div className="m2-accounts-reportgrid">
+                <div className="m2-card m2-accounts-reportcard">
+                  <span className="m2-meta">Saldo en USD</span>
+                  <span className="m2-amount m2-amount--md">{formatUsd(totals.bankUsd)}</span>
+                </div>
+                <div className="m2-card m2-accounts-reportcard">
+                  <span className="m2-meta">Saldo en Bs</span>
+                  <span className="m2-amount m2-amount--md">{formatBs(totals.bankVes)}</span>
+                </div>
+              </div>
+              {(data?.banks.length || 0) === 0 ? (
+                <M2Empty title={activeSection.emptyTitle} hint={activeSection.emptyHint} />
+              ) : (
+                <div className="m2-card m2-card--flat">
+                  <div className="m2-card__body">
+                    <div className="m2-list">
+                      {(data?.banks || []).map((account) => (
+                        <button
+                          key={account.id}
+                          type="button"
+                          className="m2-row m2-row--action m2-report-row"
+                          onClick={() => goTo(`/movil2/cuentas/bancos/${account.id}`)}
+                        >
+                          <div className="m2-row__main">
+                            <div className="m2-row__title">{account.name}</div>
+                            <div className="m2-row__sub">
+                              {account.type} · {account.currency}
+                            </div>
+                          </div>
+                          <div className="m2-row__value">
+                            {account.currency === 'VES'
+                              ? formatBs(account.balance || 0)
+                              : formatUsd(account.balance || 0)}
+                          </div>
+                          <ChevronRight
+                            size={16}
+                            strokeWidth={2.4}
+                            className="m2-row__chevron"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : null}
+
+          {detailSection === 'receivables' ? (
+            <>
+              <ReportMethodFilter
+                methods={receivableMethods}
+                includeNone={hasReceivableWithoutPayments}
+                value={methodFilter}
+                onChange={setMethodFilter}
+              />
+              <div className="m2-card m2-accounts-total">
+                <span className="m2-meta">Saldo por cobrar</span>
+                <span className="m2-amount m2-amount--xl">{formatUsd(visibleReceivableTotal)}</span>
+                <span className="m2-meta">
+                  {visibleReceivables.length} de {receivableItems.length}{' '}
+                  {receivableItems.length === 1 ? 'cuenta' : 'cuentas'} ·{' '}
+                  {formatBs(roundMoney(visibleReceivableTotal * rate))}
+                </span>
+              </div>
+              {receivableItems.length === 0 ? (
+                <M2Empty title={activeSection.emptyTitle} hint={activeSection.emptyHint} />
+              ) : visibleReceivables.length === 0 ? (
+                <M2Empty
+                  title="Sin cuentas con ese filtro"
+                  hint="Cambia el método de pago para ver otras cuentas."
+                />
+              ) : (
+                <div className="m2-card m2-card--flat">
+                  <div className="m2-card__body">
+                    <div className="m2-list">
+                      {visibleReceivables.map(({ row, methods }) => (
+                        <div key={row.id} className="m2-row m2-report-row">
+                          <div className="m2-row__main">
+                            <div className="m2-row__title">{row.customerName}</div>
+                            <div className="m2-row__sub">
+                              {[row.docNumber, methodsSummary(methods)].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          <div className="m2-row__value">
+                            {formatUsd(row.balanceUsd)}
+                            <div className="m2-row__sub">
+                              {row.dueDate ? `Vence ${row.dueDate.slice(0, 10)}` : 'Sin vencimiento'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet m2-btn--block"
+                onClick={() => goTo('/movil2/cuentas/cobrar')}
+              >
+                Ver cuentas por cobrar
+              </button>
+            </>
+          ) : null}
+
+          {detailSection === 'payables' ? (
+            needsExpensePayments && expensePaymentsState.error ? (
+              <div className="m2-stack">
+                <M2Error message={expensePaymentsState.error} />
+                <button
+                  type="button"
+                  className="m2-btn m2-btn--quiet m2-btn--block"
+                  onClick={() => setPaymentsAttempt((value) => value + 1)}
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : needsExpensePayments && !expensePaymentsState.loaded ? (
+              <M2Loading label="Cargando pagos de gastos…" />
+            ) : (
+              <>
+                <ReportMethodFilter
+                  methods={payableMethods}
+                  includeNone={hasPayableWithoutPayments}
+                  value={methodFilter}
+                  onChange={setMethodFilter}
+                />
+                <div className="m2-card m2-accounts-total">
+                  <span className="m2-meta">Saldo por pagar y gastos</span>
+                  <span className="m2-amount m2-amount--xl">{formatUsd(visiblePayableTotal)}</span>
+                  <span className="m2-meta">
+                    {visiblePayableItems.length} de {payableItems.length}{' '}
+                    {payableItems.length === 1 ? 'pendiente' : 'pendientes'} ·{' '}
+                    {formatBs(roundMoney(visiblePayableTotal * rate))}
+                  </span>
+                </div>
+                {docLoadingId ? (
+                  <span className="m2-meta" role="status">
+                    Preparando documento…
+                  </span>
+                ) : null}
+                {payableItems.length === 0 ? (
+                  <M2Empty title={activeSection.emptyTitle} hint={activeSection.emptyHint} />
+                ) : visiblePayableItems.length === 0 ? (
+                  <M2Empty
+                    title="Sin cuentas con ese filtro"
+                    hint="Cambia el método de pago para ver otras cuentas."
+                  />
+                ) : (
+                  <div className="m2-card m2-card--flat">
+                    <div className="m2-card__body">
+                      <div className="m2-list">
+                        {visiblePayableItems.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            className="m2-row m2-row--action m2-report-row"
+                            onClick={() => void openPayableDocument(item)}
+                            aria-busy={docLoadingId === item.key}
+                          >
+                            <div className="m2-row__main">
+                              <div className="m2-row__title">{item.title}</div>
+                              <div className="m2-row__sub">{item.subtitle}</div>
+                              <div className="m2-row__sub">
+                                {methodsSummary(item.methods)}
+                                {item.dueDate ? ` · Vence ${item.dueDate.slice(0, 10)}` : ''}
+                              </div>
+                            </div>
+                            <div className="m2-row__value">{formatUsd(item.amountUsd)}</div>
+                            <ChevronRight
+                              size={16}
+                              strokeWidth={2.4}
+                              className="m2-row__chevron"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="m2-btn m2-btn--quiet m2-btn--block"
+                  onClick={() => goTo('/movil2/cuentas/pagar')}
+                >
+                  Ver cuentas por pagar
+                </button>
+              </>
+            )
+          ) : null}
+
+          {detailSection === 'advances' ? (
+            <>
+              <div className="m2-card m2-accounts-total">
+                <span className="m2-meta">Anticipos de clientes</span>
+                <span className="m2-amount m2-amount--xl">{formatUsd(totals.advance)}</span>
+                <span className="m2-meta">
+                  {(data?.advances.length || 0)}{' '}
+                  {(data?.advances.length || 0) === 1 ? 'cliente' : 'clientes'} ·{' '}
+                  {formatBs(roundMoney(totals.advance * rate))}
+                </span>
+              </div>
+              {(data?.advances.length || 0) === 0 ? (
+                <M2Empty title={activeSection.emptyTitle} hint={activeSection.emptyHint} />
+              ) : (
+                <div className="m2-card m2-card--flat">
+                  <div className="m2-card__body">
+                    <div className="m2-list">
+                      {(data?.advances || []).map((advance) => (
+                        <div key={advance.id} className="m2-row m2-report-row">
+                          <div className="m2-row__main">
+                            <div className="m2-row__title">{advance.customerName}</div>
+                            <div className="m2-row__sub">{advance.docNumber || 'Cliente'}</div>
+                          </div>
+                          <div className="m2-row__value">
+                            {formatUsd(advance.balanceUsd)}
+                            <div className="m2-row__sub">
+                              {formatBs(roundMoney(advance.balanceUsd * rate))}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet m2-btn--block"
+                onClick={() => goTo('/movil2/cuentas/anticipos')}
+              >
+                Gestionar anticipos
+              </button>
+            </>
+          ) : null}
+        </M2Sheet>
+      ) : null}
+
+      <OperationReceiptModal
+        receipt={detailDocument}
+        onClose={() => setDetailDocument(null)}
+      />
     </AccountsFrame>
   );
 }

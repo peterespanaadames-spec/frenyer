@@ -9,6 +9,7 @@
 import { authenticatedFetch } from '../../lib/supabase/api';
 import { createProductInSupabase, fetchProductsFromSupabase, recordExpensePaymentInSupabase, type DbProduct } from '../../lib/supabase/db';
 import { saleSubtotalFor } from '../../lib/sales/totals';
+import type { OperationReceiptRow } from '../../lib/operationReceiptPrint';
 import {
   BASE_PER_UNIT,
   inferMeasureType,
@@ -101,6 +102,15 @@ export interface M2Expense {
   lastPaymentDate?: string;
 }
 
+export interface M2ReceivablePayment {
+  id: string;
+  amountUsd: number;
+  amountVes: number;
+  method: string;
+  reference: string;
+  date: string;
+}
+
 export interface M2Receivable {
   id: string;
   customerName: string;
@@ -113,6 +123,7 @@ export interface M2Receivable {
   dueDate: string;
   createdAt: string;
   ultimoRecordatorioAt: string;
+  payments: M2ReceivablePayment[];
 }
 
 export interface M2Account {
@@ -1310,6 +1321,66 @@ export async function loadReceipts(limit = 100): Promise<Result<M2Receipt[]>> {
   };
 }
 
+function mapOperationReceipt(r: any): OperationReceiptRow {
+  return {
+    id: pick(r.id),
+    receipt_number: pick(r.receipt_number),
+    receipt_type: pick(r.receipt_type),
+    issued_at: pick(r.issued_at),
+    issued_by: r.issued_by == null ? null : pick(r.issued_by),
+    party_type: r.party_type == null ? null : pick(r.party_type),
+    party_name: r.party_name == null ? null : pick(r.party_name),
+    party_doc: r.party_doc == null ? null : pick(r.party_doc),
+    doc_number: r.doc_number == null ? null : pick(r.doc_number),
+    concept: r.concept == null ? null : pick(r.concept),
+    amount_usd: num(r.amount_usd),
+    amount_ves: num(r.amount_ves),
+    exchange_rate: num(r.exchange_rate),
+    currency: r.currency == null ? null : pick(r.currency),
+    payment_method: r.payment_method == null ? null : pick(r.payment_method),
+    reference: r.reference == null ? null : pick(r.reference),
+    balance_before_usd:
+      r.balance_before_usd == null ? null : num(r.balance_before_usd),
+    balance_after_usd:
+      r.balance_after_usd == null ? null : num(r.balance_after_usd),
+    status: r.status == null ? null : pick(r.status),
+    snapshot: r.snapshot && typeof r.snapshot === 'object' ? r.snapshot : {}
+  };
+}
+
+/** Detalle completo de un comprobante para verlo, imprimirlo o generar su PDF. */
+export async function loadReceiptDetail(id: string): Promise<Result<OperationReceiptRow | null>> {
+  const result = await readJson(`/api/receipts/${encodeURIComponent(id)}`);
+  if (!result.ok) return { ok: false, error: result.error };
+  const r = result.data;
+  if (!r || !r.id) {
+    return { ok: false, error: 'Comprobante no encontrado.' };
+  }
+  return { ok: true, data: mapOperationReceipt(r) };
+}
+
+export interface OperationReceiptQuery {
+  type?: string;
+  operationId?: string;
+  partyId?: string;
+  limit?: number;
+}
+
+/** Busca comprobantes de operación por tipo, operación o tercero. */
+export async function loadOperationReceipts(
+  query: OperationReceiptQuery = {}
+): Promise<Result<OperationReceiptRow[]>> {
+  const params = new URLSearchParams();
+  if (query.type) params.set('type', query.type);
+  if (query.operationId) params.set('operation_id', query.operationId);
+  if (query.partyId) params.set('party_id', query.partyId);
+  params.set('limit', String(Math.min(200, Math.max(1, query.limit ?? 20))));
+  const result = await readJson(`/api/receipts?${params.toString()}`);
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return { ok: true, data: rows.filter((r: any) => r && r.id).map(mapOperationReceipt) };
+}
+
 /* ---------------------------- Cuentas por cobrar --------------------------- */
 
 export async function loadReceivables(): Promise<Result<M2Receivable[]>> {
@@ -1321,6 +1392,16 @@ export async function loadReceivables(): Promise<Result<M2Receivable[]>> {
     data: rows.map((r: any) => {
       const total = num(r.total_usd ?? r.totalUsd);
       const balance = num(r.balance_usd ?? r.balanceUsd ?? total);
+      const payments: M2ReceivablePayment[] = (
+        Array.isArray(r.receivable_payments) ? r.receivable_payments : []
+      ).map((p: any) => ({
+        id: pick(p.id),
+        amountUsd: num(p.amount_usd),
+        amountVes: num(p.amount_ves),
+        method: pick(p.payment_method, 'Abono'),
+        reference: pick(p.reference),
+        date: pick(p.payment_date ?? p.created_at ?? p.date)
+      }));
       return {
         id: pick(r.id),
         customerName: pick(r.customer_name ?? r.customers?.name ?? r.customerName, 'Cliente'),
@@ -1335,7 +1416,8 @@ export async function loadReceivables(): Promise<Result<M2Receivable[]>> {
         ultimoRecordatorioAt: pick(
           r.ultimo_recordatorio_at ?? r.ultimoRecordatorioAt,
           ''
-        )
+        ),
+        payments
       };
     })
   };

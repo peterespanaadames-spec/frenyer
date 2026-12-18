@@ -2860,6 +2860,129 @@ button.m2-stepper__value {
   border-color: var(--m2-line);
 }
 
+/* Detalle de cuentas del reporte: filas que abren su hoja */
+.m2-report-section {
+  padding: 12px 0;
+}
+
+.m2-report-section__cta {
+  display: inline-block;
+  margin-top: 4px;
+  font-family: var(--m2-font);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--m2-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.m2-report-chips .m2-chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.15;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.m2-report-row .m2-row__sub {
+  overflow-wrap: anywhere;
+}
+
+.m2-report-row .m2-row__value {
+  max-width: 50%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.m2-report-row .m2-row__value .m2-row__sub {
+  font-weight: 400;
+}
+
+/* Hoja de acciones de un comprobante: Ver, PDF e Imprimir */
+.m2-receipt-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+}
+
+.m2-receipt-sheet__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.m2-receipt-sheet__type {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+.m2-receipt-sheet__number {
+  font-family: var(--m2-font);
+  font-size: 16px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.m2-receipt-sheet__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  font-size: 12.5px;
+  color: var(--m2-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.m2-receipt-sheet__amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.m2-receipt-sheet__usd {
+  font-family: var(--m2-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.m2-receipt-sheet__ves {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+.m2-receipt-print {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m2-receipt-print .m2-chip:disabled {
+  opacity: 0.55;
+}
+
 @media (max-width: 360px) {
   .m2-accounts__body {
     padding: 10px;
