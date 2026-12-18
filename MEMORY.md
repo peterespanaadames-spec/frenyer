@@ -447,6 +447,13 @@ esolveSessionUser ya no hace backfill a la org por defecto para usuarios sin mem
 - **Verificación 2026-12-17** (arnés temporal eliminado, 48/48 PASS) a 320/390/430 px: acceso con el texto nuevo y centrado, registro amarillo con la imagen, compartir con correo y WhatsApp (mailto con destinatario), y venta registrada como NOTA con su número 00000003. 64/64 tests, tsc, lint y build OK.
 - **Pendiente**: commit/publicación solo con orden explícita.
 
+## Estado (2026-12-17, Pagos minimalista, pedidos guardados y WhatsApp con PDF)
+- **Documento a emitir**: en Pagos, Factura · Nota de entrega y el **número de solo lectura** (badge oscuro) quedan en una sola fila (`.m2-docrow`); ya no es un input editable. El botón **Ver cliente** pasó a acción principal sólida (negro, 56 px), por encima de los selectores de documento.
+- **Guardar pedido**: exige el **nombre de la persona** antes de guardar. Nuevos `loadParkedOrders`/`deleteParkedOrder` y `M2ParkedOrder`; el botón de portapapeles en el catálogo abre «Pedidos guardados» con nombre, fecha/hora, ítems y monto, y al tocarlo se recupera al carrito y se borra de la lista.
+- **Recibo**: el botón «PDF» se cambió por **WhatsApp** (verde). `shareReceipt` genera el PDF con jsPDF, intenta `navigator.share({ files })` y, si el navegador no comparte archivos, **descarga el PDF** y abre `wa.me` con el teléfono normalizado a internacional y el mensaje de la factura. El botón «Enlace» ahora copia el enlace al portapapeles.
+- **Verificación 2026-12-17** (arnés temporal eliminado, 45/45 PASS) a 320/390/430 px: fila única con número no editable, cliente como acción principal, aviso y no envío sin nombre, guardado y recuperación del pedido con borrado, descarga de PDF real (397 KB) y apertura de `wa.me/584141234567` con el mensaje. 64/64 tests, tsc, lint y build OK.
+- **Pendiente**: commit/publicación solo con orden explícita.
+
 
 
 

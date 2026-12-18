@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Download, Link2, Printer } from 'lucide-react';
+import { Link2, MessageCircle, Printer } from 'lucide-react';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { getPrintSettings } from '../../../lib/printSettings';
@@ -20,11 +20,7 @@ import {
   formatUsd,
   useToast
 } from '../ui';
-import {
-  downloadReceiptPdf,
-  receiptLink,
-  shareReceipt
-} from '../receipt';
+import { receiptLink, shareReceipt } from '../receipt';
 
 interface ReceiptItem {
   id: string;
@@ -243,16 +239,6 @@ export function Mobile2Receipt() {
     };
   }, [sale]);
 
-  const onPdf = async () => {
-    if (!receiptData) return;
-    try {
-      await downloadReceiptPdf(receiptData);
-      show('PDF generado. Revísalo en tus descargas.');
-    } catch (error: any) {
-      show(error?.message || 'No se pudo generar el PDF.');
-    }
-  };
-
   const onPrint = () => {
     if (!receiptData) return;
     printReceipt(receiptData, '80mm').catch((error: Error) =>
@@ -260,17 +246,32 @@ export function Mobile2Receipt() {
     );
   };
 
-  const onLink = async () => {
+  const onWhatsAppPdf = async () => {
     if (!receiptData) return;
     const link = receiptLink(receiptData.saleId);
-    const result = await shareReceipt(receiptData, link, sale?.customerPhone || '');
-    show(
-      result === 'shared'
-        ? 'Recibo compartido.'
-        : sale?.customerPhone
-          ? 'Abriendo WhatsApp del cliente…'
-          : 'Cliente sin teléfono: elige el contacto en WhatsApp.'
-    );
+    try {
+      const result = await shareReceipt(receiptData, link, sale?.customerPhone || '');
+      show(
+        result === 'shared'
+          ? 'Recibo compartido.'
+          : sale?.customerPhone
+            ? 'PDF descargado y WhatsApp del cliente abierto.'
+            : 'PDF descargado. Elige el contacto en WhatsApp.'
+      );
+    } catch (error: any) {
+      show(error?.message || 'No se pudo generar el PDF.');
+    }
+  };
+
+  const onCopyLink = async () => {
+    if (!receiptData) return;
+    const link = receiptLink(receiptData.saleId);
+    try {
+      await navigator.clipboard.writeText(link);
+      show('Enlace copiado.');
+    } catch {
+      show(link || 'No se pudo copiar el enlace.');
+    }
   };
 
   return (
@@ -425,15 +426,15 @@ export function Mobile2Receipt() {
           </div>
 
           <div className="m2-receipt__actions">
-            <button type="button" className="m2-btn m2-btn--yellow" onClick={() => void onPdf()}>
-              <Download size={19} strokeWidth={2.3} aria-hidden="true" />
-              PDF
+            <button type="button" className="m2-btn m2-btn--green" onClick={() => void onWhatsAppPdf()}>
+              <MessageCircle size={19} strokeWidth={2.3} aria-hidden="true" />
+              WhatsApp
             </button>
             <button type="button" className="m2-btn" onClick={onPrint}>
               <Printer size={19} strokeWidth={2.3} aria-hidden="true" />
               Imprimir
             </button>
-            <button type="button" className="m2-btn m2-btn--green" onClick={() => void onLink()}>
+            <button type="button" className="m2-btn" onClick={() => void onCopyLink()}>
               <Link2 size={19} strokeWidth={2.3} aria-hidden="true" />
               Enlace
             </button>

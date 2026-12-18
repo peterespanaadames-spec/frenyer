@@ -680,6 +680,63 @@ export async function saveParkedOrder(input: ParkedOrderInput): Promise<Result<s
   }
 }
 
+export interface M2ParkedOrder {
+  controlNumber: string;
+  customerName: string;
+  customerDoc: string;
+  customerPhone: string;
+  items: SaleLineInput[];
+  totalUsd: number;
+  createdAt: string;
+}
+
+/** Pedidos guardados en espera, listos para retomarse desde el POS. */
+export async function loadParkedOrders(): Promise<Result<M2ParkedOrder[]>> {
+  const result = await readJson('/api/parked-invoices');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows
+      .map((row: any) => ({
+        controlNumber: pick(row.control_number),
+        customerName: pick(row.client_name, 'Cliente sin registrar'),
+        customerDoc: pick(row.client_rif),
+        customerPhone: pick(row.client_phone),
+        items: (Array.isArray(row.items) ? row.items : []).map((item: any) => ({
+          sku: pick(item.sku ?? item.id),
+          name: pick(item.name, 'Producto'),
+          quantity: num(item.quantity),
+          unitPriceUsd: num(item.priceUSD ?? item.priceMinor ?? item.unitPriceUsd),
+          quantityBase:
+            item.quantityBase === undefined || item.quantityBase === null
+              ? undefined
+              : Math.round(num(item.quantityBase))
+        })),
+        totalUsd: num(row.total_usd),
+        createdAt: pick(row.created_at)
+      }))
+      .filter((order) => order.controlNumber && order.items.length > 0)
+  };
+}
+
+/** Quita un pedido guardado (por ejemplo, después de retomarlo). */
+export async function deleteParkedOrder(controlNumber: string): Promise<Result<null>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/parked-invoices/${encodeURIComponent(controlNumber)}`,
+      { method: 'DELETE' }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      return { ok: false, error: json?.error || 'No se pudo quitar el pedido guardado.' };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo quitar el pedido guardado.' };
+  }
+}
+
 export interface M2Advance {
   id: string;
   customerId: string;

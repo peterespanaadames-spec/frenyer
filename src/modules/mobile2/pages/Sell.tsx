@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   CreditCard,
   Delete,
   Ellipsis,
@@ -32,10 +33,12 @@ import {
   createQuickProduct,
   createQuickSale,
   discountPercentFor,
+  deleteParkedOrder,
   findReceivableBySale,
   loadBankAccounts,
   loadCustomerAdvances,
   loadCustomers,
+  loadParkedOrders,
   loadProducts,
   nextDocumentNumber,
   productAvailable,
@@ -44,6 +47,7 @@ import {
   type M2Account,
   type M2Advance,
   type M2Customer,
+  type M2ParkedOrder,
   type M2Product
 } from '../data';
 import {
@@ -302,6 +306,9 @@ export function Mobile2Sell() {
   const [parkDoc, setParkDoc] = useState('');
   const [parkPhone, setParkPhone] = useState('');
   const [isSavingPark, setIsSavingPark] = useState(false);
+  const [isParkedOpen, setIsParkedOpen] = useState(false);
+  const [parkedOrders, setParkedOrders] = useState<M2ParkedOrder[]>([]);
+  const [isLoadingParked, setIsLoadingParked] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -1108,6 +1115,10 @@ export function Mobile2Sell() {
       show('No hay productos en el carrito.');
       return;
     }
+    if (!parkName.trim()) {
+      show('Escribe el nombre de la persona antes de guardar.');
+      return;
+    }
     setIsSavingPark(true);
     const result = await saveParkedOrder({
       lines: cart.map((line) => ({
@@ -1138,6 +1149,53 @@ export function Mobile2Sell() {
     setParkPhone('');
     setScreen('catalog');
     show(`Pedido ${result.data} guardado.`);
+  };
+
+  const openParked = async () => {
+    setIsParkedOpen(true);
+    setIsLoadingParked(true);
+    const result = await loadParkedOrders();
+    setIsLoadingParked(false);
+    if (result.ok) setParkedOrders(result.data || []);
+    else show(result.error || 'No se pudieron cargar los pedidos guardados.');
+  };
+
+  /** Retoma un pedido guardado: vuelve sus líneas al carrito y lo quita de la lista. */
+  const resumeParked = async (order: M2ParkedOrder) => {
+    const restored: CartLine[] = order.items.map((item) => {
+      const product = products.find((entry) => entry.sku === item.sku);
+      if (product) return makeLine(product, item.quantity);
+      return {
+        sku: item.sku,
+        name: item.name,
+        unitPriceUsd: roundMoney(item.unitPriceUsd),
+        pricePreviousUsd: null,
+        quantity: item.quantity,
+        quantityBase: item.quantityBase ?? Math.round(item.quantity),
+        stock: item.quantity,
+        unit: 'Unidad',
+        measureType: 'UNIDAD',
+        basePerUnit: 1,
+        allowDecimal: false,
+        discount: null
+      };
+    });
+
+    setCart(restored);
+    setCartDiscount(null);
+    setPayments([]);
+    setActiveMethod('');
+    const matched = customers.find(
+      (entry) =>
+        (order.customerDoc && entry.docNumber === order.customerDoc) ||
+        entry.name.toLowerCase() === order.customerName.toLowerCase()
+    );
+    setCustomer(matched || null);
+    setIsParkedOpen(false);
+    setScreen('cart');
+    const removed = await deleteParkedOrder(order.controlNumber);
+    if (!removed.ok) show(removed.error || 'El pedido se retomó pero no se pudo quitar de la lista.');
+    else show('Pedido recuperado.');
   };
 
   const resetSale = () => {
@@ -1247,6 +1305,15 @@ export function Mobile2Sell() {
                 <Camera size={20} />
               </button>
             </div>
+            <button
+              type="button"
+              className="m2-parked-btn"
+              onClick={() => void openParked()}
+              aria-label="Pedidos guardados"
+              title="Pedidos guardados"
+            >
+              <ClipboardList size={20} strokeWidth={2.2} aria-hidden="true" />
+            </button>
           </div>
 
           <div className="m2-sell-tabs" role="tablist" aria-label="Categorías">
@@ -1600,55 +1667,39 @@ export function Mobile2Sell() {
             ) : null}
           </div>
 
-          <div className="m2-card m2-stack">
-            <div className="m2-field">
-              <span className="m2-field__label">Documento a emitir</span>
-              <div className="m2-chips">
-                <button
-                  type="button"
-                  className={`m2-chip${docType === 'FACTURA' ? ' is-active' : ''}`}
-                  onClick={() => setDocType('FACTURA')}
-                  aria-pressed={docType === 'FACTURA'}
-                >
-                  Factura
-                </button>
-                <button
-                  type="button"
-                  className={`m2-chip${docType === 'NOTA' ? ' is-active' : ''}`}
-                  onClick={() => setDocType('NOTA')}
-                  aria-pressed={docType === 'NOTA'}
-                >
-                  Nota de entrega
-                </button>
-              </div>
+          <div className="m2-card m2-docpick">
+            <span className="m2-field__label">Documento a emitir</span>
+            <div className="m2-docrow" role="group" aria-label="Documento a emitir">
+              <button
+                type="button"
+                className={`m2-docrow__type${docType === 'FACTURA' ? ' is-active' : ''}`}
+                onClick={() => setDocType('FACTURA')}
+                aria-pressed={docType === 'FACTURA'}
+              >
+                Factura
+              </button>
+              <button
+                type="button"
+                className={`m2-docrow__type${docType === 'NOTA' ? ' is-active' : ''}`}
+                onClick={() => setDocType('NOTA')}
+                aria-pressed={docType === 'NOTA'}
+              >
+                Nota de entrega
+              </button>
+              <span className="m2-docrow__number" aria-label="Número del documento">
+                {isDocLoading ? '…' : docNumber || '—'}
+              </span>
             </div>
-            <label className="m2-field">
-              <span className="m2-field__label">
-                Número {docType === 'NOTA' ? 'de la nota' : 'de la factura'}
-              </span>
-              <input
-                className="m2-input"
-                value={docNumber}
-                onChange={(event) => setDocNumber(event.target.value)}
-                placeholder={isDocLoading ? 'Consultando…' : 'Ej. 00000012'}
-                inputMode="numeric"
-              />
-              <span className="m2-meta">
-                Cada tipo usa su propia numeración; puedes ajustar el número antes de finalizar.
-              </span>
-            </label>
           </div>
 
-          <div className="m2-paytools">
-            <button
-              type="button"
-              className={`m2-btn m2-btn--quiet${customer ? ' m2-btn--yellow' : ''}`}
-              onClick={() => setIsCustomerSheetOpen(true)}
-            >
-              <UserPlus size={17} strokeWidth={2.4} aria-hidden="true" />
-              {customer ? customer.name : 'Incluir un cliente'}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="m2-btn m2-btn--primary m2-btn--block m2-client-btn"
+            onClick={() => setIsCustomerSheetOpen(true)}
+          >
+            <UserPlus size={19} strokeWidth={2.4} aria-hidden="true" />
+            {customer ? customer.name : 'Ver cliente'}
+          </button>
 
           {creditMode ? (
             <p className="m2-paynote">
@@ -2197,7 +2248,7 @@ export function Mobile2Sell() {
             El pedido queda en espera: no descuenta stock ni cierra caja. El carrito se libera.
           </p>
           <label className="m2-field">
-            <span className="m2-field__label">Nombre del cliente</span>
+            <span className="m2-field__label">Nombre de la persona</span>
             <input
               className="m2-input"
               value={parkName}
@@ -2232,6 +2283,42 @@ export function Mobile2Sell() {
           >
             {isSavingPark ? 'Guardando…' : 'Guardar pedido'}
           </button>
+        </M2Sheet>
+      ) : null}
+
+      {isParkedOpen ? (
+        <M2Sheet title="Pedidos guardados" onClose={() => setIsParkedOpen(false)}>
+          {isLoadingParked ? (
+            <M2Loading label="Cargando pedidos…" />
+          ) : parkedOrders.length === 0 ? (
+            <M2Empty title="Sin pedidos guardados" hint="Cuando guardes un pedido podrás retomarlo aquí." />
+          ) : (
+            <div className="m2-list">
+              {parkedOrders.map((order) => (
+                <button
+                  key={order.controlNumber}
+                  type="button"
+                  className="m2-row m2-row--action"
+                  onClick={() => void resumeParked(order)}
+                >
+                  <div className="m2-row__main">
+                    <div className="m2-row__title">{order.customerName}</div>
+                    <div className="m2-row__sub">
+                      {order.createdAt
+                        ? new Date(order.createdAt).toLocaleString('es-VE', {
+                            dateStyle: 'short',
+                            timeStyle: 'short'
+                          })
+                        : order.controlNumber}{' '}
+                      · {order.items.length} {order.items.length === 1 ? 'ítem' : 'ítems'}
+                    </div>
+                  </div>
+                  <div className="m2-row__value">{formatUsd(order.totalUsd)}</div>
+                  <ChevronRight size={16} strokeWidth={2.4} className="m2-row__chevron" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
         </M2Sheet>
       ) : null}
 

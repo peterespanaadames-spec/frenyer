@@ -253,8 +253,8 @@ export async function shareReceipt(
   phone: string
 ): Promise<'shared' | 'whatsapp'> {
   const message = receiptMessage(data, link);
+  const doc = await buildReceiptPdf(data);
   try {
-    const doc = await buildReceiptPdf(data);
     const file = new File([doc.output('blob')], pdfFileName(data), {
       type: 'application/pdf'
     });
@@ -271,6 +271,9 @@ export async function shareReceipt(
     if ((error as Error)?.name === 'AbortError') return 'shared';
   }
 
+  // Sin compartir archivos (escritorio o navegador sin soporte): se descarga el
+  // PDF y se abre WhatsApp con los datos de la factura ya escritos.
+  doc.save(pdfFileName(data));
   window.open(receiptWhatsappUrl(data, link, phone), '_blank', 'noopener');
   return 'whatsapp';
 }

@@ -556,6 +556,76 @@
   letter-spacing: 0.01em;
 }
 
+/* Documento a emitir: tipos y número en una sola línea */
+.m2-docpick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m2-docrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.m2-docrow__type {
+  flex: 0 1 auto;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 2px solid var(--m2-line);
+  border-radius: 999px;
+  background: var(--m2-card);
+  color: var(--m2-ink);
+  font-family: var(--m2-font);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.m2-docrow__type.is-active {
+  background: var(--m2-yellow);
+}
+
+.m2-docrow__number {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--m2-ink);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* El cliente es la acción principal de la pantalla de pago */
+.m2-client-btn {
+  min-height: 56px;
+  font-size: 16px;
+}
+
+/* Acceso a los pedidos guardados junto a la búsqueda */
+.m2-parked-btn {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+  color: var(--m2-ink);
+}
+
+.m2-parked-btn:active {
+  transform: scale(0.96);
+}
+
 .m2-tab {
   min-height: 48px;
   padding: 0 6px;
