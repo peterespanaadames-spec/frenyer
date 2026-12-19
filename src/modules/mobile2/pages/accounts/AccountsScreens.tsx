@@ -66,7 +66,18 @@ import { Mobile2Credits } from '../Credits';
 
 /* ------------------------------ Marco común ------------------------------- */
 
-export function AccountsFrame({ title, children }: { title: string; children: ReactNode }) {
+export function AccountsFrame({
+  title,
+  children,
+  backTo = '/movil2/cuentas',
+  backLabel = 'Volver a cuentas'
+}: {
+  title: string;
+  children: ReactNode;
+  /** Pantalla a la que vuelve la flecha de la cabecera. */
+  backTo?: string;
+  backLabel?: string;
+}) {
   const navigate = useNavigate();
   return (
     <div className="m2-accounts">
@@ -74,8 +85,8 @@ export function AccountsFrame({ title, children }: { title: string; children: Re
         <button
           type="button"
           className="m2-editor__back"
-          onClick={() => navigate('/movil2/cuentas')}
-          aria-label="Volver a cuentas"
+          onClick={() => navigate(backTo)}
+          aria-label={backLabel}
         >
           <ArrowLeft size={22} strokeWidth={2.5} />
         </button>
@@ -411,7 +422,11 @@ export function Mobile2BankAccountDetailScreen() {
     account?.currency === 'VES' ? formatBs(value) : formatUsd(value);
 
   return (
-    <AccountsFrame title={account?.name || 'Cuenta bancaria'}>
+    <AccountsFrame
+      title={account?.name || 'Cuenta bancaria'}
+      backTo="/movil2/cuentas/bancos"
+      backLabel="Volver a cuentas bancarias"
+    >
       {isLoading ? (
         <M2Loading label="Cargando la cuenta…" />
       ) : (
