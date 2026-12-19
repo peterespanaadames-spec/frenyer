@@ -8,14 +8,24 @@ import {
   ChevronRight,
   Download,
   Eye,
+  History,
   House,
   Landmark,
   Plus,
   Printer,
-  Trash2
+  RotateCcw,
+  Trash2,
+  Undo2
 } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
 import { getBusinessProfile } from '../../../../lib/businessProfile';
+import {
+  advanceStatusLabel,
+  resolveAdvanceStatus,
+  validateAdvanceApplication,
+  validateAdvanceRefund,
+  type AdvanceStatus
+} from '../../../../lib/accounts/advances';
 import { OperationReceiptModal } from '../../../../components/receipts/OperationReceiptModal';
 import { downloadOperationReceiptPdf } from '../../../../lib/operationReceiptPdf';
 import {
@@ -24,6 +34,7 @@ import {
   type ReceiptFormat
 } from '../../../../lib/operationReceiptPrint';
 import {
+  applyCustomerAdvance,
   convertAmount,
   createBankMovement,
   createBankTransfer,
@@ -31,6 +42,8 @@ import {
   createPaymentMethod,
   deletePaymentMethod,
   isInPeriod,
+  loadAdvanceMovements,
+  loadAdvancesReport,
   loadBankAccounts,
   loadBankMovements,
   loadCustomerAdvances,
@@ -45,10 +58,15 @@ import {
   loadReceivables,
   loadSalesReport,
   periodLabel,
+  refundCustomerAdvance,
   roundMoney,
   updatePaymentMethod,
+  voidCustomerAdvance,
   type M2Account,
   type M2Advance,
+  type M2AdvanceMovement,
+  type M2AdvanceRecord,
+  type M2AdvancesReport,
   type M2BankMovement,
   type M2Customer,
   type M2Expense,
@@ -958,11 +976,44 @@ const ADVANCE_METHODS = [
   'Otro'
 ];
 
+const ADVANCE_STATUS_TONE: Record<AdvanceStatus, 'ok' | 'warn' | 'bad'> = {
+  DISPONIBLE: 'ok',
+  APLICADO: 'warn',
+  DEVUELTO: 'warn',
+  ANULADO: 'bad'
+};
+
+const ADVANCE_MOVEMENT_LABELS: Record<string, string> = {
+  ANTICIPO: 'Anticipo recibido',
+  APLICACION: 'Aplicado a cuenta por cobrar',
+  DEVOLUCION: 'Devuelto al cliente',
+  ANULACION: 'Anulación con devolución'
+};
+
+function advanceStatusOf(advance: M2AdvanceRecord): AdvanceStatus {
+  return resolveAdvanceStatus({
+    applied_usd: advance.appliedUsd,
+    refunded_usd: advance.refundedUsd,
+    balance_usd: advance.balanceUsd,
+    status: advance.status as AdvanceStatus
+  });
+}
+
+interface AdvanceDonePayload {
+  message: string;
+  receipt: any;
+  receiptWarning: string | null;
+}
+
 export function Mobile2AdvancesScreen() {
+  const navigate = useNavigate();
   const rate = getActiveExchangeRate();
-  const { rows, isLoading, error, reload } = useRows<M2Advance>(loadCustomerAdvances);
-  const total = roundMoney(rows.reduce((sum, row) => sum + row.balanceUsd, 0));
   const { message, show } = useToast();
+
+  const [report, setReport] = useState<M2AdvancesReport | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [customers, setCustomers] = useState<M2Customer[]>([]);
@@ -977,8 +1028,48 @@ export function Mobile2AdvancesScreen() {
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const [selected, setSelected] = useState<M2AdvanceRecord | null>(null);
   const [receipt, setReceipt] = useState<OperationReceiptRow | null>(null);
   const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    loadAdvancesReport().then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setReport(result.data || null);
+        setError(null);
+      } else {
+        setError(result.error || 'No se pudieron cargar los anticipos.');
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  const reload = () => setReloadKey((key) => key + 1);
+
+  const rows = report?.records || [];
+  const summary = report?.summary ?? {
+    totalUsd: 0,
+    availableUsd: 0,
+    appliedUsd: 0,
+    refundedUsd: 0
+  };
+  // Equivalente en Bs con la tasa registrada de cada anticipo, no la de hoy.
+  const availableVes = roundMoney(
+    rows
+      .filter((row) => row.status !== 'ANULADO')
+      .reduce(
+        (sum, row) =>
+          sum + roundMoney(row.balanceUsd * (row.exchangeRate > 0 ? row.exchangeRate : rate)),
+        0
+      )
+  );
 
   const openForm = async () => {
     setCustomerId('');
@@ -1046,25 +1137,58 @@ export function Mobile2AdvancesScreen() {
 
   return (
     <AccountsFrame title="Anticipo de clientes">
-      <TotalCard label="Saldo a favor de clientes" usd={total} ves={roundMoney(total * rate)} />
+      <TotalCard label="Saldo a favor de clientes" usd={summary.availableUsd} ves={availableVes} />
 
-      <button type="button" className="m2-btn m2-btn--primary m2-btn--block" onClick={openForm}>
-        Registrar anticipo
-      </button>
+      <div className="m2-grid-2">
+        <button type="button" className="m2-btn m2-btn--primary" onClick={openForm}>
+          <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
+          Registrar
+        </button>
+        <button
+          type="button"
+          className="m2-btn m2-btn--yellow"
+          onClick={() => navigate('/movil2/cuentas/anticipos/reporte')}
+        >
+          Ver reporte
+        </button>
+      </div>
 
       <RowList
-        rows={rows.map((row) => ({
-          id: row.id,
-          title: row.customerName,
-          subtitle: row.docNumber || 'Cliente',
-          value: formatUsd(row.balanceUsd),
-          valueSub: formatBs(roundMoney(row.balanceUsd * rate))
-        }))}
+        rows={rows.map((row) => {
+          const status = advanceStatusOf(row);
+          const rowRate = row.exchangeRate > 0 ? row.exchangeRate : rate;
+          return {
+            id: row.id,
+            title: row.customerName,
+            subtitle: [row.advanceNumber, row.customerDoc, advanceStatusLabel(status)]
+              .filter(Boolean)
+              .join(' · '),
+            value: formatUsd(row.balanceUsd),
+            valueSub: formatBs(roundMoney(row.balanceUsd * rowRate)),
+            badge: { label: advanceStatusLabel(status), tone: ADVANCE_STATUS_TONE[status] },
+            onClick: () => setSelected(row)
+          };
+        })}
         isLoading={isLoading}
         error={error}
         emptyTitle="Sin anticipos"
         emptyHint="Los pagos que dejan los clientes a favor aparecerán aquí."
       />
+
+      {selected ? (
+        <AdvanceDetailSheet
+          advance={selected}
+          rate={rate}
+          onClose={() => setSelected(null)}
+          onDone={(payload) => {
+            setSelected(null);
+            if (payload.receipt) setReceipt(payload.receipt as OperationReceiptRow);
+            setReceiptWarning(payload.receiptWarning);
+            show(payload.message);
+            reload();
+          }}
+        />
+      ) : null}
 
       {isFormOpen ? (
         <M2Sheet
@@ -1209,6 +1333,689 @@ export function Mobile2AdvancesScreen() {
       />
 
       <M2Toast message={message} />
+    </AccountsFrame>
+  );
+}
+
+/** Ficha de un anticipo: condiciones, historial y acciones que lo modifican. */
+function AdvanceDetailSheet({
+  advance,
+  rate,
+  onClose,
+  onDone
+}: {
+  advance: M2AdvanceRecord;
+  rate: number;
+  onClose: () => void;
+  onDone: (payload: AdvanceDonePayload) => void;
+}) {
+  const [action, setAction] = useState<'apply' | 'refund' | 'void' | null>(null);
+  const [movements, setMovements] = useState<M2AdvanceMovement[] | null>(null);
+  const [movementsError, setMovementsError] = useState<string | null>(null);
+  const [movementsAttempt, setMovementsAttempt] = useState(0);
+
+  const [bankAccounts, setBankAccounts] = useState<M2Account[]>([]);
+  const [receivables, setReceivables] = useState<M2Receivable[]>([]);
+  const [isLoadingOptions, setIsLoadingOptions] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+
+  const [receivableId, setReceivableId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [bankId, setBankId] = useState('');
+  const [rateText, setRateText] = useState(String(advance.exchangeRate || rate || ''));
+  const [reference, setReference] = useState('');
+  const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const status = advanceStatusOf(advance);
+  const canUse = advance.balanceUsd > 0.005 && status !== 'ANULADO';
+  const canVoid = canUse && advance.appliedUsd <= 0.005;
+
+  useEffect(() => {
+    let active = true;
+    setMovements(null);
+    setMovementsError(null);
+    loadAdvanceMovements(advance.id).then((result) => {
+      if (!active) return;
+      if (result.ok) setMovements(result.data || []);
+      else setMovementsError(result.error || 'No se pudo cargar el historial.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [advance.id, movementsAttempt]);
+
+  const openAction = async (kind: 'apply' | 'refund' | 'void') => {
+    setAction(kind);
+    setFormError(null);
+    setOptionsError(null);
+    setReference('');
+    setNotes(kind === 'void' ? 'Anulación de anticipo sin uso' : '');
+    setAmount(kind === 'apply' ? '' : String(roundMoney(advance.balanceUsd)));
+    setRateText(String(advance.exchangeRate || rate || ''));
+    setIsLoadingOptions(true);
+    if (kind === 'apply') {
+      const result = await loadReceivables();
+      setIsLoadingOptions(false);
+      if (result.ok) {
+        const customer = advance.customerName.trim().toLowerCase();
+        const list = (result.data || []).filter(
+          (row) =>
+            row.balanceUsd > 0.005 &&
+            row.customerName.trim().toLowerCase() === customer
+        );
+        setReceivables(list);
+        setReceivableId(list[0]?.id || '');
+      } else {
+        setOptionsError(result.error || 'No se pudieron cargar las cuentas por cobrar.');
+      }
+      return;
+    }
+    const result = await loadBankAccounts();
+    setIsLoadingOptions(false);
+    if (result.ok) {
+      const list = result.data || [];
+      setBankAccounts(list);
+      setBankId(advance.bankAccountId || list[0]?.id || '');
+    } else {
+      setOptionsError(result.error || 'No se pudieron cargar las cuentas bancarias.');
+    }
+  };
+
+  const selectedReceivable = receivables.find((row) => row.id === receivableId) || null;
+  const selectedBank = bankAccounts.find((row) => row.id === bankId) || null;
+  const parsedAmount = parseFloat(amount.replace(',', '.')) || 0;
+  const parsedRate = parseFloat(rateText.replace(',', '.')) || 0;
+
+  const submit = async () => {
+    if (isSaving || !action) return;
+    setFormError(null);
+
+    if (action === 'apply') {
+      if (!selectedReceivable) {
+        setFormError('Elige la cuenta por cobrar a la que se aplica.');
+        return;
+      }
+      const check = validateAdvanceApplication({
+        amountUsd: parsedAmount,
+        availableUsd: advance.balanceUsd,
+        receivableBalanceUsd: selectedReceivable.balanceUsd
+      });
+      if (!check.ok) {
+        setFormError(check.error || 'Revisa el monto a aplicar.');
+        return;
+      }
+      setIsSaving(true);
+      const result = await applyCustomerAdvance(
+        advance.id,
+        selectedReceivable.id,
+        parsedAmount,
+        reference.trim() || 'APLICACION-MOVIL2',
+        notes.trim() || 'Aplicación de anticipo desde Móvil 2'
+      );
+      setIsSaving(false);
+      if (!result.ok) {
+        setFormError(result.error || 'No se pudo aplicar el anticipo.');
+        return;
+      }
+      onDone({
+        message: 'Anticipo aplicado a la cuenta por cobrar.',
+        receipt: result.data?.receipt,
+        receiptWarning: result.data?.receiptWarning || null
+      });
+      return;
+    }
+
+    if (!selectedBank) {
+      setFormError('Elige la cuenta bancaria de la operación.');
+      return;
+    }
+
+    if (action === 'refund') {
+      const check = validateAdvanceRefund({
+        amountUsd: parsedAmount,
+        availableUsd: advance.balanceUsd,
+        bankBalance: selectedBank.balance || 0,
+        bankCurrency: selectedBank.currency,
+        rate: parsedRate
+      });
+      if (!check.ok) {
+        setFormError(check.error || 'Revisa el monto a devolver.');
+        return;
+      }
+      setIsSaving(true);
+      const result = await refundCustomerAdvance(advance.id, {
+        bankAccountId: selectedBank.id,
+        amountUsd: parsedAmount,
+        exchangeRate: parsedRate,
+        reference: reference.trim() || undefined,
+        notes: notes.trim() || undefined
+      });
+      setIsSaving(false);
+      if (!result.ok) {
+        setFormError(result.error || 'No se pudo devolver el anticipo.');
+        return;
+      }
+      onDone({
+        message: 'Devolución registrada. El egreso ya está en la cuenta bancaria.',
+        receipt: result.data?.receipt,
+        receiptWarning: result.data?.receiptWarning || null
+      });
+      return;
+    }
+
+    if (advance.appliedUsd > 0.005) {
+      setFormError('El anticipo tiene aplicaciones registradas: no se puede anular.');
+      return;
+    }
+    setIsSaving(true);
+    const result = await voidCustomerAdvance(advance.id, {
+      bankAccountId: selectedBank.id,
+      amountUsd: advance.balanceUsd,
+      exchangeRate: parsedRate,
+      reference: reference.trim() || undefined,
+      notes: notes.trim() || undefined
+    });
+    setIsSaving(false);
+    if (!result.ok) {
+      setFormError(result.error || 'No se pudo anular el anticipo.');
+      return;
+    }
+    onDone({
+      message: 'Anticipo anulado y dinero devuelto a la cuenta bancaria.',
+      receipt: result.data?.receipt,
+      receiptWarning: result.data?.receiptWarning || null
+    });
+  };
+
+  const sheetTitle =
+    action === 'apply'
+      ? 'Aplicar anticipo'
+      : action === 'refund'
+        ? 'Devolver anticipo'
+        : action === 'void'
+          ? 'Anular anticipo'
+          : 'Condiciones del anticipo';
+
+  return (
+    <M2Sheet title={sheetTitle} onClose={() => (isSaving ? null : onClose())}>
+      <div className="m2-card m2-accounts-total">
+        <span className="m2-meta">
+          {advance.customerName} · {advance.advanceNumber || 'Anticipo'}
+        </span>
+        <span className="m2-amount m2-amount--xl">{formatUsd(advance.balanceUsd)}</span>
+        <span className="m2-meta">
+          Disponible · Tasa registrada{' '}
+          {advance.exchangeRate > 0 ? formatBs(advance.exchangeRate) : 'sin registrar'}
+        </span>
+      </div>
+
+      {!action ? (
+        <>
+          <div className="m2-card">
+            <div className="m2-detail__row">
+              <span>Cliente</span>
+              <strong>{advance.customerName}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Documento</span>
+              <strong>{advance.customerDoc || '—'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Folio</span>
+              <strong>{advance.advanceNumber || '—'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Fecha de recepción</span>
+              <strong>{advance.receivedAt || advance.createdAt.slice(0, 10) || '—'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Estado</span>
+              <strong>{advanceStatusLabel(status)}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Moneda recibida</span>
+              <strong>{advance.currency}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Monto original</span>
+              <strong>
+                {advance.currency === 'VES'
+                  ? formatBs(advance.amountOriginal)
+                  : formatUsd(advance.amountOriginal)}
+              </strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Tasa del anticipo</span>
+              <strong>{advance.exchangeRate > 0 ? advance.exchangeRate.toFixed(2) : 'Sin registrar'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Recibido (USD)</span>
+              <strong>{formatUsd(advance.amountUsd)}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Aplicado</span>
+              <strong>{formatUsd(advance.appliedUsd)}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Devuelto</span>
+              <strong>{formatUsd(advance.refundedUsd)}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Disponible</span>
+              <strong>{formatUsd(advance.balanceUsd)}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Método de pago</span>
+              <strong>{advance.paymentMethod || '—'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Referencia</span>
+              <strong>{advance.reference || '—'}</strong>
+            </div>
+            <div className="m2-detail__row">
+              <span>Notas</span>
+              <strong>{advance.notes || '—'}</strong>
+            </div>
+          </div>
+
+          <div className="m2-bank-actions">
+            <button
+              type="button"
+              className="m2-btn m2-btn--primary"
+              onClick={() => void openAction('apply')}
+              disabled={!canUse}
+            >
+              <ArrowLeftRight size={19} strokeWidth={2.4} aria-hidden="true" />
+              Aplicar
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--quiet"
+              onClick={() => void openAction('refund')}
+              disabled={!canUse}
+            >
+              <Undo2 size={19} strokeWidth={2.4} aria-hidden="true" />
+              Devolver
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--quiet"
+              onClick={() => void openAction('void')}
+              disabled={!canVoid}
+            >
+              <RotateCcw size={19} strokeWidth={2.4} aria-hidden="true" />
+              Anular
+            </button>
+          </div>
+
+          <div className="m2-card">
+            <div className="m2-inline">
+              <span className="m2-meta">Historial del anticipo</span>
+              <History size={16} strokeWidth={2.2} aria-hidden="true" />
+            </div>
+            {movementsError ? (
+              <div className="m2-stack">
+                <M2Error message={movementsError} />
+                <button
+                  type="button"
+                  className="m2-btn m2-btn--quiet m2-btn--block"
+                  onClick={() => setMovementsAttempt((value) => value + 1)}
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : movements === null ? (
+              <M2Loading label="Cargando historial…" />
+            ) : movements.length === 0 ? (
+              <p className="m2-meta">Sin movimientos registrados.</p>
+            ) : (
+              <div className="m2-list">
+                {movements.map((movement) => (
+                  <div key={movement.id} className="m2-row">
+                    <div className="m2-row__main">
+                      <div className="m2-row__title">
+                        {ADVANCE_MOVEMENT_LABELS[movement.type] || movement.type}
+                      </div>
+                      <div className="m2-row__sub">
+                        {[
+                          formatShortDate(movement.createdAt),
+                          movement.receivableDoc ? `CxC ${movement.receivableDoc}` : '',
+                          movement.reference
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                    <div className="m2-row__value">{formatUsd(movement.amountUsd)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        <form
+          className="m2-stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+          noValidate
+        >
+          {optionsError ? <M2Error message={optionsError} /> : null}
+
+          {action === 'apply' ? (
+            <>
+              <label className="m2-field">
+                <span className="m2-field__label">Cuenta por cobrar del cliente</span>
+                <select
+                  className="m2-select"
+                  value={receivableId}
+                  onChange={(event) => setReceivableId(event.target.value)}
+                  disabled={isSaving || isLoadingOptions}
+                >
+                  <option value="">
+                    {isLoadingOptions ? 'Cargando…' : 'Elige la cuenta'}
+                  </option>
+                  {receivables.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.docNumber || 'CxC'} · {row.concept} · saldo {row.balanceUsd.toFixed(2)}
+                    </option>
+                  ))}
+                </select>
+                {!isLoadingOptions && receivables.length === 0 ? (
+                  <span className="m2-meta">
+                    Este cliente no tiene cuentas por cobrar con saldo pendiente.
+                  </span>
+                ) : null}
+              </label>
+
+              <label className="m2-field">
+                <span className="m2-field__label">Monto a aplicar (USD)</span>
+                <input
+                  className="m2-input"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  placeholder="0,00"
+                  disabled={isSaving}
+                />
+                {selectedReceivable ? (
+                  <span className="m2-meta">
+                    Máximo:{' '}
+                    {formatUsd(Math.min(advance.balanceUsd, selectedReceivable.balanceUsd))}
+                  </span>
+                ) : null}
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="m2-field">
+                <span className="m2-field__label">
+                  {action === 'refund' ? 'Cuenta bancaria de salida' : 'Cuenta bancaria de la devolución'}
+                </span>
+                <select
+                  className="m2-select"
+                  value={bankId}
+                  onChange={(event) => setBankId(event.target.value)}
+                  disabled={isSaving || isLoadingOptions}
+                >
+                  <option value="">{isLoadingOptions ? 'Cargando…' : 'Elige la cuenta'}</option>
+                  {bankAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency} · saldo {roundMoney(account.balance || 0).toFixed(2)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {action === 'refund' ? (
+                <div className="m2-grid-2">
+                  <label className="m2-field">
+                    <span className="m2-field__label">Monto a devolver (USD)</span>
+                    <input
+                      className="m2-input"
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                      placeholder="0,00"
+                      disabled={isSaving}
+                    />
+                  </label>
+                  <label className="m2-field">
+                    <span className="m2-field__label">Tasa de la devolución</span>
+                    <input
+                      className="m2-input"
+                      inputMode="decimal"
+                      value={rateText}
+                      onChange={(event) => setRateText(event.target.value)}
+                      placeholder="0,00"
+                      disabled={isSaving}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <p className="m2-meta">
+                  Se devolverá {formatUsd(advance.balanceUsd)} a la cuenta bancaria y el anticipo
+                  quedará ANULADO. No se borra: la trazabilidad se conserva.
+                </p>
+              )}
+            </>
+          )}
+
+          <label className="m2-field">
+            <span className="m2-field__label">Referencia</span>
+            <input
+              className="m2-input"
+              value={reference}
+              onChange={(event) => setReference(event.target.value)}
+              placeholder="Opcional"
+              disabled={isSaving}
+            />
+          </label>
+
+          <label className="m2-field">
+            <span className="m2-field__label">
+              {action === 'void' ? 'Motivo' : 'Observación'}
+            </span>
+            <input
+              className="m2-input"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Opcional"
+              disabled={isSaving}
+            />
+          </label>
+
+          {action === 'apply' ? (
+            <div className="m2-transfer-preview">
+              <span className="m2-meta">Saldo del anticipo después</span>
+              <span className="m2-amount m2-amount--md">
+                {formatUsd(Math.max(0, advance.balanceUsd - parsedAmount))}
+              </span>
+              {selectedReceivable ? (
+                <span className="m2-meta">
+                  Saldo de la CxC después:{' '}
+                  {formatUsd(Math.max(0, selectedReceivable.balanceUsd - parsedAmount))}
+                </span>
+              ) : null}
+            </div>
+          ) : action === 'refund' ? (
+            <div className="m2-transfer-preview">
+              <span className="m2-meta">Saldo del anticipo después</span>
+              <span className="m2-amount m2-amount--md">
+                {formatUsd(Math.max(0, advance.balanceUsd - parsedAmount))}
+              </span>
+              {selectedBank ? (
+                <span className="m2-meta">
+                  Salida de la cuenta:{' '}
+                  {selectedBank.currency === 'VES'
+                    ? formatBs(roundMoney(parsedAmount * (parsedRate || 1)))
+                    : formatUsd(parsedAmount)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {formError ? <M2Error message={formError} /> : null}
+
+          <div className="m2-sheet__actions">
+            <button
+              type="submit"
+              className="m2-btn m2-btn--primary m2-btn--block"
+              disabled={isSaving || isLoadingOptions}
+            >
+              {isSaving
+                ? 'Guardando…'
+                : action === 'apply'
+                  ? 'Aplicar anticipo'
+                  : action === 'refund'
+                    ? 'Registrar devolución'
+                    : 'Anular y devolver'}
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--quiet m2-btn--block"
+              onClick={() => setAction(null)}
+              disabled={isSaving}
+            >
+              Volver a las condiciones
+            </button>
+          </div>
+        </form>
+      )}
+    </M2Sheet>
+  );
+}
+
+/** Reporte de anticipos adaptado a Móvil 2, con retorno a la pantalla de anticipos. */
+export function Mobile2AdvancesReportScreen() {
+  const navigate = useNavigate();
+  const [report, setReport] = useState<M2AdvancesReport | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    loadAdvancesReport().then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setReport(result.data || null);
+        setError(null);
+      } else {
+        setError(result.error || 'No se pudo generar el reporte.');
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+
+  const summary = report?.summary;
+  const rows = report?.records || [];
+  const byCustomer = report?.byCustomer || [];
+  const goBack = () => navigate('/movil2/cuentas/anticipos');
+
+  return (
+    <AccountsFrame
+      title="Reporte de anticipos"
+      backTo="/movil2/cuentas/anticipos"
+      backLabel="Volver a anticipos"
+    >
+      {isLoading ? (
+        <M2Loading label="Calculando anticipos…" />
+      ) : error ? (
+        <div className="m2-stack">
+          <M2Error message={error} />
+          <button
+            type="button"
+            className="m2-btn m2-btn--quiet m2-btn--block"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Reintentar
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="m2-accounts-reportgrid">
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">A favor</span>
+              <span className="m2-amount m2-amount--md m2-tone-up">
+                {formatUsd(summary?.availableUsd || 0)}
+              </span>
+            </div>
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">Recibido</span>
+              <span className="m2-amount m2-amount--md">{formatUsd(summary?.totalUsd || 0)}</span>
+            </div>
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">Aplicado a CxC</span>
+              <span className="m2-amount m2-amount--md">{formatUsd(summary?.appliedUsd || 0)}</span>
+            </div>
+            <div className="m2-card m2-accounts-reportcard">
+              <span className="m2-meta">Devuelto</span>
+              <span className="m2-amount m2-amount--md m2-tone-down">
+                {formatUsd(summary?.refundedUsd || 0)}
+              </span>
+            </div>
+          </div>
+
+          <div className="m2-card m2-accounts-total">
+            <span className="m2-meta">Saldo a favor por cliente</span>
+            {byCustomer.length === 0 ? (
+              <span className="m2-meta">Sin saldos disponibles.</span>
+            ) : (
+              byCustomer.map((row) => (
+                <div key={row.customerId || row.customerName} className="m2-inline">
+                  <span>{row.customerName}</span>
+                  <strong>{formatUsd(row.availableUsd)}</strong>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="m2-card m2-card--flat">
+            <div className="m2-card__body">
+              <div className="m2-meta" style={{ marginBottom: 4 }}>
+                {rows.length} {rows.length === 1 ? 'anticipo registrado' : 'anticipos registrados'}
+              </div>
+              <div className="m2-list">
+                {rows.map((row) => {
+                  const status = advanceStatusOf(row);
+                  return (
+                    <div key={row.id} className="m2-row">
+                      <div className="m2-row__main">
+                        <div className="m2-row__title">{row.customerName}</div>
+                        <div className="m2-row__sub">
+                          {[row.advanceNumber, advanceStatusLabel(status)]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      </div>
+                      <div className="m2-row__value">
+                        {formatUsd(row.amountUsd)}
+                        <div className="m2-row__sub" style={{ fontWeight: 400 }}>
+                          Disp. {formatUsd(row.balanceUsd)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <button type="button" className="m2-btn m2-btn--quiet m2-btn--block" onClick={goBack}>
+            <ArrowLeft size={17} strokeWidth={2.4} aria-hidden="true" />
+            Volver a anticipos
+          </button>
+        </>
+      )}
     </AccountsFrame>
   );
 }

@@ -786,6 +786,165 @@ export async function loadCustomerAdvances(): Promise<Result<M2Advance[]>> {
   };
 }
 
+/** Anticipo completo, con sus condiciones y saldos. */
+export interface M2AdvanceRecord {
+  id: string;
+  advanceNumber: string;
+  customerId: string;
+  customerName: string;
+  customerDoc: string;
+  receivedAt: string;
+  createdAt: string;
+  currency: 'USD' | 'VES';
+  amountOriginal: number;
+  exchangeRate: number;
+  amountUsd: number;
+  appliedUsd: number;
+  refundedUsd: number;
+  balanceUsd: number;
+  status: string;
+  bankAccountId: string;
+  paymentMethod: string;
+  reference: string;
+  notes: string;
+}
+
+export interface M2AdvancesSummary {
+  totalUsd: number;
+  availableUsd: number;
+  appliedUsd: number;
+  refundedUsd: number;
+}
+
+export interface M2AdvancesReport {
+  records: M2AdvanceRecord[];
+  summary: M2AdvancesSummary;
+  byCustomer: Array<{ customerId: string; customerName: string; availableUsd: number }>;
+}
+
+function mapAdvanceRecord(row: any): M2AdvanceRecord {
+  return {
+    id: pick(row?.id),
+    advanceNumber: pick(row?.advance_number),
+    customerId: pick(row?.customer_id),
+    customerName: pick(row?.customer_name ?? row?.customers?.name, 'Cliente'),
+    customerDoc: pick(row?.customers?.doc_number),
+    receivedAt: pick(row?.received_at),
+    createdAt: pick(row?.created_at),
+    currency: row?.currency === 'VES' ? 'VES' : 'USD',
+    amountOriginal: num(row?.amount_original),
+    exchangeRate: num(row?.exchange_rate),
+    amountUsd: num(row?.amount_usd),
+    appliedUsd: num(row?.applied_usd),
+    refundedUsd: num(row?.refunded_usd),
+    balanceUsd: num(row?.balance_usd),
+    status: pick(row?.status, 'DISPONIBLE'),
+    bankAccountId: pick(row?.bank_account_id),
+    paymentMethod: pick(row?.payment_method),
+    reference: pick(row?.reference),
+    notes: pick(row?.notes)
+  };
+}
+
+/**
+ * Anticipos completos (disponibles, aplicados, devueltos y anulados) con el
+ * resumen del servidor. Alimenta la gestión y el reporte de Móvil 2.
+ */
+export async function loadAdvancesReport(): Promise<Result<M2AdvancesReport>> {
+  try {
+    const res = await authenticatedFetch('/api/customer-advances');
+    const json = await res.json().catch(() => null);
+    if (res.status === 409 || json?.code === 'MIGRATION_PENDING') {
+      return {
+        ok: false,
+        error: json?.error || 'Falta aplicar la migración de anticipos de clientes.'
+      };
+    }
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudieron cargar los anticipos.' };
+    }
+    const records: M2AdvanceRecord[] = (Array.isArray(json.data) ? json.data : [])
+      .map(mapAdvanceRecord)
+      .filter((row: M2AdvanceRecord) => row.id);
+
+    const summary: M2AdvancesSummary = json.summary
+      ? {
+          totalUsd: num(json.summary.total_usd),
+          availableUsd: num(json.summary.available_usd),
+          appliedUsd: num(json.summary.applied_usd),
+          refundedUsd: num(json.summary.refunded_usd)
+        }
+      : records.reduce(
+          (acc, row) => {
+            acc.totalUsd = roundMoney(acc.totalUsd + row.amountUsd);
+            acc.appliedUsd = roundMoney(acc.appliedUsd + row.appliedUsd);
+            acc.refundedUsd = roundMoney(acc.refundedUsd + row.refundedUsd);
+            if (row.status !== 'ANULADO') {
+              acc.availableUsd = roundMoney(acc.availableUsd + row.balanceUsd);
+            }
+            return acc;
+          },
+          { totalUsd: 0, availableUsd: 0, appliedUsd: 0, refundedUsd: 0 }
+        );
+
+    const byCustomer = Array.isArray(json.by_customer)
+      ? json.by_customer.map((row: any) => ({
+          customerId: pick(row?.customer_id),
+          customerName: pick(row?.customer_name, 'Cliente'),
+          availableUsd: num(row?.available_usd)
+        }))
+      : [];
+
+    return { ok: true, data: { records, summary, byCustomer } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudieron cargar los anticipos.' };
+  }
+}
+
+export interface M2AdvanceMovement {
+  id: string;
+  type: string;
+  amountUsd: number;
+  amountOriginal: number | null;
+  exchangeRate: number;
+  reference: string;
+  notes: string;
+  createdAt: string;
+  bankAccountId: string;
+  receivableDoc: string;
+}
+
+/** Historial de un anticipo: recibido, aplicado, devuelto o anulado. */
+export async function loadAdvanceMovements(
+  advanceId: string
+): Promise<Result<M2AdvanceMovement[]>> {
+  const result = await readJson(
+    `/api/customer-advances/${encodeURIComponent(advanceId)}/movements`
+  );
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows.map((m: any) => ({
+      id: pick(m.id),
+      type: pick(m.type, 'ANTICIPO').toUpperCase(),
+      amountUsd: num(m.amount_usd),
+      amountOriginal: m.amount_original == null ? null : num(m.amount_original),
+      exchangeRate: num(m.exchange_rate),
+      reference: pick(m.reference),
+      notes: pick(m.notes),
+      createdAt: pick(m.created_at),
+      bankAccountId: pick(m.bank_account_id),
+      receivableDoc: pick(m.accounts_receivable?.doc_number)
+    }))
+  };
+}
+
+export interface AdvanceActionReceipt {
+  receipt: any;
+  receiptWarning: string | null;
+}
+
 export interface NewCustomerAdvanceInput {
   customerId: string;
   bankAccountId: string;
@@ -856,12 +1015,14 @@ export async function findReceivableBySale(saleId: string): Promise<string | nul
   }
 }
 
-/** Aplica un anticipo a la cuenta por cobrar de la venta recién creada. */
+/** Aplica un anticipo a una cuenta por cobrar (fiado). */
 export async function applyCustomerAdvance(
   advanceId: string,
   receivableId: string,
-  amountUsd: number
-): Promise<Result<null>> {
+  amountUsd: number,
+  reference = 'VENTA-MOVIL2',
+  notes = 'Cobro con saldo a favor del cliente'
+): Promise<Result<AdvanceActionReceipt>> {
   try {
     const res = await authenticatedFetch(
       `/api/customer-advances/${encodeURIComponent(advanceId)}/apply`,
@@ -871,8 +1032,8 @@ export async function applyCustomerAdvance(
         body: JSON.stringify({
           receivable_id: receivableId,
           amount_usd: roundMoney(amountUsd),
-          reference: 'VENTA-MOVIL2',
-          notes: 'Cobro con saldo a favor del cliente'
+          reference,
+          notes
         })
       }
     );
@@ -880,9 +1041,86 @@ export async function applyCustomerAdvance(
     if (!res.ok || !json?.success) {
       return { ok: false, error: json?.error || 'No se pudo aplicar el anticipo.' };
     }
-    return { ok: true, data: null };
+    return {
+      ok: true,
+      data: { receipt: json.receipt || null, receiptWarning: json.receiptWarning || null }
+    };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo aplicar el anticipo.' };
+  }
+}
+
+export interface AdvanceRefundInput {
+  bankAccountId: string;
+  amountUsd: number;
+  /** Tasa de la operación; si falta, el servidor usa la certificada. */
+  exchangeRate?: number;
+  reference?: string;
+  notes?: string;
+}
+
+/** Devuelve saldo del anticipo al cliente desde una cuenta bancaria. */
+export async function refundCustomerAdvance(
+  advanceId: string,
+  input: AdvanceRefundInput
+): Promise<Result<AdvanceActionReceipt>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/customer-advances/${encodeURIComponent(advanceId)}/refund`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bank_account_id: input.bankAccountId,
+          amount_usd: roundMoney(input.amountUsd),
+          exchange_rate: input.exchangeRate && input.exchangeRate > 0 ? input.exchangeRate : null,
+          reference: input.reference || null,
+          notes: input.notes || null
+        })
+      }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo devolver el anticipo.' };
+    }
+    return {
+      ok: true,
+      data: { receipt: json.receipt || null, receiptWarning: json.receiptWarning || null }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo devolver el anticipo.' };
+  }
+}
+
+/** Anula un anticipo sin uso y devuelve el dinero a la cuenta bancaria. */
+export async function voidCustomerAdvance(
+  advanceId: string,
+  input: AdvanceRefundInput
+): Promise<Result<AdvanceActionReceipt>> {
+  try {
+    const res = await authenticatedFetch(
+      `/api/customer-advances/${encodeURIComponent(advanceId)}/void`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bank_account_id: input.bankAccountId,
+          exchange_rate: input.exchangeRate && input.exchangeRate > 0 ? input.exchangeRate : null,
+          reference: input.reference || null,
+          notes: input.notes || 'Anulación de anticipo sin uso'
+        })
+      }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo anular el anticipo.' };
+    }
+    return {
+      ok: true,
+      data: { receipt: json.receipt || null, receiptWarning: json.receiptWarning || null }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo anular el anticipo.' };
   }
 }
 
