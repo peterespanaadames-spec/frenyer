@@ -249,6 +249,10 @@
 .m2-card--flat {
   padding: 0;
   overflow: hidden;
+  /* No encogerse dentro de los contenedores que desplazan: si se encoge,
+     su overflow: hidden recorta la lista y los movimientos restantes
+     quedan inalcanzables (no hay scroll). */
+  flex: 0 0 auto;
 }
 
 .m2-card__body {

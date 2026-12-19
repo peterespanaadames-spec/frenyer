@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Camera, PackagePlus, Search } from 'lucide-react';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate } from '../../../lib/currency';
@@ -9,6 +10,7 @@ import {
   M2Empty,
   M2Error,
   M2Loading,
+  M2PageHead,
   M2Sheet,
   M2Toast,
   formatUsd,
@@ -20,6 +22,7 @@ type StockFilter = 'all' | 'low' | 'out';
 const formatQty = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(2));
 
 export function Mobile2Stock() {
+  const navigate = useNavigate();
   const { message, show } = useToast();
   const rate = getActiveExchangeRate();
 
@@ -134,7 +137,7 @@ export function Mobile2Stock() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Mercancía</h1>
+      <M2PageHead title="Mercancía" onBack={() => navigate('/movil2')} />
 
       <button
         type="button"

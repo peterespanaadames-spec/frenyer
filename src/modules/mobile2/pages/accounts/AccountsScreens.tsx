@@ -486,6 +486,11 @@ export function Mobile2BankAccountDetailScreen() {
           ) : (
             <div className="m2-card m2-card--flat">
               <div className="m2-card__body">
+                <div className="m2-meta" style={{ marginBottom: 4 }}>
+                  {periodMovements.length}{' '}
+                  {periodMovements.length === 1 ? 'movimiento' : 'movimientos'} en el periodo ·
+                  desliza para ver todos
+                </div>
                 <div className="m2-list">
                   {periodMovements.map((movement) => {
                     const isEntry = movement.type === 'ENTRADA';
