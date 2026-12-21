@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
@@ -24,6 +25,7 @@ import {
   M2Empty,
   M2Error,
   M2Loading,
+  M2PageHead,
   M2Sheet,
   M2Toast,
   formatBs,
@@ -55,6 +57,7 @@ const isOverdue = (item: M2Receivable) => {
 };
 
 export function Mobile2Credits() {
+  const navigate = useNavigate();
   const { message, show } = useToast();
   const rate = getActiveExchangeRate();
 
@@ -244,7 +247,7 @@ export function Mobile2Credits() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Fiaos</h1>
+      <M2PageHead title="Fiaos" onBack={() => navigate('/movil2')} />
 
       <div className="m2-grid-2">
         <div className="m2-stat">

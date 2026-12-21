@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { FIXED_EXPENSE_CATEGORIES, VARIABLE_EXPENSE_CATEGORIES } from '../../../lib/expenses/categories';
 import { createExpense, isInPeriod, loadExpenses, roundMoney, type M2Expense } from '../data';
@@ -7,6 +8,7 @@ import {
   M2Empty,
   M2Error,
   M2Loading,
+  M2PageHead,
   M2Sheet,
   M2Toast,
   formatBs,
@@ -26,6 +28,7 @@ const expenseUsd = (expense: M2Expense): number => {
 const isPaid = (expense: M2Expense) => expense.status.toUpperCase() === 'PAGADO';
 
 export function Mobile2Expenses() {
+  const navigate = useNavigate();
   const { message, show } = useToast();
   const rate = getActiveExchangeRate();
 
@@ -141,12 +144,15 @@ export function Mobile2Expenses() {
 
   return (
     <div className="m2-screen">
-      <div className="m2-page-headrow">
-        <h1 className="m2-page-title">Gastos</h1>
-        <button type="button" className="m2-btn m2-btn--primary" onClick={openForm}>
-          Anotar gasto
-        </button>
-      </div>
+      <M2PageHead
+        title="Gastos"
+        onBack={() => navigate('/movil2')}
+        actions={
+          <button type="button" className="m2-btn m2-btn--primary" onClick={openForm}>
+            Anotar gasto
+          </button>
+        }
+      />
 
       <div className="m2-grid-2">
         <div className="m2-stat">

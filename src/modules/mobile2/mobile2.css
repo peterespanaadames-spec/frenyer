@@ -207,13 +207,9 @@
   color: var(--m2-ink);
 }
 
-/* Título con su acción principal a la derecha */
-.m2-page-headrow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+/* Acción principal alineada a la derecha del encabezado */
+.m2-page-head__actions {
+  margin-left: auto;
 }
 
 .m2-back {

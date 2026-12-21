@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import {
@@ -16,6 +17,7 @@ import {
 import {
   M2Error,
   M2Loading,
+  M2PageHead,
   formatBs,
   formatUsd
 } from '../ui';
@@ -28,6 +30,7 @@ const expenseUsd = (expense: M2Expense): number => {
 };
 
 export function Mobile2Profit() {
+  const navigate = useNavigate();
   const rate = getActiveExchangeRate();
   const [period, setPeriod] = useState<Period>('day');
   const [report, setReport] = useState<SalesReport | null>(null);
@@ -110,7 +113,7 @@ export function Mobile2Profit() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Ganó o perdió</h1>
+      <M2PageHead title="Ganó o perdió" onBack={() => navigate('/movil2')} />
 
       <div className="m2-tabs">
         {PERIODS.map((option) => (

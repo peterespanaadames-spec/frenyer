@@ -42,13 +42,22 @@ export function M2Error({ message }: { message: string }) {
   );
 }
 
-export function M2PageHead({ title, onBack }: { title: string; onBack: () => void }) {
+export function M2PageHead({
+  title,
+  onBack,
+  actions
+}: {
+  title: string;
+  onBack: () => void;
+  actions?: ReactNode;
+}) {
   return (
     <div className="m2-page-head">
       <button type="button" className="m2-back" onClick={onBack} aria-label="Volver">
         <ChevronLeft size={22} strokeWidth={2.5} />
       </button>
       <h1 className="m2-page-title">{title}</h1>
+      {actions ? <div className="m2-page-head__actions">{actions}</div> : null}
     </div>
   );
 }

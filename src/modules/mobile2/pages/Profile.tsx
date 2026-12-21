@@ -100,13 +100,7 @@ export function Mobile2Profile() {
 
   const reloadAccounts = () => setReloadKey((key) => key + 1);
 
-  const goBack = () => {
-    if (window.history.length > 1) {
-      navigate(-1);
-    } else {
-      navigate('/movil2');
-    }
-  };
+  const goBack = () => navigate('/movil2');
 
   const openNewAccount = () => {
     setEditingAccount(null);
