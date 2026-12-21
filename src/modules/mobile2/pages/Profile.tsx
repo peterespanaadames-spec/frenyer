@@ -303,7 +303,7 @@ export function Mobile2ProfileHub() {
         </div>
       </header>
 
-      <nav className="m2-hubgrid" aria-label="Ajustes del perfil">
+      <nav className="m2-hubgrid m2-hubgrid--compact" aria-label="Ajustes del perfil">
         {cards.map((card) => {
           const Icon = card.icon;
           return (

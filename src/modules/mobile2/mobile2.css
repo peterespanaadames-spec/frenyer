@@ -3194,6 +3194,81 @@ button.m2-stepper__value {
   background: rgba(255, 255, 255, 0.18);
 }
 
+/* Hub de Perfil: tarjetas compactas para mostrar los 5 accesos de una vez */
+.m2-hubgrid--compact {
+  gap: 9px;
+}
+
+.m2-hubgrid--compact .m2-hubcard {
+  min-height: 84px;
+  gap: 5px;
+  padding: 10px 12px;
+  justify-content: flex-start;
+}
+
+.m2-hubgrid--compact .m2-hubcard__sub {
+  display: none;
+}
+
+.m2-hubgrid--compact .m2-hubcard__meta {
+  margin-top: auto;
+}
+
+@media (max-width: 360px) {
+  .m2-hubgrid--compact {
+    gap: 7px;
+  }
+
+  .m2-hubgrid--compact .m2-hubcard {
+    gap: 4px;
+    padding: 7px 10px;
+  }
+
+  .m2-hubgrid--compact .m2-hubcard__icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .m2-hubgrid--compact .m2-hubcard__icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .m2-hubgrid--compact .m2-hubcard__label {
+    font-size: 12px;
+    line-height: 1.1;
+  }
+
+  .m2-hubgrid--compact .m2-hubcard__meta {
+    min-height: 18px;
+  }
+}
+
+.m2-hubgrid--compact .m2-hubcard__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.m2-hubgrid--compact .m2-hubcard__icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.m2-hubgrid--compact .m2-hubcard__label {
+  font-size: 13px;
+}
+
+.m2-hubgrid--compact .m2-hubcard__sub {
+  font-size: 10.5px;
+}
+
+.m2-hubgrid--compact .m2-hubcard__meta {
+  min-height: 20px;
+  padding: 1px 7px;
+  font-size: 10px;
+}
+
 /* Resumen y tarjetas de cuentas bancarias registradas */
 .m2-bank-summary {
   display: flex;
