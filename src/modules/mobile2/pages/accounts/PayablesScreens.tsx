@@ -262,7 +262,7 @@ export function Mobile2PayablesScreen() {
           <Download size={17} strokeWidth={2.4} aria-hidden="true" />
           <span>Reporte de cuentas</span>
         </div>
-        <div className="m2-tabs">
+        <div className="m2-tabs m2-tabs--4">
           {REPORT_PERIODS.map((option) => (
             <button
               key={option.id}

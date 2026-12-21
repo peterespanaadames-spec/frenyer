@@ -15,7 +15,8 @@ import {
   Printer,
   RotateCcw,
   Trash2,
-  Undo2
+  Undo2,
+  X
 } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../../lib/currency';
 import { getBusinessProfile } from '../../../../lib/businessProfile';
@@ -2069,93 +2070,9 @@ const RECEIPT_PRINT_FORMATS: { value: ReceiptFormat; label: string }[] = [
 type ReceiptAction = 'pdf' | 'print';
 
 export function Mobile2ReceiptsScreen() {
+  const navigate = useNavigate();
   const { rows, isLoading, error } = useRows(loadReceipts);
   const rate = getActiveExchangeRate();
-  const [selected, setSelected] = useState<M2Receipt | null>(null);
-  const [detail, setDetail] = useState<OperationReceiptRow | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailAttempt, setDetailAttempt] = useState(0);
-  const [busy, setBusy] = useState<ReceiptAction | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [printFormat, setPrintFormat] = useState<ReceiptFormat>('letter');
-  const [viewing, setViewing] = useState<OperationReceiptRow | null>(null);
-  const { message, show } = useToast();
-
-  // Al abrir la hoja se carga el detalle para que Ver, PDF e Imprimir respondan
-  // de inmediato y la ventana de impresión conserve la activación del toque.
-  useEffect(() => {
-    if (!selected) return;
-    let active = true;
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    loadReceiptDetail(selected.id).then((result) => {
-      if (!active) return;
-      if (result.ok && result.data) {
-        setDetail(result.data);
-      } else {
-        setDetailError(
-          result.ok ? 'Comprobante no encontrado.' : result.error || 'No se pudo cargar el comprobante.'
-        );
-      }
-      setDetailLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [selected, detailAttempt]);
-
-  const openReceipt = (receipt: M2Receipt) => {
-    setActionError(null);
-    setPrintFormat('letter');
-    setSelected(receipt);
-  };
-
-  const closeSheet = () => {
-    if (busy) return;
-    setSelected(null);
-    setActionError(null);
-  };
-
-  const handleView = () => {
-    if (!detail || busy) return;
-    setActionError(null);
-    setSelected(null);
-    setViewing(detail);
-  };
-
-  const handleDownload = async () => {
-    if (!detail || busy) return;
-    setActionError(null);
-    setBusy('pdf');
-    try {
-      const fileName = await downloadOperationReceiptPdf(detail);
-      setSelected(null);
-      show(`PDF descargado: ${fileName}`);
-    } catch {
-      setActionError('No se pudo generar el PDF del comprobante.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePrint = async () => {
-    if (!detail || busy) return;
-    setActionError(null);
-    setBusy('print');
-    try {
-      // Se invoca sin esperar antes para abrir la ventana dentro del toque.
-      const task = printOperationReceipt(detail, printFormat);
-      await task;
-      setSelected(null);
-    } catch (err: unknown) {
-      const text = err instanceof Error ? err.message : '';
-      setActionError(text || 'No se pudo abrir la impresión del comprobante.');
-    } finally {
-      setBusy(null);
-    }
-  };
 
   return (
     <AccountsFrame title="Comprobantes">
@@ -2170,7 +2087,7 @@ export function Mobile2ReceiptsScreen() {
           subtitle: [row.number ? `N.º ${row.number}` : '', row.partyName].filter(Boolean).join(' · '),
           value: formatUsd(row.amountUsd),
           valueSub: row.issuedAt ? row.issuedAt.slice(0, 10) : formatBs(roundMoney(row.amountUsd * rate)),
-          onClick: () => openReceipt(row)
+          onClick: () => navigate(`/movil2/cuentas/comprobantes/${row.id}`)
         }))}
         isLoading={isLoading}
         error={error}
@@ -2178,66 +2095,131 @@ export function Mobile2ReceiptsScreen() {
         emptyHint="Los comprobantes de cobros, pagos y anticipos aparecerán aquí."
       />
 
-      {selected ? (
-        <M2Sheet title="Comprobante" onClose={closeSheet}>
+    </AccountsFrame>
+  );
+}
+
+/** Pantalla de un comprobante: se abre desde la lista y retorna a ella. */
+export function Mobile2ReceiptDetailScreen() {
+  const navigate = useNavigate();
+  const { receiptId = '' } = useParams();
+  const rate = getActiveExchangeRate();
+  const { message, show } = useToast();
+
+  const [detail, setDetail] = useState<OperationReceiptRow | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState<ReceiptAction | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [printFormat, setPrintFormat] = useState<ReceiptFormat>('letter');
+  const [viewing, setViewing] = useState<OperationReceiptRow | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    setError(null);
+    // Ver, PDF e Imprimir responden de inmediato con el detalle ya cargado.
+    loadReceiptDetail(receiptId).then((result) => {
+      if (!active) return;
+      if (result.ok && result.data) {
+        setDetail(result.data);
+      } else {
+        setError(
+          result.ok ? 'Comprobante no encontrado.' : result.error || 'No se pudo cargar el comprobante.'
+        );
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [receiptId, attempt]);
+
+  const goBack = () => navigate('/movil2/cuentas/comprobantes');
+
+  const handleView = () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setViewing(detail);
+  };
+
+  const handleDownload = async () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setBusy('pdf');
+    try {
+      const fileName = await downloadOperationReceiptPdf(detail);
+      show(`PDF descargado: ${fileName}`);
+    } catch {
+      setActionError('No se pudo generar el PDF del comprobante.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePrint = async () => {
+    if (!detail || busy) return;
+    setActionError(null);
+    setBusy('print');
+    try {
+      // Se invoca sin esperar antes para abrir la ventana dentro del toque.
+      await printOperationReceipt(detail, printFormat);
+    } catch (err: unknown) {
+      const text = err instanceof Error ? err.message : '';
+      setActionError(text || 'No se pudo abrir la impresión del comprobante.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <AccountsFrame
+      title="Comprobante"
+      backTo="/movil2/cuentas/comprobantes"
+      backLabel="Volver a comprobantes"
+    >
+      {isLoading ? <M2Loading label="Cargando comprobante…" /> : null}
+
+      {!isLoading && error ? (
+        <div className="m2-stack">
+          <M2Error message={error} />
+          <button
+            type="button"
+            className="m2-btn m2-btn--quiet m2-btn--block"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Reintentar
+          </button>
+        </div>
+      ) : null}
+
+      {!isLoading && detail ? (
+        <>
           <div className="m2-receipt-sheet">
             <div className="m2-receipt-sheet__head">
               <span className="m2-receipt-sheet__type">
-                {RECEIPT_LABELS[selected.type] || selected.type || 'Comprobante'}
+                {RECEIPT_LABELS[detail.receipt_type] || detail.receipt_type || 'Comprobante'}
               </span>
               <strong className="m2-receipt-sheet__number">
-                N.º {selected.number || '—'}
+                N.º {detail.receipt_number || '—'}
               </strong>
             </div>
             <div className="m2-receipt-sheet__meta">
-              <span>{selected.partyName || 'Sin tercero'}</span>
-              <span>{formatShortDate(selected.issuedAt)}</span>
+              <span>{detail.party_name || 'Sin tercero'}</span>
+              <span>{formatShortDate(detail.issued_at)}</span>
             </div>
             <div className="m2-receipt-sheet__amounts">
-              <span className="m2-receipt-sheet__usd">{formatUsd(selected.amountUsd)}</span>
+              <span className="m2-receipt-sheet__usd">{formatUsd(detail.amount_usd)}</span>
               <span className="m2-receipt-sheet__ves">
-                {selected.amountVes > 0
-                  ? formatBs(selected.amountVes)
-                  : formatBs(roundMoney(selected.amountUsd * rate))}
+                {detail.amount_ves > 0
+                  ? formatBs(detail.amount_ves)
+                  : formatBs(roundMoney(detail.amount_usd * rate))}
               </span>
             </div>
           </div>
 
-          {detailLoading ? <M2Loading label="Preparando comprobante…" /> : null}
-          {detailError ? (
-            <div className="m2-stack">
-              <M2Error message={detailError} />
-              <button
-                type="button"
-                className="m2-btn m2-btn--quiet m2-btn--block"
-                onClick={() => setDetailAttempt((value) => value + 1)}
-              >
-                Reintentar
-              </button>
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            className="m2-btn m2-btn--primary m2-btn--block"
-            onClick={handleView}
-            disabled={!detail || busy !== null}
-          >
-            <Eye size={19} strokeWidth={2.3} aria-hidden="true" />
-            Ver
-          </button>
-
-          <button
-            type="button"
-            className="m2-btn m2-btn--yellow m2-btn--block"
-            onClick={handleDownload}
-            disabled={!detail || busy !== null}
-          >
-            <Download size={19} strokeWidth={2.3} aria-hidden="true" />
-            {busy === 'pdf' ? 'Generando PDF…' : 'Descargar PDF'}
-          </button>
-
-          <div className="m2-receipt-print">
+          <div className="m2-card m2-receipt-print">
             <span className="m2-meta">Formato de impresión</span>
             <div className="m2-chips" role="group" aria-label="Formato de impresión">
               {RECEIPT_PRINT_FORMATS.map((option) => (
@@ -2253,19 +2235,49 @@ export function Mobile2ReceiptsScreen() {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="m2-receipt__actions m2-receipt__actions--4">
             <button
               type="button"
-              className="m2-btn m2-btn--block"
-              onClick={handlePrint}
-              disabled={!detail || busy !== null}
+              className="m2-btn m2-btn--primary"
+              onClick={handleView}
+              disabled={busy !== null}
             >
-              <Printer size={19} strokeWidth={2.3} aria-hidden="true" />
+              <Eye size={18} strokeWidth={2.3} aria-hidden="true" />
+              Ver
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--yellow"
+              onClick={handleDownload}
+              disabled={busy !== null}
+            >
+              <Download size={18} strokeWidth={2.3} aria-hidden="true" />
+              {busy === 'pdf' ? 'Generando…' : 'PDF'}
+            </button>
+            <button
+              type="button"
+              className="m2-btn"
+              onClick={handlePrint}
+              disabled={busy !== null}
+            >
+              <Printer size={18} strokeWidth={2.3} aria-hidden="true" />
               {busy === 'print' ? 'Abriendo…' : 'Imprimir'}
+            </button>
+            <button
+              type="button"
+              className="m2-btn m2-btn--quiet"
+              onClick={goBack}
+              disabled={busy !== null}
+            >
+              <X size={18} strokeWidth={2.3} aria-hidden="true" />
+              Cerrar
             </button>
           </div>
 
           {actionError ? <M2Error message={actionError} /> : null}
-        </M2Sheet>
+        </>
       ) : null}
 
       <OperationReceiptModal receipt={viewing} onClose={() => setViewing(null)} />
