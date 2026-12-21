@@ -2896,7 +2896,9 @@ export function Mobile2AccountsReport() {
             <button
               type="button"
               className="m2-btn m2-btn--quiet m2-btn--block"
-              onClick={() => navigate('/movil2/ventas')}
+              onClick={() =>
+                navigate('/movil2/ventas', { state: { from: '/movil2/cuentas/reporte' } })
+              }
             >
               Ver detalle de ventas
             </button>

@@ -3,6 +3,7 @@ import { refreshSupabaseStatus } from '../lib/supabase/client';
 import { clearOrgLocalCaches } from '../lib/supabase/db';
 import { defaultPermissionsForRole } from '../lib/auth/roles';
 import { setSessionHandle, withSessionInit } from '../lib/supabase/api';
+import { resetStoredActivity } from '../lib/inactivity';
 
 export interface UserProfile {
   id?: string;
@@ -230,6 +231,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearClientSession = useCallback(() => {
     authEpochRef.current += 1;
     setSessionHandle(null);
+    // La sesión terminó: el historial de inactividad no debe heredarse.
+    resetStoredActivity();
     setUser(null);
     setSession(null);
     setProfile(null);
@@ -350,6 +353,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithEmail = async (email: string, password: string) => {
     try {
       const json = await apiPost('/api/auth/login', { email, password }, 'No se pudo iniciar sesión.');
+      // Sesión nueva: descarta la actividad de la pestaña anterior.
+      resetStoredActivity();
       setSessionHandle(json.data?.sessionId || null);
       await applySession(json.data);
       window.dispatchEvent(new CustomEvent('frenyer:auth-changed', { detail: { skipBootstrap: true } }));
@@ -364,6 +369,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const json = await apiPost('/api/auth/register', { email, password, fullName, role }, 'No se pudo completar el registro.');
       if (json.requiresEmailConfirmation) return { error: null };
 
+      // Cuenta nueva: también arranca con el historial limpio.
+      resetStoredActivity();
       setSessionHandle(json.data?.sessionId || null);
       await applySession({
         user: { email, name: fullName, id: json.data?.user?.id },
@@ -380,6 +387,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithAccessKey = async (accessKey: string, email?: string) => {
     try {
       const json = await apiPost('/api/auth/local-login', { accessKey, email }, 'Clave de acceso incorrecta.');
+      // Sesión local nueva: descarta la actividad de la pestaña anterior.
+      resetStoredActivity();
       setSessionHandle(json.data?.sessionId || null);
       await applySession(json.data);
       window.dispatchEvent(new CustomEvent('frenyer:auth-changed', { detail: { skipBootstrap: true } }));

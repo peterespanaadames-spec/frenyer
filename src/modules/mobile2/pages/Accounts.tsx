@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import {
   isInPeriod,
@@ -13,6 +14,7 @@ import {
   M2Empty,
   M2Error,
   M2Loading,
+  M2PageHead,
   formatBs,
   formatShortDate,
   formatUsd
@@ -21,7 +23,11 @@ import {
 const PERIODS: Period[] = ['day', 'month', 'year'];
 
 export function Mobile2Accounts() {
+  const navigate = useNavigate();
+  const location = useLocation();
   const rate = getActiveExchangeRate();
+  // Retorno a la pantalla desde la que se llegó (p. ej. el reporte de cuentas).
+  const backTo = (location.state as { from?: string } | null)?.from || '/movil2';
   const [report, setReport] = useState<SalesReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +90,7 @@ export function Mobile2Accounts() {
 
   return (
     <div className="m2-screen">
-      <h1 className="m2-page-title">Ventas</h1>
+      <M2PageHead title="Ventas" onBack={() => navigate(backTo)} />
 
       <div className="m2-tabs">
         {PERIODS.map((option) => (

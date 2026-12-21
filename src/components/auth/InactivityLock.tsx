@@ -3,29 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { setInactivityLocked } from '../../lib/supabase/api';
+import { readStoredActivity, resetStoredActivity, storeActivity } from '../../lib/inactivity';
 
 const IDLE_LOCK_MS = 8 * 60_000;
 const IDLE_LOGOUT_MS = 15 * 60_000;
 const ACTIVITY_THROTTLE_MS = 1_000;
-/** Última actividad en sessionStorage: una recarga no debe quitar el bloqueo. */
-const LAST_ACTIVITY_KEY = 'frenyer_last_activity';
-
-const readStoredActivity = (): number | null => {
-  try {
-    const value = Number(sessionStorage.getItem(LAST_ACTIVITY_KEY));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  } catch {
-    return null;
-  }
-};
-
-const storeActivity = (timestamp: number) => {
-  try {
-    sessionStorage.setItem(LAST_ACTIVITY_KEY, String(timestamp));
-  } catch {
-    // Sin sessionStorage el bloqueo sigue funcionando solo en memoria.
-  }
-};
 
 export function InactivityLock() {
   const { user, session, signOut } = useAuth();
@@ -53,7 +35,12 @@ export function InactivityLock() {
     clearTimers();
     // Se descuenta el tiempo ya inactivo (por ejemplo, antes de una recarga).
     const elapsed = Math.max(0, Date.now() - lastActivityRef.current);
-    idleTimerRef.current = setTimeout(() => { if (!lockedRef.current) setLocked(true); }, Math.max(0, IDLE_LOCK_MS - elapsed));
+    // Con 15 min o más la sesión termina: no se muestra el bloqueo de más.
+    if (elapsed < IDLE_LOCK_MS) {
+      idleTimerRef.current = setTimeout(() => {
+        if (!lockedRef.current) setLocked(true);
+      }, IDLE_LOCK_MS - elapsed);
+    }
     logoutTimerRef.current = setTimeout(() => {
       void (async () => {
         try { await signOut(); } catch { /* noop */ }
@@ -75,7 +62,7 @@ export function InactivityLock() {
     if (!user) {
       clearTimers();
       setLocked(false);
-      try { sessionStorage.removeItem(LAST_ACTIVITY_KEY); } catch { /* noop */ }
+      resetStoredActivity();
       return;
     }
     // Restaurar la última actividad: si ya pasó el tiempo de bloqueo, se
@@ -83,7 +70,9 @@ export function InactivityLock() {
     const stored = readStoredActivity();
     lastActivityRef.current = stored && stored <= Date.now() ? stored : Date.now();
     storeActivity(lastActivityRef.current);
-    if (Date.now() - lastActivityRef.current >= IDLE_LOCK_MS) {
+    const elapsed = Date.now() - lastActivityRef.current;
+    // Con más de 15 min se cierra la sesión: no se parpadea el bloqueo antes.
+    if (elapsed >= IDLE_LOCK_MS && elapsed < IDLE_LOGOUT_MS) {
       setLocked(true);
     }
     scheduleTimers();
@@ -162,7 +151,13 @@ export function InactivityLock() {
   }, [locked]);
 
   useEffect(() => {
-    if (!locked && user) { lastActivityRef.current = Date.now(); scheduleTimers(); }
+    if (!locked && user) {
+      // Si la sesión ya venció por inactividad no se reinicia el conteo:
+      // el temporizador de cierre programado en el montaje hace su trabajo.
+      if (Date.now() - lastActivityRef.current >= IDLE_LOGOUT_MS) return;
+      lastActivityRef.current = Date.now();
+      scheduleTimers();
+    }
   }, [locked, user, scheduleTimers]);
 
   const handleUnlock = async (e: React.FormEvent) => {
