@@ -6852,8 +6852,42 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
     const names = cleanName.split(/\s+/);
     const initials = names.length >= 2 ? `${names[0][0]}${names[1][0]}`.toUpperCase() : names[0].slice(0, 2).toUpperCase();
 
+    // Límite del negocio: un Gerente, un Administrador y un Cajero (3 en total).
+    const INTERNAL_USER_ROLES = new Set(['gerente', 'administrador', 'cajero']);
+    const countInternal = (rows: any[]) =>
+      rows.filter((row) => INTERNAL_USER_ROLES.has(toProfileRole(row?.role))).length;
+    let internalCount = countInternal(
+      loadPersistedUsers().filter((u: any) => !u.organization_id || u.organization_id === orgId)
+    );
+    try {
+      const { data: members } = await supabaseServer
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', orgId);
+      const memberIds = (members || []).map((m: any) => m.user_id).filter(Boolean);
+      if (memberIds.length > 0) {
+        const profiles = await supabaseServiceRestRequest(
+          `profiles?select=id,role&id=in.(${memberIds.map((id: string) => encodeURIComponent(id)).join(',')})`
+        );
+        if (!profiles.error) {
+          internalCount = Math.max(internalCount, countInternal(profiles.data || []));
+        }
+      }
+    } catch (countErr) {
+      console.warn('Aviso contando usuarios del negocio:', countErr);
+    }
+    if (internalCount >= 3) {
+      return res.status(409).json({
+        success: false,
+        error: 'Límite alcanzado: este negocio ya tiene 3 usuarios (Gerente, Administrador y Cajero).'
+      });
+    }
+
     // Permisos por rol cuando el formulario no los envía (misma matriz que el menú).
-    let permissions = Array.isArray(body.permissions) ? body.permissions : [];
+    const ALLOWED_USER_PERMISSIONS = ['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios'];
+    let permissions = Array.isArray(body.permissions)
+      ? body.permissions.map(String).filter((perm: string) => ALLOWED_USER_PERMISSIONS.includes(perm))
+      : [];
     if (permissions.length === 0) {
       permissions = defaultPermissionsForRole(body.role || 'Cashier');
     }

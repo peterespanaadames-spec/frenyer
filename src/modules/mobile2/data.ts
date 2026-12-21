@@ -1816,6 +1816,316 @@ export async function deleteBankAccount(
   }
 }
 
+/* ------------------------- Perfil · Negocio ------------------------------- */
+
+export interface M2BusinessProfileInput {
+  businessName: string;
+  rif: string;
+  email: string;
+  address: string;
+  phone: string;
+  whatsapp: string;
+}
+
+/** Datos fiscales del negocio activo desde el servidor. */
+export async function loadBusinessProfileFromServer(): Promise<Result<M2BusinessProfileInput>> {
+  const result = await readJson('/api/business-profile');
+  if (!result.ok) return { ok: false, error: result.error };
+  const row = result.data || {};
+  return {
+    ok: true,
+    data: {
+      businessName: pick(row.businessName ?? row.name),
+      rif: pick(row.rif),
+      email: pick(row.email),
+      address: pick(row.address),
+      phone: pick(row.phone),
+      whatsapp: pick(row.whatsapp)
+    }
+  };
+}
+
+/**
+ * Guarda los 6 datos fiscales editables. El servidor valida RIF, correo,
+ * dirección y teléfonos antes de escribir en organizations.
+ */
+export async function saveBusinessProfileToServer(
+  input: M2BusinessProfileInput
+): Promise<Result<{ warnings: string[] }>> {
+  try {
+    const res = await authenticatedFetch('/api/business-profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo guardar el perfil del negocio.' };
+    }
+    return {
+      ok: true,
+      data: { warnings: Array.isArray(json.warnings) ? json.warnings.map(String) : [] }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar el perfil del negocio.' };
+  }
+}
+
+/* --------------------------- Perfil · Sedes ------------------------------- */
+
+export interface M2Branch {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+  phone: string;
+  status: 'Habilitada' | 'Deshabilitada';
+  isActive: boolean;
+}
+
+export interface M2BranchInput {
+  code: string;
+  name: string;
+  address: string;
+  phone: string;
+  status: 'Habilitada' | 'Deshabilitada';
+}
+
+function mapBranch(row: any): M2Branch {
+  const status = row?.status === 'Deshabilitada' ? 'Deshabilitada' : 'Habilitada';
+  return {
+    id: pick(row?.id),
+    code: pick(row?.code),
+    name: pick(row?.name, 'Sede'),
+    address: pick(row?.address),
+    phone: pick(row?.phone),
+    status,
+    isActive: row?.is_active === undefined ? status === 'Habilitada' : Boolean(row.is_active)
+  };
+}
+
+export async function loadBranches(): Promise<Result<M2Branch[]>> {
+  const result = await readJson('/api/branches');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return { ok: true, data: rows.map(mapBranch).filter((row) => row.id) };
+}
+
+async function saveBranchRequest(
+  url: string,
+  method: 'POST' | 'PATCH',
+  input: M2BranchInput
+): Promise<Result<M2Branch>> {
+  try {
+    const res = await authenticatedFetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, is_active: input.status === 'Habilitada' })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo guardar la sede.' };
+    }
+    return { ok: true, data: mapBranch(json.data || input) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar la sede.' };
+  }
+}
+
+export async function createBranch(input: M2BranchInput): Promise<Result<M2Branch>> {
+  return saveBranchRequest('/api/branches', 'POST', input);
+}
+
+export async function updateBranch(id: string, input: M2BranchInput): Promise<Result<M2Branch>> {
+  return saveBranchRequest(`/api/branches/${encodeURIComponent(id)}`, 'PATCH', input);
+}
+
+export async function deleteBranch(id: string): Promise<Result<null>> {
+  try {
+    const res = await authenticatedFetch(`/api/branches/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo eliminar la sede.' };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo eliminar la sede.' };
+  }
+}
+
+/* -------------------------- Perfil · Usuarios ----------------------------- */
+
+/** Roles internos del negocio: máximo uno de cada uno (3 en total). */
+export type M2UserRole = 'Gerente' | 'Administrador' | 'Cajero';
+
+export interface M2User {
+  id: string;
+  name: string;
+  email: string;
+  role: M2UserRole;
+  title: string;
+  active: boolean;
+  permissions: string[];
+}
+
+export interface M2UserInput {
+  name: string;
+  email: string;
+  password?: string;
+  role: M2UserRole;
+  title: string;
+  active: boolean;
+  permissions: string[];
+}
+
+export const M2_ROLE_LIMIT = 3;
+
+export const M2_USER_ROLES: Array<{ role: M2UserRole; description: string }> = [
+  { role: 'Gerente', description: 'Acceso total: datos fiscales, sedes, cuentas, usuarios y respaldos.' },
+  { role: 'Administrador', description: 'Operación diaria, inventario, reportes, caja y consulta de cuentas.' },
+  { role: 'Cajero', description: 'Ventas/POS, cobros, consulta de productos y turno de caja.' }
+];
+
+export const M2_PERMISSION_OPTIONS: Array<{ key: string; label: string; description: string }> = [
+  { key: 'ventas', label: 'Ventas / POS', description: 'Punto de venta, pedidos y cotizaciones' },
+  { key: 'inventario', label: 'Inventario', description: 'Catálogo, compras y movimientos' },
+  { key: 'finanzas', label: 'Finanzas / Bancos', description: 'Caja, cuentas, CxC, CxP y gastos' },
+  { key: 'reportes', label: 'Informes de gestión', description: 'Ganancia/pérdida y reportes' },
+  { key: 'usuarios', label: 'Usuarios y permisos', description: 'Altas de usuarios y parámetros' }
+];
+
+/** Permisos base sugeridos para cada rol (se ajustan con checkboxes). */
+export function defaultPermissionsForM2Role(role: M2UserRole): string[] {
+  if (role === 'Gerente') return ['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios'];
+  if (role === 'Administrador') return ['ventas', 'inventario', 'finanzas', 'reportes'];
+  return ['ventas'];
+}
+
+export function normalizeM2Role(role?: string | null): M2UserRole {
+  const value = (role || '').trim().toLowerCase();
+  if (['gerente', 'manager', 'propietario', 'owner'].includes(value)) return 'Gerente';
+  if (['administrador', 'admin', 'superadmin', 'root'].includes(value)) return 'Administrador';
+  return 'Cajero';
+}
+
+function mapUser(row: any): M2User {
+  return {
+    id: pick(row?.id),
+    name: pick(row?.name ?? row?.full_name, 'Usuario'),
+    email: pick(row?.email),
+    role: normalizeM2Role(row?.role),
+    title: pick(row?.title),
+    active: row?.active !== false,
+    permissions: Array.isArray(row?.permissions) ? row.permissions.map(String) : []
+  };
+}
+
+/** Usuarios internos del negocio (el cliente de la tienda no cuenta). */
+export async function loadUsers(): Promise<Result<M2User[]>> {
+  const result = await readJson('/api/users');
+  if (!result.ok) return { ok: false, error: result.error };
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return {
+    ok: true,
+    data: rows
+      .filter((row: any) => String(row?.role || '').trim().toLowerCase() !== 'cliente')
+      .map(mapUser)
+      .filter((row) => row.id)
+  };
+}
+
+export async function createUser(input: M2UserInput): Promise<Result<M2User>> {
+  try {
+    const res = await authenticatedFetch('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo registrar el usuario.' };
+    }
+    return { ok: true, data: mapUser(json.data || input) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo registrar el usuario.' };
+  }
+}
+
+export async function updateUser(id: string, input: M2UserInput): Promise<Result<M2User>> {
+  try {
+    const res = await authenticatedFetch(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { ok: false, error: json?.error || 'No se pudo actualizar el usuario.' };
+    }
+    return { ok: true, data: mapUser(json.data || { id, ...input }) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo actualizar el usuario.' };
+  }
+}
+
+/* --------------------------- Perfil · Respaldo ---------------------------- */
+
+export interface M2BackupResult {
+  fileName: string;
+  tableCount: number;
+  rowCount: number;
+  exportedAt: string;
+}
+
+/**
+ * Descarga el respaldo JSON del negocio con el sobre pedido por Móvil 2:
+ * exported_at, tenant_id, version y tables (más el resumen del servidor).
+ */
+export async function exportTenantBackup(): Promise<Result<M2BackupResult>> {
+  try {
+    const res = await authenticatedFetch('/api/backup?format=json');
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) {
+      return { ok: false, error: json?.error || 'No se pudo generar el respaldo.' };
+    }
+    const tables = json.data && typeof json.data === 'object' ? json.data : {};
+    const exportedAt = String(json.generado || new Date().toISOString());
+    const envelope = {
+      exported_at: exportedAt,
+      tenant_id: json.organizacion || null,
+      version: 'movil2-1.0',
+      tables,
+      resumen: Array.isArray(json.resumen) ? json.resumen : []
+    };
+    const rowCount = Object.values(tables).reduce<number>(
+      (sum, rows) => sum + (Array.isArray(rows) ? rows.length : 0),
+      0
+    );
+    const fileName = `frenyer-respaldo-${exportedAt.slice(0, 16).replace(/[:T]/g, '-')}.json`;
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      // Se libera después de que el navegador inicie la descarga.
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+    return {
+      ok: true,
+      data: { fileName, tableCount: Object.keys(tables).length, rowCount, exportedAt }
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo generar el respaldo.' };
+  }
+}
+
 /** Cambia la contraseña del usuario autenticado validando la contraseña actual. */
 export async function changePassword(
   currentPassword: string,

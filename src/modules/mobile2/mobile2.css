@@ -1564,6 +1564,306 @@
   color: #b91c1c;
 }
 
+/* Hub del perfil: cabecera del usuario y tarjetas con indicador */
+
+.m2-profilehub {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border: 2px solid var(--m2-line);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+}
+
+.m2-profilehub__avatar {
+  flex: 0 0 auto;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--m2-ink);
+  color: #ffffff;
+  font-family: var(--m2-font);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.m2-profilehub__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.m2-profilehub__name {
+  font-family: var(--m2-font);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--m2-ink);
+  overflow-wrap: anywhere;
+}
+
+.m2-profilehub__role {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--m2-ink);
+  overflow-wrap: anywhere;
+}
+
+.m2-profilehub__email {
+  font-size: 12px;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Acciones pequeñas dentro de tarjetas y filas */
+
+.m2-btn--sm {
+  min-height: 40px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+/* Cuentas bancarias con acciones explícitas */
+
+.m2-accountitem {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+}
+
+.m2-accountitem--inactive {
+  background: var(--m2-bg);
+}
+
+.m2-accountitem__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m2-accountitem__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.m2-accountitem__actions .m2-btn {
+  flex: 1 1 0;
+}
+
+/* Usuarios registrados */
+
+.m2-usercard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+}
+
+.m2-usercard__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.m2-usercard__role {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-family: var(--m2-font);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.m2-usercard__role--dark {
+  background: var(--m2-ink);
+  color: #ffffff;
+}
+
+.m2-usercard__role--yellow {
+  background: var(--m2-yellow);
+  color: var(--m2-ink);
+}
+
+.m2-usercard__role--green {
+  background: var(--m2-green);
+  color: var(--m2-ink);
+}
+
+.m2-usercard__name {
+  font-size: 16.5px;
+  font-weight: 800;
+  color: var(--m2-ink);
+  overflow-wrap: anywhere;
+}
+
+.m2-usercard__email {
+  font-size: 12.5px;
+  color: var(--m2-muted);
+  overflow-wrap: anywhere;
+}
+
+.m2-usercard--free {
+  border-style: dashed;
+  background: var(--m2-bg);
+}
+
+.m2-usercard__perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+
+.m2-permchip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--m2-soft);
+  border-radius: 999px;
+  background: var(--m2-bg);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--m2-ink);
+}
+
+/* Permisos con checkboxes */
+
+.m2-perms {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m2-perm {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius-sm);
+  background: var(--m2-card);
+  cursor: pointer;
+}
+
+.m2-perm.is-checked {
+  border-color: var(--m2-line);
+  background: var(--m2-yellow);
+}
+
+.m2-perm input {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  accent-color: var(--m2-ink);
+}
+
+.m2-perm__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.m2-perm__label {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--m2-ink);
+}
+
+.m2-perm__desc {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--m2-muted);
+}
+
+.m2-switchrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius-sm);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--m2-ink);
+}
+
+.m2-switchrow input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--m2-ink);
+}
+
+/* Respaldo */
+
+.m2-backup__list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--m2-ink);
+}
+
+.m2-backup__progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border: 2px solid var(--m2-soft);
+  border-radius: var(--m2-radius);
+  background: var(--m2-card);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--m2-ink);
+}
+
+.m2-backup__done {
+  align-items: center;
+  gap: 4px;
+  border-color: var(--m2-green);
+  background: #f0fdf4;
+  text-align: center;
+}
+
+.m2-backup__check {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--m2-green);
+  color: #14532d;
+  font-size: 24px;
+  font-weight: 900;
+}
+
 @media (max-width: 360px) {
   .m2-profile__card {
     padding: 8px 12px;
@@ -2863,6 +3163,35 @@ button.m2-stepper__value {
 
 .m2-hubcard--dark .m2-hubcard__icon {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.m2-hubcard--white {
+  background: var(--m2-card);
+}
+
+.m2-hubcard__sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  opacity: 0.75;
+}
+
+.m2-hubcard__meta {
+  align-self: flex-start;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.1);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.m2-hubcard--dark .m2-hubcard__meta,
+.m2-hubcard--red .m2-hubcard__meta {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 /* Resumen y tarjetas de cuentas bancarias registradas */
