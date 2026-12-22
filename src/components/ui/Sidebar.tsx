@@ -30,6 +30,7 @@ import {
   Store
 } from 'lucide-react';
 import { getBusinessProfile, BusinessProfile, refreshBusinessProfileFromServer, getStoreSlug } from '../../lib/businessProfile';
+import { canManageUsersRole } from '../../lib/auth/roles';
 
 interface SidebarItem {
   label: string;
@@ -51,7 +52,8 @@ interface SidebarProps {
 
 export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
   const location = useLocation();
-  const { userOrganizations, activeOrganizationId } = useAuth();
+  const { userOrganizations, activeOrganizationId, profile, role, session } = useAuth();
+  const canManageUsers = canManageUsersRole(profile?.role || role, session?.mode);
   const activeOrg = userOrganizations.find(o => o.isActive) || userOrganizations.find(o => o.id === activeOrganizationId) || userOrganizations[0];
   const slug = getStoreSlug(activeOrg?.slug);
 
@@ -305,7 +307,7 @@ export function Sidebar({ isMobileOpen = false, onNavigate }: SidebarProps) {
           </span>
         </NavLink>
 
-        {userPermissions.includes('usuarios') && (
+        {canManageUsers && (
           <NavLink
             to="/configuracion"
             onClick={onNavigate}

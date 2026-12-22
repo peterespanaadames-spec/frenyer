@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { refreshSupabaseStatus } from '../lib/supabase/client';
 import { clearOrgLocalCaches } from '../lib/supabase/db';
-import { defaultPermissionsForRole } from '../lib/auth/roles';
+import { canManageUsersRole, defaultPermissionsForRole } from '../lib/auth/roles';
 import { setSessionHandle, withSessionInit } from '../lib/supabase/api';
 import { resetStoredActivity } from '../lib/inactivity';
 
@@ -127,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resolveProfile = useCallback(async (
     currentUser: AuthUser | null,
     sessionRole?: string,
-    serverProfile?: { name?: string; permissions?: string[] }
+    serverProfile?: { name?: string; permissions?: string[]; mode?: string }
   ): Promise<UserProfile | null> => {
     if (!currentUser) return null;
 
@@ -144,8 +144,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ? serverProfile.permissions
       : [];
 
-    // Solo consultar /api/users si el servidor no envió permisos en la respuesta de sesión.
-    if (resolvedPermissions.length === 0) {
+    // Solo el Gerente puede consultar /api/users; el resto de roles no debe
+    // depender de ese listado para resolver su perfil.
+    if (resolvedPermissions.length === 0 && canManageUsersRole(resolvedRole, serverProfile?.mode)) {
       try {
         const res = await fetch('/api/users', withSessionInit());
         if (res.ok) {
@@ -220,7 +221,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const p = await resolveProfile(currentUser, data?.role, {
       name: serverName,
-      permissions: Array.isArray(data?.permissions) ? data.permissions : undefined
+      permissions: Array.isArray(data?.permissions) ? data.permissions : undefined,
+      mode: data?.mode
     });
     setProfile(p);
 

@@ -187,7 +187,7 @@ export function LoginPage() {
           cleanEmail,
           cleanPassword,
           fullName.trim(),
-          'cliente'
+          'gerente'
         );
         if (signUpError) {
           setError(signUpError.message || 'Error al crear la cuenta.');

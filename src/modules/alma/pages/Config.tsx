@@ -33,6 +33,7 @@ import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { useAuth } from '../../../context/AuthContext';
+import { canManageUsersRole } from '../../../lib/auth/roles';
 import { getActiveExchangeRate, setActiveExchangeRate, formatUSD, formatVES } from '../../../lib/currency';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { refreshSupabaseStatus } from '../../../lib/supabase/client';
@@ -135,7 +136,8 @@ export function ConfigPage() {
   const [activeTab, setActiveTab] = useState<'negocio' | 'almacen' | 'usuarios' | 'auditoria' | 'respaldo'>('negocio');
   const [isBackupLoading, setIsBackupLoading] = useState<'excel' | 'json' | null>(null);
   // Cierre de sesión en todos los dispositivos (revoca el registro de sesiones)
-  const { signOut, activeOrganizationId } = useAuth();
+  const { signOut, activeOrganizationId, profile, role, session } = useAuth();
+  const canManageUsers = canManageUsersRole(profile?.role || role, session?.mode);
   const [isClosingAllSessions, setIsClosingAllSessions] = useState(false);
   const [logoutAllMessage, setLogoutAllMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
@@ -1071,6 +1073,11 @@ export function ConfigPage() {
 
   // --- ASSOCIATED USERS & RBAC FUNCTIONS ---
   const fetchUsers = async () => {
+    if (!canManageUsers) {
+      setUsers([]);
+      setIsLoadingUsers(false);
+      return;
+    }
     setIsLoadingUsers(true);
     try {
       const res = await authenticatedFetch('/api/users');
@@ -1088,8 +1095,19 @@ export function ConfigPage() {
   };
 
   useEffect(() => {
+    if (!canManageUsers) {
+      setUsers([]);
+      setIsLoadingUsers(false);
+      return;
+    }
     fetchUsers();
-  }, []);
+  }, [canManageUsers]);
+
+  useEffect(() => {
+    if (!canManageUsers && activeTab === 'usuarios') {
+      setActiveTab('negocio');
+    }
+  }, [canManageUsers, activeTab]);
 
   const handleRoleChange = (role: 'Admin' | 'Manager' | 'Cashier' | 'Viewer') => {
     setNewUserRole(role);
@@ -1299,12 +1317,14 @@ export function ConfigPage() {
         >
           Almacén
         </button>
-        <button
-          onClick={() => setActiveTab('usuarios')}
-          className={`config-tab-btn ${activeTab === 'usuarios' ? 'active' : ''}`}
-        >
-          Usuarios asociados
-        </button>
+        {canManageUsers && (
+          <button
+            onClick={() => setActiveTab('usuarios')}
+            className={`config-tab-btn ${activeTab === 'usuarios' ? 'active' : ''}`}
+          >
+            Usuarios asociados
+          </button>
+        )}
         <button
           onClick={() => {
             setActiveTab('auditoria');
@@ -2794,8 +2814,8 @@ GRANT ALL ON TABLE public.branches TO anon;`}</pre>
         </div>
       )}
 
-      {/* Tab 2: Usuarios asociados (Image 4) */}
-      {activeTab === 'usuarios' && (
+      {/* Tab 2: Usuarios asociados (Image 4) — solo Gerente */}
+      {canManageUsers && activeTab === 'usuarios' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           
           {/* Action Toolbar */}
@@ -3147,10 +3167,9 @@ GRANT ALL ON TABLE public.branches TO anon;`}</pre>
                         onChange={(e) => handleRoleChange(e.target.value as any)}
                         style={{ fontWeight: 600 }}
                       >
-                        <option value="Admin">Admin (Control Total)</option>
-                        <option value="Manager">Manager (Gerente)</option>
-                        <option value="Cashier">Cashier (Cajero / POS)</option>
-                        <option value="Viewer">Viewer (Solo lectura)</option>
+                        <option value="Admin">Administrador</option>
+                        <option value="Manager">Gerente</option>
+                        <option value="Cashier">Cajero / POS</option>
                       </select>
                     </div>
 

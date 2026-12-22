@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase/client';
 import { setSessionHandle, withSessionInit } from '../../../lib/supabase/api';
-import { isInternalRole } from '../../../lib/auth/roles';
+import { canManageUsersRole, defaultPermissionsForRole, isInternalRole } from '../../../lib/auth/roles';
 import {
   getActiveExchangeRate,
   convertUSDtoVES,
@@ -168,7 +168,9 @@ async function fetchServerSession(): Promise<any | null> {
     if (!json?.data?.user) return null;
     return {
       ...json.data.user,
-      role: json.data.role || json.data.user?.user_metadata?.role
+      role: json.data.role || json.data.user?.user_metadata?.role,
+      permissions: Array.isArray(json.data.permissions) ? json.data.permissions : undefined,
+      sessionMode: json.data.mode
     };
   } catch {
     return null;
@@ -344,25 +346,38 @@ export function ShopPage() {
     if (!user || !user.email) return;
 
     try {
-      const res = await fetch('/api/users', withSessionInit());
+      const cleanEmail = user.email.trim().toLowerCase();
+      const metadataRole = String(user.role || user.user_metadata?.role || '').trim().toLowerCase();
+      const explicitCustomerRoles = ['cliente', 'customer', 'viewer', 'visitante'];
+      const isExplicitCustomer = explicitCustomerRoles.includes(metadataRole);
+      const isInternal = isInternalRole(metadataRole);
+
+      // Solo el Gerente puede listar /api/users. A un Administrador o Cajero
+      // el servidor le responde 403 y eso NO significa que sea cliente.
       let associatedUsers: any[] = [];
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          associatedUsers = json.data;
+      const shouldFetchUsers =
+        !isExplicitCustomer &&
+        (isInternal ? canManageUsersRole(metadataRole, user.sessionMode) : true);
+      if (shouldFetchUsers) {
+        try {
+          const res = await fetch('/api/users', withSessionInit());
+          if (res.ok) {
+            const json = await res.json();
+            if (json.success && Array.isArray(json.data)) {
+              associatedUsers = json.data;
+            }
+          }
+        } catch (usersErr) {
+          console.warn('No se pudo consultar /api/users:', usersErr);
         }
       }
 
-      const cleanEmail = user.email.trim().toLowerCase();
       const matched = associatedUsers.find(
         (u: any) => u.email && u.email.trim().toLowerCase() === cleanEmail
       );
 
-      const metadataRole = (user.user_metadata?.role || '').toLowerCase();
-
-      // Regla simple: es CLIENTE por defecto. Solo es usuario interno quien
-      // está registrado en la base de usuarios del ERP o trae un rol interno.
-      const isCustomer = !matched && !isInternalRole(metadataRole);
+      // Es cliente si trae rol explícito de comprador o no tiene rol interno.
+      const isCustomer = isExplicitCustomer || (!matched && !isInternal);
 
       if (!isCustomer) {
         // --- ES USUARIO ASOCIADO / ADMINISTRATIVO DEL ERP ---
@@ -378,10 +393,20 @@ export function ShopPage() {
           throw new Error('Este usuario asociado se encuentra inactivo en el sistema. Contacta al Administrador.');
         }
 
-        const effectiveRole = matched?.role || user.user_metadata?.role || 'Admin';
-        const effectiveName = matched?.name || user.user_metadata?.full_name || user.email.split('@')[0] || 'Administrador';
+        const effectiveRole = matched?.role || user.role || user.user_metadata?.role || 'Administrador';
+        const effectiveName =
+          matched?.name ||
+          user.name ||
+          user.user_metadata?.full_name ||
+          user.email.split('@')[0] ||
+          'Usuario';
         const names = effectiveName.trim().split(/\s+/);
         const initials = names.length >= 2 ? `${names[0][0]}${names[1][0]}`.toUpperCase() : names[0].slice(0, 2).toUpperCase();
+
+        const fallbackPermissions =
+          Array.isArray(user.permissions) && user.permissions.length > 0
+            ? user.permissions
+            : defaultPermissionsForRole(effectiveRole);
 
         const activeConfig = {
           id: matched?.id || user.id,
@@ -393,9 +418,7 @@ export function ShopPage() {
           initials,
           permissions: Array.isArray(matched?.permissions) && matched.permissions.length > 0
             ? matched.permissions
-            : (String(effectiveRole).toLowerCase().includes('admin') || cleanEmail === 'fotocopiasfyp@gmail.com'
-                ? ['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios']
-                : ['ventas', 'inventario', 'reportes']),
+            : fallbackPermissions,
           created_at: matched?.created_at || new Date().toISOString()
         };
 
@@ -5125,7 +5148,9 @@ export function ShopPage() {
                           email: authEmail.trim(),
                           password: authPassword,
                           fullName: authFullName.trim(),
-                          companyName: authCompany.trim()
+                          companyName: authCompany.trim(),
+                          // Registro público de la tienda: siempre cuenta de comprador.
+                          role: 'cliente'
                         })
                       })
                     );

@@ -658,6 +658,8 @@ const clienteReadableApi: Array<{ prefix: string; methods: string[] }> = [
 /** Rutas reservadas a la familia administrativa (Configuración y respaldos). */
 const adminOnlyPrefixes = new Set(['/api/users', '/api/backup']);
 const adminFamilyRoles = new Set(['admin', 'administrador', 'superadmin', 'propietario', 'gerente', 'director']);
+/** La gestión de usuarios es exclusiva del Gerente del negocio. */
+const gerenteOnlyPrefixes = new Set(['/api/users']);
 
 /** Correos de administración interna del sistema (acceso global legado). */
 const INTERNAL_ADMIN_EMAILS = ['sharkvenimport@gmail.com', 'fotocopiasfyp@gmail.com'];
@@ -682,6 +684,28 @@ function isAdminOnlyApiPath(originalPath: string): boolean {
     if (pathOnly === prefix || pathOnly.startsWith(`${prefix}/`) || pathOnly.startsWith(`${prefix}?`)) return true;
   }
   return false;
+}
+
+function isGerenteOnlyApiPath(originalPath: string): boolean {
+  const pathOnly = originalPath.split('?')[0] || originalPath;
+  for (const prefix of gerenteOnlyPrefixes) {
+    if (pathOnly === prefix || pathOnly.startsWith(`${prefix}/`) || pathOnly.startsWith(`${prefix}?`)) return true;
+  }
+  return false;
+}
+
+function canManageUsersSession(
+  local: { role?: string } | null | undefined,
+  remote: { role?: string } | null | undefined,
+  roleForAccess: string
+): boolean {
+  // La sesión local por clave de acceso es del operador del entorno de pruebas.
+  if (local) {
+    return ['admin', 'gerente', 'manager', 'propietario', 'owner'].includes(roleForAccess);
+  }
+  return ['gerente', 'manager', 'gerente general', 'propietario', 'owner'].includes(
+    String(remote?.role || roleForAccess || '').trim().toLowerCase()
+  );
 }
 
 /** Lee el token de sesion desde la cookie httpOnly, Authorization o el identificador opaco X-Frenyer-Session. */
@@ -763,6 +787,16 @@ async function resolveSessionUser(accessToken: string): Promise<{
     membershipRole = allMemberships[0].role;
   } else if (!membershipOrgId && userData.user?.id) {
     try {
+      const canonicalProfileRole = profileRow?.role ? toProfileRole(profileRow.role) : '';
+      const canonicalMetaRole = userData.user.user_metadata?.role
+        ? toProfileRole(userData.user.user_metadata.role)
+        : '';
+      const personalOrgRole = ['gerente', 'administrador', 'cajero', 'cliente'].includes(canonicalProfileRole)
+        ? canonicalProfileRole
+        : ['gerente', 'administrador', 'cajero', 'cliente'].includes(canonicalMetaRole)
+          ? canonicalMetaRole
+          : 'gerente';
+
       if (isInternalAdmin) {
         // Backfill legacy exclusivo para administradores internos del sistema.
         const { data: created } = await supabaseServer
@@ -770,7 +804,7 @@ async function resolveSessionUser(accessToken: string): Promise<{
           .insert({
             organization_id: '00000000-0000-0000-0000-000000000001',
             user_id: userData.user.id,
-            role: 'admin'
+            role: 'gerente'
           })
           .select('organization_id, role')
           .maybeSingle();
@@ -801,7 +835,7 @@ async function resolveSessionUser(accessToken: string): Promise<{
             .insert({
               organization_id: createdOrg.id,
               user_id: userData.user.id,
-              role: 'admin'
+              role: personalOrgRole
             })
             .select('organization_id, role')
             .maybeSingle();
@@ -826,26 +860,48 @@ async function resolveSessionUser(accessToken: string): Promise<{
   // 3. Consultar metadata del usuario en Auth
   const metadataRole = userData.user.user_metadata?.role;
 
-  // 4. Consultar lista local de persistencia
+  // 4. Consultar lista local de persistencia (acotada a la organización activa)
   const localUsers = loadPersistedUsers();
-  const localMatch = localUsers.find(u => u.email && u.email.toLowerCase() === email);
+  const localMatch = localUsers.find(
+    (u) =>
+      u.email &&
+      u.email.toLowerCase() === email &&
+      (!u.organization_id || String(u.organization_id) === String(membershipOrgId))
+  );
 
   if (profileRow?.active === false || localMatch?.active === false) {
     return null;
   }
 
   // Rol efectivo por organización (RBAC real): la membresía en la organización
-  // activa tiene prioridad sobre el rol global de profiles. Se mantiene
-  // profiles.role como rol global máximo por compatibilidad con código legacy.
+  // activa tiene prioridad sobre el rol global de profiles. Se normaliza el rol
+  // de membresía para que valores legacy ('admin') no rompan el RBAC canónico.
+  const canonicalProfileRole = profileRole ? toProfileRole(profileRole) : '';
+  const canonicalMetadataRole = metadataRole ? toProfileRole(metadataRole) : '';
+  const canonicalLocalRole = localMatch?.role ? toProfileRole(localMatch.role) : '';
+  const rawMembershipRole = String(membershipRole || '').trim().toLowerCase();
+  let canonicalMembershipRole = '';
+  if (rawMembershipRole) {
+    if (['gerente', 'administrador', 'cajero', 'cliente'].includes(rawMembershipRole)) {
+      canonicalMembershipRole = rawMembershipRole;
+    } else if (['admin', 'superadmin', 'root'].includes(rawMembershipRole)) {
+      // Membresías legacy creadas por triggers antiguos: si el perfil es
+      // gerente, prevalece Gerente; si no, era el antiguo Administrador.
+      canonicalMembershipRole = canonicalProfileRole === 'gerente' ? 'gerente' : 'administrador';
+    } else {
+      canonicalMembershipRole = toProfileRole(rawMembershipRole);
+    }
+  }
+
   let resolvedRole =
-    (membershipRole && membershipRole !== 'cliente' ? membershipRole : undefined) ||
-    (profileRole && profileRole !== 'cliente' ? profileRole : undefined) ||
-    (metadataRole && metadataRole !== 'cliente' ? metadataRole : undefined) ||
-    (localMatch?.role && localMatch.role !== 'cliente' ? localMatch.role : undefined) ||
-    membershipRole ||
-    profileRole ||
-    metadataRole ||
-    localMatch?.role;
+    (canonicalMembershipRole && canonicalMembershipRole !== 'cliente' ? canonicalMembershipRole : undefined) ||
+    (canonicalProfileRole && canonicalProfileRole !== 'cliente' ? canonicalProfileRole : undefined) ||
+    (canonicalMetadataRole && canonicalMetadataRole !== 'cliente' ? canonicalMetadataRole : undefined) ||
+    (canonicalLocalRole && canonicalLocalRole !== 'cliente' ? canonicalLocalRole : undefined) ||
+    canonicalMembershipRole ||
+    canonicalProfileRole ||
+    canonicalMetadataRole ||
+    canonicalLocalRole;
 
   if (isInternalAdmin) {
     resolvedRole = 'gerente';
@@ -924,6 +980,18 @@ async function authenticateSupabaseRequest(
     res.status(403).json({
       success: false,
       error: 'No tienes autorización para administrar esta sección.',
+      code: 'ROLE_FORBIDDEN'
+    });
+    return;
+  }
+
+  // Gestión de usuarios: exclusiva del Gerente (el Administrador y el Cajero
+  // no pueden listar ni crear usuarios del negocio).
+  if (isGerenteOnlyApiPath(originalPath) && !canManageUsersSession(session.local, session.remote, roleForAccess)) {
+    logAuthEvent('ACCESO_DENEGADO', getClientIp(req), `rol=${roleForAccess || 'desconocido'} ruta=${originalPath.split('?')[0]}`);
+    res.status(403).json({
+      success: false,
+      error: 'Solo el Gerente puede administrar los usuarios del negocio.',
       code: 'ROLE_FORBIDDEN'
     });
     return;
@@ -6632,37 +6700,6 @@ function mapProfileToUser(p: any): any {
   };
 }
 
-/**
- * Localiza un usuario asociado en la persistencia local o en Supabase.
- * Necesario porque el listado combina ambas fuentes y el alta local genera
- * identificadores propios.
- */
-async function resolveAssociatedUser(id: string, email?: string): Promise<any | null> {
-  const local = loadPersistedUsers();
-  const localMatch = local.find(
-    (u: any) =>
-      String(u.id) === String(id) ||
-      (email && u.email && String(u.email).toLowerCase() === String(email).toLowerCase())
-  );
-  if (localMatch) return localMatch;
-
-  try {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-    const query = isUuid
-      ? `profiles?id=eq.${encodeURIComponent(id)}&select=*`
-      : `profiles?email=eq.${encodeURIComponent(email || '')}&select=*`;
-
-    const result = await supabaseRestRequest(query);
-    if (!result.error && Array.isArray(result.data) && result.data.length > 0) {
-      return mapProfileToUser(result.data[0]);
-    }
-  } catch (err) {
-    console.warn('Aviso buscando usuario asociado en Supabase:', err);
-  }
-
-  return null;
-}
-
 function savePersistedUser(user: any) {
   try {
     const dir = path.dirname(USERS_FILE);
@@ -6670,7 +6707,16 @@ function savePersistedUser(user: any) {
       fs.mkdirSync(dir, { recursive: true });
     }
     const current = loadPersistedUsers();
-    const idx = current.findIndex((u: any) => String(u.id) === String(user.id) || (u.email && u.email.toLowerCase() === (user.email || '').toLowerCase()));
+    const userOrg = String(user.organization_id || '');
+    const idx = current.findIndex((u: any) => {
+      if (String(u.id) === String(user.id)) return true;
+      if (!u.email || !user.email) return false;
+      if (String(u.email).toLowerCase() !== String(user.email).toLowerCase()) return false;
+      const existingOrg = String(u.organization_id || '');
+      // Solo se actualiza por correo si pertenece a la misma organización:
+      // un usuario de otro inquilino nunca debe sobrescribirse.
+      return existingOrg !== '' && existingOrg === userOrg;
+    });
     if (idx >= 0) {
       current[idx] = { ...current[idx], ...user };
     } else {
@@ -6712,6 +6758,9 @@ function defaultPermissionsForRole(role: any): string[] {
   if (['contador', 'soporte'].includes(r)) {
     return ['finanzas', 'reportes'];
   }
+  if (['cliente', 'customer', 'viewer', 'visitante'].includes(r)) {
+    return [];
+  }
   // Interior desconocido: lista completa para no recortar el menú.
   return ['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios'];
 }
@@ -6751,10 +6800,62 @@ function mapPersistedUserRows(rows: any[]): any[] {
   });
 }
 
-function mergePersistedUsersWithSupabase(mappedRows: any[]): any[] {
-  const localList = loadPersistedUsers();
+const INTERNAL_BUSINESS_ROLES = new Set(['gerente', 'administrador', 'cajero']);
+const ROLE_DISPLAY_LABEL: Record<string, string> = {
+  gerente: 'Gerente',
+  administrador: 'Administrador',
+  cajero: 'Cajero'
+};
+
+function normalizeInternalUserRole(input: any): string | null {
+  const value = String(input ?? '').trim().toLowerCase();
+  if (!value) return 'cajero';
+  const allowed = [
+    'gerente',
+    'administrador',
+    'cajero',
+    'admin',
+    'manager',
+    'cashier',
+    'propietario',
+    'owner',
+    'superadmin',
+    'vendedor',
+    'gerente general',
+    'supervisor'
+  ];
+  if (!allowed.includes(value)) return null;
+  const canonical = toProfileRole(value);
+  return INTERNAL_BUSINESS_ROLES.has(canonical) ? canonical : null;
+}
+
+async function getOrganizationMemberRows(
+  orgId: string
+): Promise<Array<{ user_id: string; role?: string }>> {
+  try {
+    const { data, error } = await supabaseServer
+      .from('organization_members')
+      .select('user_id, role')
+      .eq('organization_id', orgId);
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .filter((m: any) => m?.user_id)
+      .map((m: any) => ({
+        user_id: String(m.user_id),
+        role: m.role ? String(m.role) : undefined
+      }));
+  } catch (err) {
+    console.warn('Aviso consultando organization_members:', err);
+    return [];
+  }
+}
+
+function mergeOrganizationUsersWithLocal(mappedRows: any[], orgId: string): any[] {
+  const localScoped = loadPersistedUsers().filter(
+    (u: any) => String(u.organization_id || '') === String(orgId)
+  );
   const combined = mappedRows.map((su: any) => {
-    const lu = localList.find(
+    const lu = localScoped.find(
       (l: any) =>
         String(l.id) === String(su.id) ||
         (l.email && su.email && String(l.email).toLowerCase() === String(su.email).toLowerCase())
@@ -6763,21 +6864,162 @@ function mergePersistedUsersWithSupabase(mappedRows: any[]): any[] {
     const mergedPermissions = Array.isArray(lu.permissions) && lu.permissions.length > 0 ? lu.permissions : su.permissions;
     return {
       ...su,
-      name: lu.name || su.name,
-      role: lu.role || su.role,
-      title: lu.title !== undefined ? lu.title : su.title,
-      active: lu.active !== undefined ? lu.active : su.active,
-      permissions: resolveEffectivePermissions(lu.role || su.role, mergedPermissions)
+      name: su.name || lu.name,
+      title: lu.title !== undefined && lu.title !== '' ? lu.title : su.title,
+      active: su.active !== undefined ? su.active : lu.active,
+      permissions: resolveEffectivePermissions(su.role || lu.role, mergedPermissions)
     };
   });
 
-  localList.forEach((lu: any) => {
-    if (!combined.some(cu => String(cu.id) === String(lu.id) || (cu.email && lu.email && String(cu.email).toLowerCase() === String(lu.email).toLowerCase()))) {
+  localScoped.forEach((lu: any) => {
+    if (
+      !combined.some(
+        (cu) =>
+          String(cu.id) === String(lu.id) ||
+          (cu.email && lu.email && String(cu.email).toLowerCase() === String(lu.email).toLowerCase())
+      )
+    ) {
       combined.push(lu);
     }
   });
 
   return combined;
+}
+
+/**
+ * Lista los usuarios de una organización específica. La fuente principal es
+ * organization_members + profiles (service role, siempre acotado al tenant);
+ * los archivos locales solo se usan si pertenecen a la misma organización.
+ */
+async function listOrganizationUsers(orgId: string): Promise<any[]> {
+  const memberships = await getOrganizationMemberRows(orgId);
+  const memberIds = memberships.map((m) => m.user_id).filter(Boolean);
+
+  if (memberIds.length > 0) {
+    const filter = `profiles?select=*&id=in.(${memberIds
+      .map((id) => encodeURIComponent(id))
+      .join(',')})&order=created_at.desc`;
+
+    let profiles: any[] | null = null;
+    try {
+      const backup = await supabaseServiceRestRequest(filter);
+      if (!backup.error && Array.isArray(backup.data)) {
+        profiles = backup.data;
+      }
+    } catch (svcErr) {
+      console.warn('Aviso consultando perfiles con service role:', svcErr);
+    }
+    if (!profiles) {
+      try {
+        const result = await supabaseRestRequest(filter);
+        if (!result.error && Array.isArray(result.data)) {
+          profiles = result.data;
+        }
+      } catch (sbErr) {
+        console.warn('Aviso consultando perfiles en Supabase:', sbErr);
+      }
+    }
+
+    if (profiles) {
+      const mapped = mapPersistedUserRows(profiles).map((row: any) => {
+        const membership = memberships.find((m) => m.user_id === String(row.id));
+        if (membership?.role) {
+          const rawMembership = String(membership.role).trim().toLowerCase();
+          const profileCanonical = toProfileRole(row.role);
+          let membershipCanonical = toProfileRole(rawMembership);
+          if (['admin', 'superadmin', 'root'].includes(rawMembership)) {
+            membershipCanonical = profileCanonical === 'gerente' ? 'gerente' : 'administrador';
+          }
+          // Un membership legacy en 'cliente' no debe ocultar a un perfil
+          // interno real (altas antiguas guardaban cliente por error).
+          if (membershipCanonical !== 'cliente' || !INTERNAL_BUSINESS_ROLES.has(profileCanonical)) {
+            row.role = membershipCanonical;
+          } else {
+            row.role = profileCanonical;
+          }
+        }
+        return row;
+      });
+      return mergeOrganizationUsersWithLocal(mapped, orgId);
+    }
+  }
+
+  // Respaldo local estrictamente acotado al inquilino actual.
+  return loadPersistedUsers().filter(
+    (u: any) => String(u.organization_id || '') === String(orgId)
+  );
+}
+
+async function isUserInOrganization(orgId: string, id?: string, email?: string): Promise<boolean> {
+  if (!orgId || (!id && !email)) return false;
+  const cleanId = String(id || '');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  const localMatch = loadPersistedUsers().find(
+    (u: any) =>
+      String(u.organization_id || '') === String(orgId) &&
+      ((cleanId && String(u.id) === cleanId) ||
+        (cleanEmail && String(u.email || '').toLowerCase() === cleanEmail))
+  );
+  if (localMatch) return true;
+
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+  if (isUuid) {
+    try {
+      const { data, error } = await supabaseServer
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', orgId)
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (!error && data) return true;
+    } catch (err) {
+      console.warn('Aviso validando membresía de usuario:', err);
+    }
+  }
+
+  if (cleanEmail) {
+    try {
+      const prof = await supabaseServiceRestRequest(
+        `profiles?select=id&email=eq.${encodeURIComponent(cleanEmail)}&limit=1`
+      );
+      const uid = !prof.error && Array.isArray(prof.data) ? prof.data[0]?.id : null;
+      if (uid) {
+        const { data, error } = await supabaseServer
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', orgId)
+          .eq('user_id', String(uid))
+          .maybeSingle();
+        if (!error && data) return true;
+      }
+    } catch (err) {
+      console.warn('Aviso validando membresía por correo:', err);
+    }
+  }
+
+  return false;
+}
+
+async function findAuthUserByEmail(email: string): Promise<any | null> {
+  const adminClient = getSupabaseAdminClient();
+  if (!adminClient) return null;
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  try {
+    for (let page = 1; page <= 10; page++) {
+      const { data, error } = await adminClient.auth.admin.listUsers({ page, perPage: 1000 });
+      if (error) return null;
+      const users = data?.users || [];
+      const found = users.find(
+        (u: any) => String(u.email || '').trim().toLowerCase() === cleanEmail
+      );
+      if (found) return found;
+      if (users.length < 1000) break;
+    }
+  } catch (err) {
+    console.warn('Aviso buscando usuario existente en Auth:', err);
+  }
+  return null;
 }
 
 app.get('/api/users', async (req, res: AuthenticatedResponse) => {
@@ -6787,52 +7029,8 @@ app.get('/api/users', async (req, res: AuthenticatedResponse) => {
       return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
     }
 
-    // 1. Obtener los user_id de los miembros de esta organización.
-    let memberIds: string[] = [];
-    try {
-      const { data: members, error: membersError } = await supabaseServer
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', orgId);
-      if (!membersError && Array.isArray(members)) {
-        memberIds = members.map((m: any) => m.user_id).filter(Boolean);
-      }
-    } catch (memErr) {
-      console.warn('Aviso consultando organization_members:', memErr);
-    }
-
-    // 2. Consultar perfiles solo de los miembros de esta org.
-    if (memberIds.length > 0) {
-      try {
-        const result = await authenticatedSupabaseRestRequest(
-          res,
-          `profiles?select=*&id=in.(${memberIds.map((id) => encodeURIComponent(id)).join(',')})&order=created_at.desc`
-        );
-        if (!result.error && Array.isArray(result.data) && result.data.length > 0) {
-          return res.json({ success: true, data: mergePersistedUsersWithSupabase(mapPersistedUserRows(result.data)) });
-        }
-      } catch (sbErr) {
-        console.warn('Aviso consultando usuarios en Supabase (autenticado):', sbErr);
-      }
-    }
-
-    // 3. Respaldo con service role, filtrado por membresía.
-    if (memberIds.length > 0) {
-      try {
-        const backup = await supabaseServiceRestRequest(
-          `profiles?select=*&id=in.(${memberIds.map((id) => encodeURIComponent(id)).join(',')})&order=created_at.desc`
-        );
-        if (!backup.error && Array.isArray(backup.data) && backup.data.length > 0) {
-          return res.json({ success: true, data: mergePersistedUsersWithSupabase(mapPersistedUserRows(backup.data)) });
-        }
-      } catch (svcErr) {
-        console.warn('Aviso consultando usuarios con service role:', svcErr);
-      }
-    }
-
-    // 4. Respaldo local filtrado por org.
-    const localFiltered = loadPersistedUsers().filter((u: any) => !u.organization_id || u.organization_id === orgId);
-    return res.json({ success: true, data: localFiltered });
+    const users = await listOrganizationUsers(orgId);
+    return res.json({ success: true, data: users });
   } catch (err: any) {
     return res.status(200).json({ success: false, error: err?.message, data: [] });
   }
@@ -6840,46 +7038,56 @@ app.get('/api/users', async (req, res: AuthenticatedResponse) => {
 
 app.post('/api/users', async (req, res: AuthenticatedResponse) => {
   try {
-    const orgId = res.locals.supabaseContext!.organizationId;
+    const orgId = res.locals.supabaseContext?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
     const body = req.body || {};
-    
-    if (!body.name || !body.email) {
+    const cleanName = typeof body.name === 'string' ? body.name.trim() : '';
+    const cleanEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!cleanName || !cleanEmail) {
       return res.status(400).json({ success: false, error: 'El nombre y correo electrónico son obligatorios.' });
     }
-
-    const cleanEmail = String(body.email).trim().toLowerCase();
-    const cleanName = body.name.trim();
-    const names = cleanName.split(/\s+/);
-    const initials = names.length >= 2 ? `${names[0][0]}${names[1][0]}`.toUpperCase() : names[0].slice(0, 2).toUpperCase();
-
-    // Límite del negocio: un Gerente, un Administrador y un Cajero (3 en total).
-    const INTERNAL_USER_ROLES = new Set(['gerente', 'administrador', 'cajero']);
-    const countInternal = (rows: any[]) =>
-      rows.filter((row) => INTERNAL_USER_ROLES.has(toProfileRole(row?.role))).length;
-    let internalCount = countInternal(
-      loadPersistedUsers().filter((u: any) => !u.organization_id || u.organization_id === orgId)
-    );
-    try {
-      const { data: members } = await supabaseServer
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', orgId);
-      const memberIds = (members || []).map((m: any) => m.user_id).filter(Boolean);
-      if (memberIds.length > 0) {
-        const profiles = await supabaseServiceRestRequest(
-          `profiles?select=id,role&id=in.(${memberIds.map((id: string) => encodeURIComponent(id)).join(',')})`
-        );
-        if (!profiles.error) {
-          internalCount = Math.max(internalCount, countInternal(profiles.data || []));
-        }
-      }
-    } catch (countErr) {
-      console.warn('Aviso contando usuarios del negocio:', countErr);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'El correo electrónico no es válido.' });
     }
-    if (internalCount >= 3) {
+
+    const canonicalRole = normalizeInternalUserRole(body.role);
+    if (!canonicalRole) {
+      return res.status(400).json({
+        success: false,
+        error: 'Rol no válido. Usa Gerente, Administrador o Cajero.'
+      });
+    }
+
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'La contraseña inicial es obligatoria y debe tener al menos 6 caracteres.'
+      });
+    }
+
+    // Reglas del negocio: máximo 3 usuarios internos y un solo usuario por rol,
+    // contando únicamente los usuarios de la organización activa.
+    const orgUsers = await listOrganizationUsers(orgId);
+    const internalUsers = orgUsers.filter((u: any) =>
+      INTERNAL_BUSINESS_ROLES.has(toProfileRole(u?.role))
+    );
+    if (internalUsers.length >= 3) {
       return res.status(409).json({
         success: false,
         error: 'Límite alcanzado: este negocio ya tiene 3 usuarios (Gerente, Administrador y Cajero).'
+      });
+    }
+    if (
+      internalUsers.some(
+        (u: any) => toProfileRole(u?.role) === canonicalRole && String(u?.id) !== String(body.id || '')
+      )
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: `Ya existe un usuario con el rol ${ROLE_DISPLAY_LABEL[canonicalRole]} en este negocio.`
       });
     }
 
@@ -6889,119 +7097,177 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
       ? body.permissions.map(String).filter((perm: string) => ALLOWED_USER_PERMISSIONS.includes(perm))
       : [];
     if (permissions.length === 0) {
-      permissions = defaultPermissionsForRole(body.role || 'Cashier');
+      permissions = defaultPermissionsForRole(canonicalRole);
     }
 
+    // 1. Crear la cuenta de acceso en Supabase Auth. Nunca se simula el alta:
+    //    si Auth falla, se devuelve error y no se guarda un usuario fantasma.
+    const adminClient = getSupabaseAdminClient();
     let authUserId = '';
-    const password = body.password ? String(body.password) : (crypto.randomBytes(8).toString('hex') + 'A1!');
+    let createdAuthUserId: string | null = null;
+    let reusedOrphan = false;
 
-    // 1. Intentar crear en Supabase Auth (admin createUser primero, luego signUp)
-    try {
-      const adminClient = getSupabaseAdminClient();
-      if (adminClient) {
-        const { data: adminData, error: adminError } = await adminClient.auth.admin.createUser({
-          email: cleanEmail,
-          password: password,
-          user_metadata: { full_name: cleanName, role: toProfileRole(body.role) },
-          email_confirm: true
-        });
-        if (!adminError && adminData?.user?.id) {
-          authUserId = adminData.user.id;
-        }
-      }
-    } catch (adminErr) {
-      console.warn('Aviso creando usuario con admin client:', adminErr);
-    }
-
-    if (!authUserId) {
-      try {
-        const signUpResult = await supabaseServer.auth.signUp({
-          email: cleanEmail,
-          password: password,
-          options: {
-            data: { full_name: cleanName, role: toProfileRole(body.role) }
-          }
-        });
-        if (signUpResult?.data?.user?.id) {
-          authUserId = signUpResult.data.user.id;
-        }
-      } catch (authErr) {
-        console.warn('Aviso registrando usuario en Auth (signUp):', authErr);
-      }
-    }
-
-    if (!authUserId) {
-      try {
-        const existingProf = await supabaseRestRequest(`profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id&limit=1`);
-        if (!existingProf.error && Array.isArray(existingProf.data) && existingProf.data.length > 0) {
-          authUserId = existingProf.data[0].id;
-        }
-      } catch (err) {
-        console.warn('Aviso buscando perfil existente por correo:', err);
-      }
-    }
-
-    const userId = body.id || authUserId || crypto.randomUUID();
-
-    const newUser: Record<string, any> = {
-      id: userId,
-      name: cleanName,
-      email: cleanEmail,
-      role: body.role || 'Cashier',
-      title: body.title ? body.title.trim() : (body.role || 'Asociado'),
-      active: body.active !== undefined ? Boolean(body.active) : true,
-      initials: initials,
-      permissions: permissions,
-      created_at: new Date().toISOString()
-    };
-
-    // 2. Guardar en persistencia local resiliente
-    savePersistedUser(newUser);
-
-    // 3. Sincronizar el perfil en Supabase (tabla profiles)
-    try {
-      const profilePayload = {
-        id: userId,
+    if (adminClient) {
+      const { data: adminData, error: adminError } = await adminClient.auth.admin.createUser({
         email: cleanEmail,
-        full_name: cleanName,
-        role: toProfileRole(newUser.role)
-      };
+        password,
+        user_metadata: { full_name: cleanName, role: canonicalRole },
+        email_confirm: true
+      });
+      if (!adminError && adminData?.user?.id) {
+        authUserId = adminData.user.id;
+        createdAuthUserId = authUserId;
+      } else {
+        const existingAuth = await findAuthUserByEmail(cleanEmail);
+        if (existingAuth?.id) {
+          const { data: memberships, error: memQueryError } = await supabaseServer
+            .from('organization_members')
+            .select('organization_id')
+            .eq('user_id', existingAuth.id);
+          if (memQueryError) {
+            console.warn('Aviso consultando membresías del usuario existente:', memQueryError);
+          }
+          if (Array.isArray(memberships) && memberships.length > 0) {
+            return res.status(409).json({
+              success: false,
+              error: 'Ese correo ya pertenece a una cuenta registrada. Usa otro correo.'
+            });
+          }
+          // Cuenta huérfana en Auth (sin organización): se reutiliza actualizando
+          // su contraseña y confirmación, solo tras validar que no tiene membresías.
+          const { error: updateAuthError } = await adminClient.auth.admin.updateUserById(
+            existingAuth.id,
+            {
+              password,
+              email_confirm: true,
+              user_metadata: { full_name: cleanName, role: canonicalRole }
+            }
+          );
+          if (updateAuthError) {
+            return res.status(500).json({
+              success: false,
+              error: `No se pudo habilitar la cuenta de acceso: ${updateAuthError.message}`
+            });
+          }
+          authUserId = existingAuth.id;
+          reusedOrphan = true;
+        } else {
+          return res.status(500).json({
+            success: false,
+            error: `No se pudo crear la cuenta de acceso: ${adminError?.message || 'error desconocido en Auth'}`
+          });
+        }
+      }
+    } else {
+      // Sin cliente admin: solo se acepta un alta real de Supabase Auth.
+      const signUpResult = await supabaseServer.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: { data: { full_name: cleanName, role: canonicalRole } }
+      });
+      if (signUpResult?.data?.user?.id) {
+        authUserId = signUpResult.data.user.id;
+        createdAuthUserId = authUserId;
+      }
+    }
 
-      const profileRes = await supabaseRestRequest('profiles', {
+    if (!authUserId) {
+      return res.status(500).json({
+        success: false,
+        error: 'No se pudo crear la cuenta de acceso del usuario en Supabase Auth.'
+      });
+    }
+
+    // 2. Vincular el usuario a la organización actual con el rol canónico.
+    const { error: membershipError } = await supabaseServer
+      .from('organization_members')
+      .upsert(
+        { organization_id: orgId, user_id: authUserId, role: canonicalRole },
+        { onConflict: 'organization_id,user_id' }
+      );
+    if (membershipError) {
+      if (createdAuthUserId && adminClient) {
+        try {
+          await adminClient.auth.admin.deleteUser(createdAuthUserId);
+        } catch (cleanupErr) {
+          console.warn('Aviso limpiando usuario Auth tras fallo de membresía:', cleanupErr);
+        }
+      }
+      console.warn('Error asignando membresía de organización:', membershipError);
+      return res.status(500).json({
+        success: false,
+        error: `No se pudo asignar el usuario al negocio: ${membershipError.message || 'error de base de datos'}`
+      });
+    }
+
+    // 3. Sincronizar el perfil en Supabase (tabla profiles) con el rol canónico.
+    const title = body.title ? String(body.title).trim() : ROLE_DISPLAY_LABEL[canonicalRole];
+    const profilePayload = {
+      id: authUserId,
+      email: cleanEmail,
+      full_name: cleanName,
+      role: canonicalRole,
+      title,
+      active: body.active !== undefined ? Boolean(body.active) : true,
+      permissions
+    };
+    let profileSynced = false;
+    try {
+      const profileRes = await supabaseServiceRestRequest('profiles', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates' },
         body: profilePayload
       });
-
-      if (profileRes.error) {
-        await supabaseRestRequest(`profiles?id=eq.${encodeURIComponent(userId)}`, {
-          method: 'PATCH',
-          headers: { Prefer: 'return=representation' },
-          body: {
-            full_name: cleanName,
-            email: cleanEmail,
-            role: toProfileRole(newUser.role)
+      if (!profileRes.error) {
+        profileSynced = true;
+      } else {
+        const patchRes = await supabaseServiceRestRequest(
+          `profiles?id=eq.${encodeURIComponent(authUserId)}`,
+          {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: profilePayload
           }
-        });
+        );
+        if (!patchRes.error && Array.isArray(patchRes.data) && patchRes.data.length > 0) {
+          profileSynced = true;
+        }
       }
     } catch (sbErr) {
       console.warn('Aviso sincronizando usuario con Supabase profiles:', sbErr);
     }
 
-    // Asignar el nuevo usuario a la organización del administrador que lo crea.
-    if (authUserId) {
-      try {
-        await supabaseServer.from('organization_members').upsert({
-          organization_id: orgId,
-          user_id: authUserId,
-          role: toProfileRole(newUser.role) === 'gerente' ? 'admin' : 'cliente'
-        }, { onConflict: 'organization_id,user_id' });
-      } catch (memErr) {
-        console.warn('Aviso asignando membresía de organización:', memErr);
-      }
+    const names = cleanName.split(/\s+/).filter(Boolean);
+    const initials = names.length >= 2
+      ? `${names[0][0]}${names[1][0]}`.toUpperCase()
+      : (names[0] || 'US').slice(0, 2).toUpperCase();
+
+    const newUser: Record<string, any> = {
+      id: authUserId,
+      name: cleanName,
+      email: cleanEmail,
+      role: canonicalRole,
+      title,
+      active: body.active !== undefined ? Boolean(body.active) : true,
+      initials,
+      permissions,
+      organization_id: orgId,
+      created_at: new Date().toISOString()
+    };
+
+    // 4. Guardar copia local acotada a la organización actual.
+    savePersistedUser(newUser);
+
+    if (!profileSynced) {
+      console.warn('Perfil no sincronizado en Supabase para el usuario:', authUserId);
     }
 
-    return res.json({ success: true, data: newUser, message: 'Usuario registrado exitosamente.' });
+    return res.json({
+      success: true,
+      data: newUser,
+      reusedExistingAuth: reusedOrphan,
+      message: 'Usuario registrado exitosamente.'
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'Error al crear usuario' });
   }
@@ -7009,70 +7275,187 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
 
 app.patch('/api/users/:id', async (req, res: AuthenticatedResponse) => {
   try {
+    const ctx = res.locals.supabaseContext;
+    const orgId = ctx?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
     const { id } = req.params;
     const updates = req.body || {};
 
-    // El usuario puede vivir solo en el archivo local o solo en Supabase.
-    const existing = (await resolveAssociatedUser(id, updates.email)) || {
-      id,
-      name: updates.name || 'Usuario',
-      email: updates.email || '',
-      role: updates.role || 'Cashier',
-      title: updates.title || '',
-      active: true,
-      permissions: updates.permissions || ['ventas']
-    };
+    // El usuario debe pertenecer a la organización activa del Gerente.
+    const orgUsers = await listOrganizationUsers(orgId);
+    const existing = orgUsers.find((u: any) => String(u.id) === String(id));
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Usuario no encontrado en este negocio.' });
+    }
+
+    const currentRole = toProfileRole(existing.role);
+    let nextRole = currentRole;
+    if (updates.role !== undefined && updates.role !== null && String(updates.role).trim() !== '') {
+      const normalized = normalizeInternalUserRole(updates.role);
+      if (!normalized) {
+        return res.status(400).json({
+          success: false,
+          error: 'Rol no válido. Usa Gerente, Administrador o Cajero.'
+        });
+      }
+      nextRole = normalized;
+    }
+
+    // El rol Gerente es protegido: no se degrada ni se desactiva.
+    if (currentRole === 'gerente' && nextRole !== 'gerente') {
+      return res.status(409).json({ success: false, error: 'El rol Gerente no puede cambiarse a otro rol.' });
+    }
+    if (nextRole !== currentRole) {
+      const roleTaken = orgUsers.some(
+        (u: any) => String(u.id) !== String(id) && toProfileRole(u.role) === nextRole
+      );
+      if (roleTaken) {
+        return res.status(409).json({
+          success: false,
+          error: `Ya existe un usuario con el rol ${ROLE_DISPLAY_LABEL[nextRole]} en este negocio.`
+        });
+      }
+    }
+
+    const nextActive = updates.active !== undefined ? Boolean(updates.active) : existing.active !== false;
+    if (currentRole === 'gerente' && !nextActive) {
+      return res.status(409).json({ success: false, error: 'El usuario Gerente no puede desactivarse.' });
+    }
+    const isSelf =
+      String(id) === String(ctx?.userId || '') ||
+      (existing.email &&
+        ctx?.userEmail &&
+        String(existing.email).toLowerCase() === String(ctx.userEmail).toLowerCase());
+    if (isSelf && currentRole === 'gerente' && (nextRole !== 'gerente' || !nextActive)) {
+      return res.status(409).json({
+        success: false,
+        error: 'Tu propio usuario Gerente no puede desactivarse ni degradarse.'
+      });
+    }
+
+    const password = typeof updates.password === 'string' ? updates.password : '';
+    if (updates.password !== undefined && password !== '' && password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'La nueva contraseña debe tener al menos 6 caracteres.'
+      });
+    }
 
     const displayName = updates.name ? String(updates.name).trim() : (existing.name || '');
     const names = displayName.split(/\s+/).filter(Boolean);
     const initials = names.length >= 2
       ? `${names[0][0]}${names[1][0]}`.toUpperCase()
       : (names[0] || 'US').slice(0, 2).toUpperCase();
+    const nextEmail = updates.email ? String(updates.email).trim().toLowerCase() : (existing.email || '');
+    const nextTitle = updates.title !== undefined ? updates.title : (existing.title || ROLE_DISPLAY_LABEL[nextRole]);
+    const nextPermissions = Array.isArray(updates.permissions)
+      ? updates.permissions.map(String)
+      : (existing.permissions || defaultPermissionsForRole(nextRole));
 
     const updatedUser = {
       ...existing,
       id: existing.id || id,
       name: displayName,
-      email: updates.email ? String(updates.email).trim().toLowerCase() : (existing.email || ''),
-      role: updates.role || existing.role || 'Cashier',
-      title: updates.title !== undefined ? updates.title : (existing.title || ''),
-      active: updates.active !== undefined ? Boolean(updates.active) : existing.active !== false,
-      permissions: Array.isArray(updates.permissions) ? updates.permissions : (existing.permissions || ['ventas']),
-      initials: initials,
+      email: nextEmail,
+      role: nextRole,
+      title: nextTitle,
+      active: nextActive,
+      permissions: resolveEffectivePermissions(nextRole, nextPermissions),
+      initials,
+      organization_id: orgId,
       updated_at: new Date().toISOString()
     };
 
-    // 1. Perfil operativo (incluye cargo, estado y permisos) en la persistencia local
-    savePersistedUser(updatedUser);
-
-    // 2. Sincronizar con Supabase profiles (solo las columnas que existen)
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(updatedUser.id));
     if (isUuid) {
+      // 1. Contraseña y metadata en Supabase Auth (primero, para no dejar
+      //    cambios a medias si falla la actualización de la contraseña).
+      if (password || nextRole !== currentRole) {
+        const adminClient = getSupabaseAdminClient();
+        if (!adminClient) {
+          if (password) {
+            return res.status(500).json({
+              success: false,
+              error: 'No se pudo actualizar la contraseña: falta configuración de administración de Auth.'
+            });
+          }
+        } else {
+          const authUpdate: Record<string, any> = {
+            user_metadata: { role: nextRole, full_name: displayName }
+          };
+          if (password) authUpdate.password = password;
+          const { error: authUpdateError } = await adminClient.auth.admin.updateUserById(
+            String(updatedUser.id),
+            authUpdate
+          );
+          if (authUpdateError) {
+            if (password) {
+              return res.status(500).json({
+                success: false,
+                error: `No se pudo actualizar la contraseña: ${authUpdateError.message}`
+              });
+            }
+            console.warn('Aviso actualizando metadata de Auth:', authUpdateError);
+          }
+        }
+      }
+
+      // 2. Sincronizar membresía con el rol canónico.
+      const { error: membershipError } = await supabaseServer
+        .from('organization_members')
+        .update({ role: nextRole })
+        .eq('organization_id', orgId)
+        .eq('user_id', updatedUser.id);
+      if (membershipError) {
+        console.warn('Error actualizando membresía de usuario:', membershipError);
+        return res.status(500).json({
+          success: false,
+          error: `No se pudo actualizar el rol del usuario: ${membershipError.message || 'error de base de datos'}`
+        });
+      }
+
+      // 3. Sincronizar profiles (incluye estado); si no existe todavía, se crea.
       const sbPayload: Record<string, any> = {
         id: updatedUser.id,
         full_name: updatedUser.name,
         email: updatedUser.email,
-        role: toProfileRole(updatedUser.role)
+        role: nextRole,
+        title: nextTitle,
+        active: nextActive,
+        permissions: updatedUser.permissions
       };
-
-      const updateResult = await supabaseRestRequest(
-        `profiles?id=eq.${encodeURIComponent(String(updatedUser.id))}`,
-        {
-          method: 'PATCH',
-          headers: { Prefer: 'return=representation' },
-          body: sbPayload
+      try {
+        const updateResult = await supabaseServiceRestRequest(
+          `profiles?id=eq.${encodeURIComponent(String(updatedUser.id))}`,
+          {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: sbPayload
+          }
+        );
+        const updatedRows =
+          !updateResult.error && Array.isArray(updateResult.data) ? updateResult.data.length : 0;
+        if (!updateResult.error && updatedRows === 0) {
+          const insertResult = await supabaseServiceRestRequest('profiles', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates' },
+            body: sbPayload
+          });
+          if (insertResult.error) {
+            console.warn('Aviso creando perfil en Supabase:', insertResult.error);
+          }
+        } else if (updateResult.error) {
+          console.warn('Aviso actualizando perfil en Supabase:', updateResult.error);
         }
-      );
-
-      // Si el perfil no existe todavia en Supabase, se crea con la misma clave.
-      if (updateResult.error) {
-        await supabaseRestRequest('profiles', {
-          method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates' },
-          body: sbPayload
-        });
+      } catch (sbErr) {
+        console.warn('Aviso sincronizando perfil en Supabase:', sbErr);
       }
     }
+
+    // 4. Perfil operativo en la persistencia local, acotado a la organización.
+    savePersistedUser(updatedUser);
 
     return res.json({ success: true, data: updatedUser });
   } catch (err: any) {
@@ -7082,17 +7465,62 @@ app.patch('/api/users/:id', async (req, res: AuthenticatedResponse) => {
 
 app.post('/api/users/:id/toggle-status', async (req, res: AuthenticatedResponse) => {
   try {
+    const ctx = res.locals.supabaseContext;
+    const orgId = ctx?.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, error: 'Sin organización asignada.' });
+    }
     const { id } = req.params;
-    const existing = await resolveAssociatedUser(id);
+    const orgUsers = await listOrganizationUsers(orgId);
+    const existing = orgUsers.find((u: any) => String(u.id) === String(id));
     if (!existing) {
-      return res.status(404).json({ success: false, error: 'Usuario no encontrado.' });
+      return res.status(404).json({ success: false, error: 'Usuario no encontrado en este negocio.' });
     }
 
+    const role = toProfileRole(existing.role);
     const newActiveState = existing.active === false;
+    if (role === 'gerente' && !newActiveState) {
+      return res.status(409).json({ success: false, error: 'El usuario Gerente no puede desactivarse.' });
+    }
+    const isSelf =
+      String(id) === String(ctx?.userId || '') ||
+      (existing.email &&
+        ctx?.userEmail &&
+        String(existing.email).toLowerCase() === String(ctx.userEmail).toLowerCase());
+    if (isSelf && !newActiveState) {
+      return res.status(409).json({ success: false, error: 'No puedes desactivar tu propio usuario.' });
+    }
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(existing.id || id));
+    if (isUuid) {
+      try {
+        const profileResult = await supabaseServiceRestRequest(
+          `profiles?id=eq.${encodeURIComponent(String(existing.id || id))}`,
+          {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: { active: newActiveState }
+          }
+        );
+        if (profileResult.error) {
+          return res.status(500).json({
+            success: false,
+            error: `No se pudo actualizar el estado del usuario: ${profileResult.error}`
+          });
+        }
+      } catch (sbErr: any) {
+        return res.status(500).json({
+          success: false,
+          error: `No se pudo actualizar el estado del usuario: ${sbErr?.message || 'error de red'}`
+        });
+      }
+    }
+
     const updatedUser = {
       ...existing,
       id: existing.id || id,
       active: newActiveState,
+      organization_id: orgId,
       updated_at: new Date().toISOString()
     };
 
@@ -7105,58 +7533,83 @@ app.post('/api/users/:id/toggle-status', async (req, res: AuthenticatedResponse)
 
 app.delete('/api/users/:id', async (req, res: AuthenticatedResponse) => {
   try {
-    const session = res.locals.supabaseContext;
-    const isAuthenticated = !!(session?.userEmail || session?.userId);
-    if (!isAuthenticated) {
+    const ctx = res.locals.supabaseContext;
+    const orgId = ctx?.organizationId;
+    const isAuthenticated = !!(ctx?.userEmail || ctx?.userId);
+    if (!isAuthenticated || !orgId) {
       return res.status(401).json({ success: false, error: 'Sesión requerida para eliminar usuarios.' });
     }
     const { id } = req.params;
+
+    const orgUsers = await listOrganizationUsers(orgId);
+    const existing = orgUsers.find((u: any) => String(u.id) === String(id));
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Usuario no encontrado en este negocio.' });
+    }
+
+    const existingEmail = String(existing.email || '').trim().toLowerCase();
+    const isSelf =
+      String(existing.id || id) === String(ctx.userId || '') ||
+      (existingEmail && ctx.userEmail && existingEmail === String(ctx.userEmail).trim().toLowerCase());
+    if (isSelf) {
+      return res.status(409).json({ success: false, error: 'No puedes eliminar tu propio usuario.' });
+    }
+    if (toProfileRole(existing.role) === 'gerente') {
+      return res.status(409).json({ success: false, error: 'El usuario Gerente no puede eliminarse.' });
+    }
+
+    const targetId = String(existing.id || id);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetId);
+
+    if (isUuid) {
+      // 1. Quitar la membresía de la organización actual.
+      const { error: membershipError } = await supabaseServer
+        .from('organization_members')
+        .delete()
+        .eq('organization_id', orgId)
+        .eq('user_id', targetId);
+      if (membershipError) {
+        return res.status(500).json({
+          success: false,
+          error: `No se pudo quitar la membresía del usuario: ${membershipError.message || 'error de base de datos'}`
+        });
+      }
+
+      // 2. Eliminar el perfil (service role con verificación).
+      try {
+        const filter = `profiles?id=eq.${encodeURIComponent(targetId)}`;
+        const deleteResult = await supabaseServiceRestRequest(filter, { method: 'DELETE' });
+        if (deleteResult.error) {
+          console.warn('Aviso eliminando perfil en Supabase:', deleteResult.error);
+        }
+      } catch (svcErr) {
+        console.warn('Aviso eliminando perfil en Supabase:', svcErr);
+      }
+    }
+
+    deletePersistedUser(targetId);
     deletePersistedUser(id);
 
-    const deleteProfile = async (): Promise<{ ok: boolean; via: string; detail?: any }> => {
-      const filter = `profiles?id=eq.${encodeURIComponent(id)}`;
-
-      // Sonda con service role: PostgREST devuelve 204 incluso cuando RLS
-      // bloquea silenciosamente el borrado, así que hay que verificar.
-      const stillExists = async (): Promise<boolean> => {
-        try {
-          const probe = await supabaseServiceRestRequest(`${filter}&select=id`);
-          return !probe.error && Array.isArray(probe.data) && probe.data.length > 0;
-        } catch {
-          return false;
-        }
-      };
-
-      // 1. Intento autenticado (respeta RLS con la sesión del administrador).
+    // 3. Eliminar la cuenta de Auth solo si ya no pertenece a ninguna
+    //    organización (best-effort: no bloquea la baja del negocio).
+    if (isUuid) {
       try {
-        const result = await authenticatedSupabaseRestRequest(res, filter, { method: 'DELETE' });
-        if (!result.error && !(await stillExists())) {
-          return { ok: true, via: 'sesion' };
+        const adminClient = getSupabaseAdminClient();
+        if (adminClient) {
+          const { data: remaining, error: remainingError } = await supabaseServer
+            .from('organization_members')
+            .select('user_id')
+            .eq('user_id', targetId);
+          if (!remainingError && (!Array.isArray(remaining) || remaining.length === 0)) {
+            const { error: authDeleteError } = await adminClient.auth.admin.deleteUser(targetId);
+            if (authDeleteError) {
+              console.warn('Aviso eliminando cuenta de Auth:', authDeleteError);
+            }
+          }
         }
-      } catch (authErr) {
-        console.warn('Aviso eliminando usuario en Supabase (autenticado):', authErr);
+      } catch (authDelErr) {
+        console.warn('Aviso eliminando cuenta de Auth:', authDelErr);
       }
-
-      // 2. Respaldo con service role: si RLS bloquea el borrado de la sesión,
-      //    el administrador con acceso total igual logra eliminar el perfil.
-      try {
-        const backup = await supabaseServiceRestRequest(filter, { method: 'DELETE' });
-        if (!backup.error && !(await stillExists())) {
-          return { ok: true, via: 'service-role' };
-        }
-        return { ok: false, via: 'service-role', detail: backup.error };
-      } catch (svcErr) {
-        return { ok: false, via: 'service-role', detail: svcErr };
-      }
-    };
-
-    const outcome = await deleteProfile();
-    if (!outcome.ok) {
-      console.warn('El perfil no pudo eliminarse de Supabase:', id, outcome.detail);
-      return res.json({
-        success: true,
-        message: 'Usuario eliminado del directorio local. No pudo borrarse en la base de datos.'
-      });
     }
 
     return res.json({ success: true, message: 'Usuario eliminado exitosamente.' });
@@ -12331,17 +12784,20 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(503).json({ success: false, error: 'Supabase no está configurado en el servidor.' });
   }
 
-  const isInternalAdmin = isInternalAdminEmail(cleanEmail);
-  const targetRole = isInternalAdmin || requestedRole === 'gerente' || requestedRole === 'administrador' || requestedRole === 'admin'
-    ? 'gerente'
-    : 'cliente';
+  const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
+  const cleanCompanyName = typeof companyName === 'string' ? companyName.trim() : '';
+  // Registro de negocio: quien crea la cuenta es automáticamente Gerente.
+  // Solo los roles explícitos de comprador (tienda) quedan como cliente.
+  const requestedRoleValue = String(requestedRole || '').trim().toLowerCase();
+  const customerRequestRoles = new Set(['cliente', 'customer', 'viewer', 'visitante']);
+  const targetRole = customerRequestRoles.has(requestedRoleValue) ? 'cliente' : 'gerente';
 
   const result = await supabaseAuthRequest('signup', {
     email: cleanEmail,
     password: String(password),
     data: {
-      full_name: typeof fullName === 'string' ? fullName.trim() : '',
-      company_name: typeof companyName === 'string' ? companyName.trim() : '',
+      full_name: cleanFullName,
+      company_name: cleanCompanyName,
       role: targetRole
     }
   });
@@ -12366,50 +12822,126 @@ app.post('/api/auth/register', async (req, res) => {
     }
   }
 
-  let resolvedOrgId: string = '00000000-0000-0000-0000-000000000001';
+  let resolvedOrgId = '';
   const newUserId = result.data?.user?.id;
   if (newUserId && isSupabaseConfigured) {
-    for (let attempt = 0; attempt < 10 && resolvedOrgId === '00000000-0000-0000-0000-000000000001'; attempt++) {
+    // Buscar una membresía existente (p. ej. creada por un trigger antiguo).
+    let membershipOrgId = '';
+    let membershipRole = '';
+    for (let attempt = 0; attempt < 10 && !membershipOrgId; attempt++) {
       const { data: mem } = await supabaseServer
         .from('organization_members')
-        .select('organization_id')
+        .select('organization_id, role')
         .eq('user_id', newUserId)
         .order('created_at', { ascending: true })
         .limit(1)
         .maybeSingle();
       if (mem?.organization_id) {
-        resolvedOrgId = mem.organization_id;
+        membershipOrgId = mem.organization_id;
+        membershipRole = mem.role || '';
         break;
       }
       await new Promise((r) => setTimeout(r, 200));
     }
-    if (resolvedOrgId === '00000000-0000-0000-0000-000000000001') {
-      const orgName = (typeof companyName === 'string' && companyName.trim())
-        || (typeof fullName === 'string' && fullName.trim())
-        || cleanEmail.split('@')[0];
+
+    if (membershipOrgId) {
+      resolvedOrgId = membershipOrgId;
+      // Normalizar el rol de la membresía al rol real del registro (un trigger
+      // antiguo podía dejar 'admin' cuando correspondía 'gerente').
+      if (String(membershipRole || '').trim().toLowerCase() !== targetRole) {
+        try {
+          await supabaseServer
+            .from('organization_members')
+            .update({ role: targetRole })
+            .eq('organization_id', membershipOrgId)
+            .eq('user_id', newUserId);
+        } catch (memUpdateErr) {
+          console.warn('Aviso normalizando rol de membresía en registro:', memUpdateErr);
+        }
+      }
+    } else {
+      const orgName = cleanCompanyName || cleanFullName || cleanEmail.split('@')[0];
       // Generar slug URL-safe a partir del nombre de la empresa.
       const slugBase = orgName.toLowerCase().trim()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 40) || 'tienda';
       const slug = slugBase + '-' + Date.now().toString(36);
-      const { data: org } = await supabaseServer
+      const { data: org, error: orgError } = await supabaseServer
         .from('organizations')
         .insert({ name: orgName.slice(0, 80), slug })
         .select('id, slug')
         .single();
       if (org?.id) {
-        try {
-          await supabaseServer.from('organization_members').insert({
-            organization_id: org.id,
-            user_id: newUserId,
-            role: 'admin'
-          });
-        } catch {
-          // ignore duplicate/conflict
+        const { error: memInsertError } = await supabaseServer.from('organization_members').insert({
+          organization_id: org.id,
+          user_id: newUserId,
+          role: targetRole
+        });
+        if (memInsertError) {
+          // Puede haber una membresía creada en paralelo: se normaliza.
+          const { data: existingMem } = await supabaseServer
+            .from('organization_members')
+            .select('organization_id, role')
+            .eq('user_id', newUserId)
+            .order('created_at', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+          if (existingMem?.organization_id) {
+            resolvedOrgId = existingMem.organization_id;
+            if (String(existingMem.role || '').trim().toLowerCase() !== targetRole) {
+              try {
+                await supabaseServer
+                  .from('organization_members')
+                  .update({ role: targetRole })
+                  .eq('organization_id', existingMem.organization_id)
+                  .eq('user_id', newUserId);
+              } catch (memUpdateErr) {
+                console.warn('Aviso normalizando rol de membresía en registro:', memUpdateErr);
+              }
+            }
+          } else {
+            console.warn('No se pudo crear la membresía del registro:', memInsertError);
+          }
+        } else {
+          resolvedOrgId = org.id;
         }
-        resolvedOrgId = org.id;
+      } else if (orgError) {
+        console.warn('No se pudo crear la organización del registro:', orgError);
       }
+    }
+
+    // Sincronizar el perfil con el rol canónico del registro.
+    const profilePayload = {
+      id: newUserId,
+      email: cleanEmail,
+      full_name: cleanFullName || cleanEmail.split('@')[0],
+      role: targetRole,
+      active: true
+    };
+    try {
+      const patchRes = await supabaseServiceRestRequest(
+        `profiles?id=eq.${encodeURIComponent(newUserId)}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: profilePayload
+        }
+      );
+      const patchedRows =
+        !patchRes.error && Array.isArray(patchRes.data) ? patchRes.data.length : 0;
+      if (patchRes.error || patchedRows === 0) {
+        const upsertRes = await supabaseServiceRestRequest('profiles', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates' },
+          body: profilePayload
+        });
+        if (upsertRes.error) {
+          console.warn('Aviso sincronizando perfil del registro:', upsertRes.error);
+        }
+      }
+    } catch (profileSyncErr) {
+      console.warn('Aviso sincronizando perfil del registro:', profileSyncErr);
     }
   }
 
@@ -12430,17 +12962,19 @@ app.post('/api/auth/register', async (req, res) => {
     sessionId = issueOpaqueSession(token, result.data?.user?.id || '', refreshToken, false);
   }
 
-  // Asegurar persistencia local y rol si es administrativo
+  // Asegurar persistencia local y rol si es usuario interno del negocio
   if (targetRole !== 'cliente') {
+    const userDisplayName = cleanFullName || cleanEmail.split('@')[0];
     const adminUser = {
-      id: result.data?.user?.id || `usr-${cleanEmail.split('@')[0]}`,
-      name: typeof fullName === 'string' && fullName.trim() ? fullName.trim() : cleanEmail.split('@')[0],
+      id: newUserId || `usr-${cleanEmail.split('@')[0]}`,
+      name: userDisplayName,
       email: cleanEmail,
       role: targetRole,
       title: targetRole === 'gerente' ? 'Director / Gerente' : 'Personal Asociado',
       active: true,
-      initials: (fullName || cleanEmail).slice(0, 2).toUpperCase(),
-      permissions: ['ventas', 'inventario', 'finanzas', 'reportes', 'usuarios', 'alma'],
+      initials: (userDisplayName || cleanEmail).slice(0, 2).toUpperCase(),
+      permissions: defaultPermissionsForRole(targetRole),
+      organization_id: resolvedOrgId,
       created_at: new Date().toISOString()
     };
     savePersistedUser(adminUser);
@@ -12451,9 +12985,10 @@ app.post('/api/auth/register', async (req, res) => {
     success: true,
     requiresEmailConfirmation: !token,
     data: {
-      user: { email: cleanEmail, id: result.data?.user?.id || '' },
+      user: { email: cleanEmail, id: newUserId || '', name: cleanFullName },
       role: targetRole,
       organizationId: resolvedOrgId,
+      permissions: defaultPermissionsForRole(targetRole),
       ...(sessionId ? { sessionId } : {})
     }
   });

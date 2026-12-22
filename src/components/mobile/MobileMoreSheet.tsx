@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { getStoreSlug } from '../../lib/businessProfile';
+import { canManageUsersRole } from '../../lib/auth/roles';
 import {
   ClipboardList, FileText, Inbox, ArrowLeftRight, FileText as FileText2,
   Landmark, Building, Receipt, CreditCard, FileSpreadsheet, Coins, Users, User, Truck,
@@ -45,7 +46,8 @@ const GROUPS: { title: string; items: MoreItem[] }[] = [
 
 export function MobileMoreSheet({ open, onClose, permissions }: { open: boolean; onClose: () => void; permissions: string[] }) {
   const navigate = useNavigate();
-  const { userOrganizations, activeOrganizationId } = useAuth();
+  const { userOrganizations, activeOrganizationId, profile, role, session } = useAuth();
+  const canManageUsers = canManageUsersRole(profile?.role || role, session?.mode);
   const activeOrg = userOrganizations.find(o => o.isActive) || userOrganizations.find(o => o.id === activeOrganizationId) || userOrganizations[0];
   const slug = getStoreSlug(activeOrg?.slug);
   if (!open) return null;
@@ -62,7 +64,11 @@ export function MobileMoreSheet({ open, onClose, permissions }: { open: boolean;
         </div>
         <div className="mobile-more-sheet__body">
           {GROUPS.map((g) => {
-            const visible = g.items.filter((i) => hasPerm(i.permissionKey));
+            const visible = g.items.filter(
+              (i) =>
+                hasPerm(i.permissionKey) &&
+                (i.to !== '/configuracion' || canManageUsers)
+            );
             if (visible.length === 0) return null;
             return (
               <div key={g.title} className="mobile-more-sheet__group">

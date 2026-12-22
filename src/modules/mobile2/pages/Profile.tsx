@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ChevronRight,
   Database,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { getBusinessProfile, saveBusinessProfile } from '../../../lib/businessProfile';
+import { canManageUsersRole } from '../../../lib/auth/roles';
 import {
   M2_PERMISSION_OPTIONS,
   M2_ROLE_LIMIT,
@@ -63,6 +64,9 @@ import {
 
 const PROFILE_HUB = '/movil2/perfil';
 const ACCOUNT_TYPES = ['Corriente', 'Ahorro', 'Custodia', 'Efectivo'];
+// Total real de usuarios del negocio compartido entre el hub y la subpantalla
+// de usuarios: se conserva al navegar para que la tarjeta no parpadee en '—'.
+let cachedUserCount: number | null = null;
 
 const ROLE_LABELS: Record<string, string> = {
   gerente: 'Gerente',
@@ -123,11 +127,16 @@ interface HubCounts {
 /** Entrada de Perfil: cabecera del usuario y 5 accesos a subpantallas. */
 export function Mobile2ProfileHub() {
   const navigate = useNavigate();
-  const { session, profile, user } = useAuth();
+  const { session, profile, user, role } = useAuth();
   const business = getBusinessProfile();
   const { message, show } = useToast();
+  const canManageUsers = canManageUsersRole(profile?.role || role, session?.mode);
 
-  const [counts, setCounts] = useState<HubCounts>({ branches: null, accounts: null, users: null });
+  const [counts, setCounts] = useState<HubCounts>({
+    branches: null,
+    accounts: null,
+    users: cachedUserCount
+  });
 
   const [isPasswordOpen, setIsPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -139,29 +148,44 @@ export function Mobile2ProfileHub() {
 
   useEffect(() => {
     let active = true;
-    Promise.allSettled([loadBranches(), loadBankAccounts(), loadUsers()]).then(
-      ([branches, accounts, users]) => {
-        if (!active) return;
-        setCounts({
-          branches:
-            branches.status === 'fulfilled' && branches.value.ok
-              ? (branches.value.data || []).length
-              : null,
-          accounts:
-            accounts.status === 'fulfilled' && accounts.value.ok
-              ? (accounts.value.data || []).length
-              : null,
-          users:
-            users.status === 'fulfilled' && users.value.ok
-              ? new Set((users.value.data || []).map((row) => row.role)).size
-              : null
-        });
-      }
-    );
+
+    const refreshUserCount = () => {
+      if (!canManageUsers) return;
+      loadUsers().then((result) => {
+        if (!active || !result.ok) return;
+        const count = (result.data || []).length;
+        cachedUserCount = count;
+        setCounts((current) => ({ ...current, users: count }));
+      });
+    };
+
+    Promise.allSettled([loadBranches(), loadBankAccounts()]).then(([branches, accounts]) => {
+      if (!active) return;
+      setCounts((current) => ({
+        ...current,
+        branches:
+          branches.status === 'fulfilled' && branches.value.ok
+            ? (branches.value.data || []).length
+            : null,
+        accounts:
+          accounts.status === 'fulfilled' && accounts.value.ok
+            ? (accounts.value.data || []).length
+            : null
+      }));
+    });
+
+    refreshUserCount();
+
+    const handleFocus = () => refreshUserCount();
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
     };
-  }, []);
+  }, [canManageUsers]);
 
   const countText = (value: number | null, suffix = '') => {
     if (value === null) return '—';
@@ -214,14 +238,18 @@ export function Mobile2ProfileHub() {
       tone: 'green',
       icon: Landmark
     },
-    {
-      to: `${PROFILE_HUB}/usuarios`,
-      label: 'Usuarios registrados',
-      sub: 'Permisos por rol',
-      meta: `${countText(counts.users)}/${M2_ROLE_LIMIT}`,
-      tone: 'red',
-      icon: Users
-    },
+    ...(canManageUsers
+      ? [
+          {
+            to: `${PROFILE_HUB}/usuarios`,
+            label: 'Usuarios registrados',
+            sub: 'Permisos por rol',
+            meta: countText(counts.users, counts.users === 1 ? ' usuario' : ' usuarios'),
+            tone: 'red',
+            icon: Users
+          }
+        ]
+      : []),
     {
       to: `${PROFILE_HUB}/respaldo`,
       label: 'Respaldo',
@@ -1432,7 +1460,8 @@ const EMPTY_USER_FORM: M2UserInput = {
 
 /** Altas y permisos de los 3 usuarios del negocio (Gerente, Administrador, Cajero). */
 export function Mobile2ProfileUsers() {
-  const { profile } = useAuth();
+  const { profile, role, session } = useAuth();
+  const canManageUsers = canManageUsersRole(profile?.role || role, session?.mode);
   const { message, show } = useToast();
 
   const [users, setUsers] = useState<M2User[]>([]);
@@ -1448,11 +1477,19 @@ export function Mobile2ProfileUsers() {
 
   useEffect(() => {
     let active = true;
+    if (!canManageUsers) {
+      setIsLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     setIsLoading(true);
     loadUsers().then((result) => {
       if (!active) return;
       if (result.ok) {
-        setUsers(result.data || []);
+        const rows = result.data || [];
+        cachedUserCount = rows.length;
+        setUsers(rows);
         setError(null);
       } else {
         setError(result.error || 'No se pudieron cargar los usuarios.');
@@ -1462,7 +1499,7 @@ export function Mobile2ProfileUsers() {
     return () => {
       active = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, canManageUsers]);
 
   const reload = () => setReloadKey((key) => key + 1);
 
@@ -1600,6 +1637,11 @@ export function Mobile2ProfileUsers() {
 
   const roleTone = (role: M2UserRole) =>
     role === 'Gerente' ? 'dark' : role === 'Administrador' ? 'yellow' : 'green';
+
+  // El listado de usuarios es exclusivo del Gerente del negocio.
+  if (!canManageUsers) {
+    return <Navigate to={PROFILE_HUB} replace />;
+  }
 
   return (
     <ProfileScreen title="Usuarios registrados">
