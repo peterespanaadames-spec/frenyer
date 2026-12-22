@@ -11,9 +11,11 @@ interface MobileLoginProps {
   onTogglePassword: () => void;
   loading: boolean;
   error: string | null;
+  successMessage?: string | null;
   onSubmit: (event: React.FormEvent) => void;
   onBack: () => void;
   onRegister: () => void;
+  onForgotPassword: () => void;
 }
 
 /**
@@ -29,9 +31,11 @@ export function MobileLogin({
   onTogglePassword,
   loading,
   error,
+  successMessage,
   onSubmit,
   onBack,
-  onRegister
+  onRegister,
+  onForgotPassword
 }: MobileLoginProps) {
   return (
     <div className="ml-screen">
@@ -51,6 +55,12 @@ export function MobileLogin({
         <div className="ml-error" role="alert">
           <CircleAlert size={19} aria-hidden="true" />
           <span>{error}</span>
+        </div>
+      ) : null}
+
+      {successMessage ? (
+        <div className="mr-success" role="status">
+          {successMessage}
         </div>
       ) : null}
 
@@ -98,6 +108,10 @@ export function MobileLogin({
             </button>
           </div>
         </div>
+
+        <button type="button" className="ml-forgot" onClick={onForgotPassword}>
+          ¿Olvidaste tu contraseña?
+        </button>
 
         <button type="submit" className="ml-submit" disabled={loading}>
           {loading ? 'Entrando…' : 'Iniciar Sesión'}

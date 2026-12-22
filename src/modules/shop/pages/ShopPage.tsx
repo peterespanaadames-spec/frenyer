@@ -42,6 +42,7 @@ import {
 import { supabase } from '../../../lib/supabase/client';
 import { setSessionHandle, withSessionInit } from '../../../lib/supabase/api';
 import { canManageUsersRole, defaultPermissionsForRole, isInternalRole } from '../../../lib/auth/roles';
+import { requestPasswordRecovery } from '../../../lib/auth/recovery';
 import {
   getActiveExchangeRate,
   convertUSDtoVES,
@@ -254,6 +255,8 @@ export function ShopPage() {
   const [isOrderTrackerOpen, setIsOrderTrackerOpen] = useState(false);
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState<any>(null);
   const [isAuthRegisterMode, setIsAuthRegisterMode] = useState(false);
+  const [isAuthRecoveryMode, setIsAuthRecoveryMode] = useState(false);
+  const [authRecoverySent, setAuthRecoverySent] = useState('');
   const [authFullName, setAuthFullName] = useState('');
   const [authCompany, setAuthCompany] = useState('');
   const [authEmail, setAuthEmail] = useState('');
@@ -4043,6 +4046,9 @@ export function ShopPage() {
               setIsUserMenuOpen(true);
             } else {
               setIsAuthRegisterMode(false);
+              setIsAuthRecoveryMode(false);
+              setAuthRecoverySent('');
+              setAuthError('');
               setIsTrackerOpen(true);
             }
           }}
@@ -5067,12 +5073,14 @@ export function ShopPage() {
             </button>
 
             <h2 style={{ margin: '0 0 6px', fontSize: 24, fontWeight: 800, color: '#172033', paddingRight: 36 }}>
-              {isAuthRegisterMode ? 'Crear cuenta' : 'Iniciar sesión'}
+              {isAuthRecoveryMode ? 'Recuperar acceso' : isAuthRegisterMode ? 'Crear cuenta' : 'Iniciar sesión'}
             </h2>
             <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b', lineHeight: 1.4 }}>
-              {isAuthRegisterMode
-                ? 'Completa los datos de tu empresa o personales para registrarte.'
-                : 'Ingresa a tu cuenta para continuar con tus pedidos y compras.'}
+              {isAuthRecoveryMode
+                ? 'Escribe el correo de tu cuenta y te enviaremos un enlace para restablecer la clave.'
+                : isAuthRegisterMode
+                  ? 'Completa los datos de tu empresa o personales para registrarte.'
+                  : 'Ingresa a tu cuenta para continuar con tus pedidos y compras.'}
             </p>
 
             {/* Aviso y botón si hay sesión activa para cerrar el usuario de inmediato */}
@@ -5127,6 +5135,14 @@ export function ShopPage() {
                 setAuthIsLoading(true);
 
                 try {
+                  if (isAuthRecoveryMode) {
+                    if (!authEmail.trim()) {
+                      throw new Error('Ingresa el correo de tu cuenta.');
+                    }
+                    const recoveryMessage = await requestPasswordRecovery(authEmail);
+                    setAuthRecoverySent(recoveryMessage);
+                    return;
+                  }
                   if (isAuthRegisterMode) {
                     if (!authEmail.trim() || !authPassword) {
                       throw new Error('Por favor completa todos los campos requeridos.');
@@ -5288,41 +5304,84 @@ export function ShopPage() {
                 </div>
               </div>
 
-              <div className="field">
-                <label style={{ fontSize: 12.5, fontWeight: 700, color: '#172033' }}>Contraseña *</label>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginTop: 4 }}>
-                  <LockKeyhole size={18} style={{ position: 'absolute', left: 12, color: '#94a3b8' }} />
-                  <input
-                    type={authShowPassword ? 'text' : 'password'}
-                    className="input"
-                    placeholder="Mínimo 6 caracteres"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    style={{ paddingLeft: 40, paddingRight: 40 }}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setAuthShowPassword(!authShowPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: 10,
-                      background: 'transparent',
-                      border: 'none',
-                      color: '#64748b',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      padding: 4
-                    }}
-                    title={authShowPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                    aria-label={authShowPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                  >
-                    {authShowPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
+              {!isAuthRecoveryMode && (
+                <div className="field">
+                  <label style={{ fontSize: 12.5, fontWeight: 700, color: '#172033' }}>Contraseña *</label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginTop: 4 }}>
+                    <LockKeyhole size={18} style={{ position: 'absolute', left: 12, color: '#94a3b8' }} />
+                    <input
+                      type={authShowPassword ? 'text' : 'password'}
+                      className="input"
+                      placeholder="Mínimo 6 caracteres"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      style={{ paddingLeft: 40, paddingRight: 40 }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAuthShowPassword(!authShowPassword)}
+                      style={{
+                        position: 'absolute',
+                        right: 10,
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#64748b',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: 4
+                      }}
+                      title={authShowPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                      aria-label={authShowPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    >
+                      {authShowPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                  {!isAuthRegisterMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAuthRecoveryMode(true);
+                        setAuthRecoverySent('');
+                        setAuthError('');
+                      }}
+                      style={{
+                        alignSelf: 'flex-end',
+                        minHeight: 28,
+                        marginTop: 4,
+                        padding: '2px 0',
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#64748b',
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        textDecoration: 'underline',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  )}
                 </div>
-              </div>
+              )}
+
+              {authRecoverySent && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    color: '#166534',
+                    fontSize: 12.5,
+                    lineHeight: 1.4
+                  }}
+                >
+                  {authRecoverySent}
+                </div>
+              )}
 
               {isAuthRegisterMode && (
                 <div className="field">
@@ -5384,7 +5443,11 @@ export function ShopPage() {
                   transition: 'background 0.15s ease'
                 }}
               >
-                {isAuthRegisterMode ? (
+                {isAuthRecoveryMode ? (
+                  <>
+                    <Mail size={18} /> {authIsLoading ? 'Enviando...' : 'Enviar enlace'}
+                  </>
+                ) : isAuthRegisterMode ? (
                   <>
                     <UserPlus size={18} /> {authIsLoading ? 'Creando cuenta...' : 'Crear cuenta'}
                   </>
@@ -5398,7 +5461,12 @@ export function ShopPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setIsAuthRegisterMode(!isAuthRegisterMode);
+                  if (isAuthRecoveryMode) {
+                    setIsAuthRecoveryMode(false);
+                    setAuthRecoverySent('');
+                  } else {
+                    setIsAuthRegisterMode(!isAuthRegisterMode);
+                  }
                   setAuthError('');
                 }}
                 style={{
@@ -5411,7 +5479,9 @@ export function ShopPage() {
                   textAlign: 'center'
                 }}
               >
-                {isAuthRegisterMode ? (
+                {isAuthRecoveryMode ? (
+                  <>Volver a <span style={{ color: '#111827', fontWeight: 700 }}>iniciar sesión</span></>
+                ) : isAuthRegisterMode ? (
                   <>¿Ya tienes una cuenta? <span style={{ color: '#111827', fontWeight: 700 }}>Inicia sesión</span></>
                 ) : (
                   <>¿No tienes una cuenta? <span style={{ color: '#111827', fontWeight: 700 }}>Regístrate aquí</span></>

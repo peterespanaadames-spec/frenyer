@@ -9,6 +9,7 @@ export const router = createBrowserRouter([
   { path: '/tienda/:slug', lazy: lazyRoute(() => import('../../modules/shop/pages/ShopPage').then(m => ({ Component: m.ShopPage }))) },
   { path: '/login', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
   { path: '/registro', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
+  { path: '/recuperar-clave', lazy: lazyRoute(() => import('../../pages/auth/LoginPage').then(m => ({ Component: m.LoginPage }))) },
   { path: '/auth/callback', lazy: lazyRoute(() => import('../../pages/auth/AuthCallback').then(m => ({ Component: m.AuthCallback }))) },
   { path: '/verificar/:id', lazy: lazyRoute(() => import('../../pages/VerifyDocumentPage').then(m => ({ Component: m.VerifyDocumentPage }))) },
   { path: '/comprobante/:id', lazy: lazyRoute(() => import('../../pages/PublicReceiptPage').then(m => ({ Component: m.PublicReceiptPage }))) },

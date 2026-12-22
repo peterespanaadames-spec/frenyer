@@ -13153,6 +13153,267 @@ app.post('/api/auth/change-password', authenticateSupabaseRequest, async (req: R
   });
 });
 
+/* ---------------------- Recuperación de clave de acceso ------------------- */
+// Flujo: 1) se solicita el enlace por correo (respuesta genérica, nunca revela
+// si el correo existe), 2) el enlace trae un token de Supabase que se canjea en
+// el servidor y se guarda 10 min en una cookie httpOnly, 3) solo esa cookie
+// permite fijar la nueva clave. El token nunca queda en la URL ni en storage.
+
+const RECOVERY_COOKIE = 'frenyer_recovery';
+const RECOVERY_COOKIE_MAX_AGE_MS = 10 * 60_000;
+const RECOVERY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Regla de la nueva clave en recuperación: 8-72, letra y número. */
+function validateRecoveryPassword(value: string): string | null {
+  if (!value) return 'Ingresa tu nueva contraseña.';
+  if (value.length < 8) return 'La nueva contraseña debe tener al menos 8 caracteres.';
+  if (value.length > 72) return 'La nueva contraseña no puede superar los 72 caracteres.';
+  if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) {
+    return 'La nueva contraseña debe incluir al menos una letra y un número.';
+  }
+  return null;
+}
+
+/** Origen público de la app para armar el enlace del correo. */
+function requestOrigin(req: Request): string {
+  const configured = String(process.env.APP_PUBLIC_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = forwardedProto || (isHttpsRequest(req) ? 'https' : 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  return host ? `${proto}://${host}` : '';
+}
+
+/** Valida un token de recuperación contra Supabase y devuelve su usuario. */
+async function resolveRecoveryUser(accessToken: string): Promise<{ id: string; email: string } | null> {
+  if (!accessToken) return null;
+  const result = await supabaseAuthRequest('user', null, 'GET', accessToken);
+  if (result.error || !result.data?.id) return null;
+  return {
+    id: String(result.data.id),
+    email: String(result.data.email || '').trim().toLowerCase()
+  };
+}
+
+/**
+ * Los enlaces de recuperación entregan un token OTP. Se exige ese origen para
+ * que una sesión normal (amr=password) no sirva para cambiar la clave sin
+ * conocer la anterior.
+ */
+function isOtpAccessToken(token: string): boolean {
+  try {
+    const part = token.split('.')[1];
+    if (!part) return false;
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    const amr = Array.isArray(payload?.amr) ? payload.amr : [];
+    return amr.some((entry: any) => String(entry?.method || '').toLowerCase() === 'otp');
+  } catch {
+    return false;
+  }
+}
+
+function clearRecoveryCookie(res: Response, req?: Request): void {
+  res.clearCookie(RECOVERY_COOKIE, { httpOnly: true, sameSite: 'lax', path: '/' });
+  res.clearCookie(RECOVERY_COOKIE, getSessionCookieOptions(req));
+}
+
+/** 1) Solicita el correo de recuperación. */
+app.post('/api/auth/recovery/request', async (req, res) => {
+  const ip = getClientIp(req);
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+  if (!RECOVERY_EMAIL_RE.test(cleanEmail)) {
+    return res.status(400).json({ success: false, error: 'Ingresa un correo electrónico válido.' });
+  }
+
+  const ipLimit = checkRateLimit(`recovery-ip:${ip}`, 5, 15 * 60_000);
+  const emailLimit = checkRateLimit(`recovery-email:${cleanEmail}`, 3, 15 * 60_000);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: 'Demasiadas solicitudes de recuperación. Espera unos minutos antes de reintentar.'
+    });
+  }
+
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      success: false,
+      error: 'La recuperación por correo no está disponible en este servidor.'
+    });
+  }
+
+  // Respuesta idéntica exista o no la cuenta (evita enumerar correos).
+  const genericResponse = {
+    success: true,
+    data: {
+      message:
+        'Si el correo está registrado, te enviamos un enlace para restablecer tu clave. Revisa también la carpeta de spam.'
+    }
+  };
+
+  try {
+    const authUser = await findAuthUserByEmail(cleanEmail);
+    if (authUser?.id) {
+      const origin = requestOrigin(req);
+      const redirectQuery = origin
+        ? `?redirect_to=${encodeURIComponent(`${origin}/recuperar-clave`)}`
+        : '';
+      const result = await supabaseAuthRequest(`recover${redirectQuery}`, { email: cleanEmail });
+      logAuthEvent(
+        'RECUPERACION_SOLICITADA',
+        ip,
+        `email=${cleanEmail} estado=${result.status}${result.error ? ` aviso=${result.error}` : ''}`
+      );
+    } else {
+      logAuthEvent('RECUPERACION_IGNORADA', ip, 'correo sin cuenta asociada');
+    }
+  } catch (err) {
+    console.warn('Aviso solicitando recuperación de clave:', err);
+  }
+
+  return res.json(genericResponse);
+});
+
+/** 2) Canjea el token del enlace por una cookie httpOnly de corta vida. */
+app.post('/api/auth/recovery/verify', async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`recovery-verify:${ip}`, 10, 15 * 60_000);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Demasiados intentos. Espera ${limit.retryAfterSeconds} segundos antes de reintentar.`
+    });
+  }
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      success: false,
+      error: 'La recuperación por correo no está disponible en este servidor.'
+    });
+  }
+
+  const tokenHash = typeof req.body?.tokenHash === 'string' ? req.body.tokenHash.trim() : '';
+  const accessTokenInput = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+  const invalidLink = () =>
+    res.status(400).json({
+      success: false,
+      error: 'El enlace de recuperación es inválido o expiró. Solicita uno nuevo.'
+    });
+
+  let recoveryAccessToken = '';
+  let resolved: { id: string; email: string } | null = null;
+
+  if (tokenHash) {
+    const verified = await supabaseAuthRequest('verify', { token_hash: tokenHash, type: 'recovery' });
+    if (!verified.error && verified.data?.access_token) {
+      recoveryAccessToken = String(verified.data.access_token);
+      resolved = {
+        id: String(verified.data.user?.id || ''),
+        email: String(verified.data.user?.email || '').trim().toLowerCase()
+      };
+    }
+  } else if (accessTokenInput && isOtpAccessToken(accessTokenInput)) {
+    resolved = await resolveRecoveryUser(accessTokenInput);
+    if (resolved) recoveryAccessToken = accessTokenInput;
+  }
+
+  if (!resolved?.id || !recoveryAccessToken) {
+    logAuthEvent('RECUPERACION_ENLACE_INVALIDO', ip, 'token inválido o expirado');
+    return invalidLink();
+  }
+
+  const { data: profile } = await supabaseServer
+    .from('profiles')
+    .select('active')
+    .eq('id', resolved.id)
+    .maybeSingle();
+  if (profile?.active === false) {
+    return res.status(403).json({
+      success: false,
+      error: 'La cuenta está inactiva. Contacta al Gerente de tu negocio.'
+    });
+  }
+
+  res.cookie(RECOVERY_COOKIE, recoveryAccessToken, {
+    ...getSessionCookieOptions(req),
+    sameSite: 'lax' as const,
+    maxAge: RECOVERY_COOKIE_MAX_AGE_MS
+  });
+  logAuthEvent('RECUPERACION_ENLACE_VALIDO', ip, `usuario=${resolved.id}`);
+  return res.json({ success: true, data: { email: resolved.email } });
+});
+
+/** 3) Fija la nueva clave usando la cookie de recuperación y cierra sesiones. */
+app.post('/api/auth/recovery/complete', async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`recovery-complete:${ip}`, 10, 15 * 60_000);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Demasiados intentos. Espera ${limit.retryAfterSeconds} segundos antes de reintentar.`
+    });
+  }
+
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const passwordError = validateRecoveryPassword(password);
+  if (passwordError) {
+    return res.status(400).json({ success: false, error: passwordError });
+  }
+
+  const accessToken = readCookie(req, RECOVERY_COOKIE);
+  const resolved = await resolveRecoveryUser(accessToken);
+  if (!resolved) {
+    clearRecoveryCookie(res, req);
+    return res.status(400).json({
+      success: false,
+      error: 'El enlace de recuperación es inválido o expiró. Solicita uno nuevo.'
+    });
+  }
+
+  const adminClient = getSupabaseAdminClient();
+  if (!adminClient) {
+    return res.status(503).json({
+      success: false,
+      error: 'La recuperación no está disponible: falta configuración del servidor.'
+    });
+  }
+
+  const { error: updateError } = await adminClient.auth.admin.updateUserById(resolved.id, { password });
+  if (updateError) {
+    logAuthEvent('RECUPERACION_ERROR', ip, `usuario=${resolved.id} motivo=${updateError.message}`);
+    return res.status(500).json({
+      success: false,
+      error: 'No se pudo actualizar la contraseña. Solicita un nuevo enlace e intenta otra vez.'
+    });
+  }
+
+  // Cerrar todas las sesiones del usuario: la clave anterior deja de servir.
+  try {
+    await supabaseAuthRequest('logout?scope=global', {}, 'POST', accessToken);
+  } catch {
+    // La revocación en app_sessions y la memoria local cubren el resto.
+  }
+  if (appSessionsTableReady !== false) {
+    try {
+      await supabaseServer
+        .from('app_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('user_id', resolved.id)
+        .is('revoked_at', null);
+    } catch (revokeErr) {
+      console.warn('Aviso revocando sesiones tras recuperación:', revokeErr);
+    }
+  }
+  purgeSessionMemoryByUser(resolved.id);
+
+  clearRecoveryCookie(res, req);
+  resetRateLimit(`recovery-complete:${ip}`);
+  logAuthEvent('RECUPERACION_COMPLETADA', ip, `usuario=${resolved.id}`);
+  return res.json({
+    success: true,
+    data: { message: 'Contraseña actualizada. Inicia sesión con tu nueva clave.' }
+  });
+});
+
 /** Lista las organizaciones a las que pertenece el usuario autenticado. */
 app.get('/api/auth/organizations', authenticateSupabaseRequest, async (req, res: AuthenticatedResponse) => {
   const userId = res.locals.supabaseContext?.userId;

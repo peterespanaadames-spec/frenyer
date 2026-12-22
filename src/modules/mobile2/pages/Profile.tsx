@@ -1595,6 +1595,10 @@ export function Mobile2ProfileUsers() {
       setFormError('La contraseña inicial debe tener al menos 6 caracteres.');
       return;
     }
+    if (editing && (form.password || '').trim() && (form.password || '').trim().length < 6) {
+      setFormError('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
     if (!editing && limitReached) {
       setFormError('Límite alcanzado: solo se permiten 3 usuarios por negocio.');
       return;
@@ -1798,7 +1802,26 @@ export function Mobile2ProfileUsers() {
                 />
                 <span className="m2-meta">Mínimo 6 caracteres. Con ella inicia sesión el usuario.</span>
               </label>
-            ) : null}
+            ) : (
+              <label className="m2-field">
+                <span className="m2-field__label">Nueva contraseña (opcional)</span>
+                <input
+                  className="m2-input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Dejar en blanco para conservar la actual"
+                  value={form.password || ''}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, password: event.target.value }))
+                  }
+                  disabled={isSaving}
+                />
+                <span className="m2-meta">
+                  Si la escribes, el usuario deberá usarla en su próximo inicio de sesión (mínimo 6
+                  caracteres).
+                </span>
+              </label>
+            )}
 
             <label className="m2-field">
               <span className="m2-field__label">Rol</span>

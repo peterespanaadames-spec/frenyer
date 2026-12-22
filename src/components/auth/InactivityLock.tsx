@@ -210,6 +210,22 @@ export function InactivityLock() {
             Desbloquear
           </button>
         </form>
+        {session?.mode !== 'local' && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await signOut();
+              } catch {
+                // Si el cierre falla, igual se navega a la recuperación.
+              }
+              navigate('/recuperar-clave', { replace: true });
+            }}
+            style={{ display: 'block', width: '100%', minHeight: 32, marginTop: 8, padding: '4px 0', border: 'none', background: 'transparent', color: '#475569', fontSize: 12, fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+          >
+            ¿Olvidaste tu contraseña?
+          </button>
+        )}
         <p style={{ marginTop: 12, fontSize: 11, color: '#9ca3af', textAlign: 'center' }}>La sesión se cerrará automáticamente tras 15 minutos de inactividad.</p>
       </div>
     </div>

@@ -7,6 +7,14 @@ import { getMobileVersion, resolveMobileLanding, useIsMobileViewport, useIsPhone
 import { MobileWelcome } from './MobileWelcome';
 import { MobileLogin } from './MobileLogin';
 import { MobileRegister } from './MobileRegister';
+import { MobileRecovery } from './MobileRecovery';
+import {
+  completePasswordRecovery,
+  consumeRecoveryLink,
+  requestPasswordRecovery,
+  validateRecoveryPassword,
+  verifyRecoveryLink
+} from '../../lib/auth/recovery';
 import {
   Sparkles,
   Mail,
@@ -49,6 +57,9 @@ const PREVIEW_ORDER = ['dashboard', 'ventas', 'tienda'] as const;
 // Frases que se intercambian bajo el titular del hero.
 const HERO_PHRASES = ['Sin estrés', 'Sin complicaciones'] as const;
 
+// Vistas del panel derecho del acceso.
+type AuthView = 'welcome' | 'login' | 'register' | 'recovery' | 'reset';
+
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -61,6 +72,7 @@ export function LoginPage() {
     getMobileVersion() === 'movil2' ? isPhoneAnyOrientation : isPhoneViewport;
 
   const isRegisterInitial = location.pathname.includes('registro');
+  const isRecoveryInitial = location.pathname.startsWith('/recuperar-clave');
   const [isRegister, setIsRegister] = useState(isRegisterInitial);
 
   const [fullName, setFullName] = useState('');
@@ -68,6 +80,12 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  // Recuperación de clave: correo verificado y estado del enlace.
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoveryChecking, setRecoveryChecking] = useState(false);
+  const [view, setView] = useState<AuthView>(
+    isRegisterInitial ? 'register' : isRecoveryInitial ? 'recovery' : 'welcome'
+  );
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -154,6 +172,34 @@ export function LoginPage() {
       .catch(() => {});
   }, []);
 
+  // Enlace de recuperación: se lee una sola vez, se limpia de la URL y se
+  // canjea en el servidor antes de mostrar el formulario de nueva clave.
+  useEffect(() => {
+    if (!isRecoveryInitial) return;
+    const link = consumeRecoveryLink();
+    if (link.error) {
+      setError('El enlace de recuperación es inválido o expiró. Solicita uno nuevo.');
+      setView('recovery');
+      return;
+    }
+    if (!link.accessToken && !link.tokenHash) {
+      setView('recovery');
+      return;
+    }
+    setView('recovery');
+    setRecoveryChecking(true);
+    verifyRecoveryLink({ accessToken: link.accessToken, tokenHash: link.tokenHash })
+      .then(({ email: accountEmail }) => {
+        setRecoveryEmail(accountEmail);
+        setView('reset');
+      })
+      .catch((err: any) => {
+        setError(err?.message || 'El enlace de recuperación es inválido o expiró.');
+        setView('recovery');
+      })
+      .finally(() => setRecoveryChecking(false));
+  }, [isRecoveryInitial]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -161,6 +207,51 @@ export function LoginPage() {
 
     const cleanEmail = email.trim();
     const cleanPassword = password.trim();
+
+    // --- Recuperación de clave: solicitar enlace ---
+    if (view === 'recovery') {
+      if (!cleanEmail) {
+        setError('Ingresa el correo de tu cuenta.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const message = await requestPasswordRecovery(cleanEmail);
+        setSuccessMessage(message);
+      } catch (err: any) {
+        setError(err?.message || 'No se pudo enviar la solicitud de recuperación.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // --- Recuperación de clave: fijar la nueva clave ---
+    if (view === 'reset') {
+      const passwordError = validateRecoveryPassword(password);
+      if (passwordError) {
+        setError(passwordError);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Las contraseñas no coinciden.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const message = await completePasswordRecovery(password);
+        setPassword('');
+        setConfirmPassword('');
+        setView('login');
+        setIsRegister(false);
+        setSuccessMessage(message);
+      } catch (err: any) {
+        setError(err?.message || 'No se pudo actualizar la contraseña.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
 
     if (!cleanEmail || !cleanPassword) {
       setError('Por favor completa el correo y la contraseña.');
@@ -251,11 +342,7 @@ export function LoginPage() {
     marginBottom: 4
   };
 
-  const [view, setView] = useState<'welcome' | 'login' | 'register'>(
-    isRegisterInitial ? 'register' : 'welcome'
-  );
-
-  const goTo = (v: 'welcome' | 'login' | 'register') => {
+  const goTo = (v: AuthView) => {
     setView(v);
     setError(null);
     setSuccessMessage(null);
@@ -282,9 +369,11 @@ export function LoginPage() {
         onTogglePassword={() => setShowPassword((visible) => !visible)}
         loading={loading}
         error={error}
+        successMessage={successMessage}
         onSubmit={handleSubmit}
         onBack={() => goTo('welcome')}
         onRegister={() => goTo('register')}
+        onForgotPassword={() => goTo('recovery')}
       />
     );
   }
@@ -309,6 +398,29 @@ export function LoginPage() {
         onSubmit={handleSubmit}
         onBack={() => goTo('welcome')}
         onLogin={() => goTo('login')}
+      />
+    );
+  }
+
+  // Recuperación de clave en el teléfono: mismo estilo amarillo de La Ñapa.
+  if (showMobileLogin && (view === 'recovery' || view === 'reset')) {
+    return (
+      <MobileRecovery
+        mode={view === 'reset' ? 'reset' : 'request'}
+        verifying={recoveryChecking}
+        email={view === 'reset' ? recoveryEmail : email}
+        onEmailChange={setEmail}
+        password={password}
+        onPasswordChange={setPassword}
+        confirmPassword={confirmPassword}
+        onConfirmPasswordChange={setConfirmPassword}
+        showPassword={showPassword}
+        onTogglePassword={() => setShowPassword((visible) => !visible)}
+        loading={loading}
+        error={error}
+        successMessage={successMessage}
+        onSubmit={handleSubmit}
+        onBack={() => goTo('login')}
       />
     );
   }
@@ -849,6 +961,13 @@ export function LoginPage() {
                   </div>
                 )}
 
+                {successMessage && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', fontSize: 12.5, marginBottom: 12 }}>
+                    <CheckCircle2 style={{ width: 15, height: 15, flexShrink: 0 }} />
+                    <span>{successMessage}</span>
+                  </div>
+                )}
+
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div>
                     <label style={labelStyle} htmlFor="login-email">Correo electrónico</label>
@@ -870,7 +989,7 @@ export function LoginPage() {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
                       <label style={{ ...labelStyle, marginBottom: 0 }} htmlFor="login-pass">Contraseña</label>
-                      <button type="button" onClick={() => setError('Te enviamos un enlace de recuperación a tu correo.')} style={{ fontSize: 11.5, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                      <button type="button" onClick={() => goTo('recovery')} style={{ fontSize: 11.5, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
                         ¿Olvidaste tu contraseña?
                       </button>
                     </div>
@@ -909,6 +1028,151 @@ export function LoginPage() {
                     Créala gratis aquí
                   </button>
                 </p>
+              </div>
+            )}
+
+            {/* --- VISTA RECUPERAR CLAVE --- */}
+            {view === 'recovery' && (
+              <div style={{ animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards' }}>
+                <button
+                  type="button"
+                  onClick={() => goTo('login')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', marginBottom: 12, padding: 0 }}
+                >
+                  <ArrowLeft style={{ width: 14, height: 14 }} />
+                  Volver a iniciar sesión
+                </button>
+
+                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 8px 0' }}>
+                  Recupera tu acceso
+                </h2>
+                <p style={{ fontSize: 12.5, color: '#64748B', lineHeight: 1.5, margin: '0 0 14px' }}>
+                  Escribe el correo de tu cuenta. Te enviaremos un enlace de un solo uso para restablecer la clave.
+                </p>
+
+                {error && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: 12.5, marginBottom: 12 }}>
+                    <AlertCircle style={{ width: 15, height: 15, flexShrink: 0 }} />
+                    <span>{error}</span>
+                  </div>
+                )}
+                {successMessage && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', fontSize: 12.5, marginBottom: 12 }}>
+                    <CheckCircle2 style={{ width: 15, height: 15, flexShrink: 0 }} />
+                    <span>{successMessage}</span>
+                  </div>
+                )}
+
+                {recoveryChecking ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#475569', padding: '10px 0' }}>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Validando el enlace de recuperación…</span>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div>
+                      <label style={labelStyle} htmlFor="recovery-email">Correo electrónico</label>
+                      <div style={{ position: 'relative' }}>
+                        <Mail style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                        <input
+                          id="recovery-email"
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="admin@tunegocio.com"
+                          style={{ ...inputStyle, paddingLeft: 38 }}
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      style={{ width: '100%', padding: '12px 20px', borderRadius: 11, background: C.zinc900, color: '#FFFFFF', fontWeight: 700, fontSize: 14, border: 'none', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: '0 8px 24px -8px rgba(15,23,42,0.16)', opacity: loading ? 0.7 : 1, transition: 'all 0.2s', marginTop: 2 }}
+                    >
+                      {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>Enviar enlace</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* --- VISTA NUEVA CLAVE (enlace de recuperación) --- */}
+            {view === 'reset' && (
+              <div style={{ animation: 'fadeInUp 0.35s cubic-bezier(0.16,1,0.3,1) forwards' }}>
+                <button
+                  type="button"
+                  onClick={() => goTo('login')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', marginBottom: 12, padding: 0 }}
+                >
+                  <ArrowLeft style={{ width: 14, height: 14 }} />
+                  Volver a iniciar sesión
+                </button>
+
+                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 8px 0' }}>
+                  Nueva contraseña
+                </h2>
+                <p style={{ fontSize: 12.5, color: '#64748B', lineHeight: 1.5, margin: '0 0 14px' }}>
+                  {recoveryEmail ? `Cuenta: ${recoveryEmail}. ` : ''}
+                  Mínimo 8 caracteres, con letras y números.
+                </p>
+
+                {error && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: 12.5, marginBottom: 12 }}>
+                    <AlertCircle style={{ width: 15, height: 15, flexShrink: 0 }} />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div>
+                    <label style={labelStyle} htmlFor="reset-pass">Nueva contraseña</label>
+                    <div style={{ position: 'relative' }}>
+                      <Lock style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                      <input
+                        id="reset-pass"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Mínimo 8 caracteres"
+                        style={{ ...inputStyle, paddingLeft: 38, paddingRight: 38 }}
+                      />
+                      <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', padding: 4 }} title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}>
+                        {showPassword ? <EyeOff style={{ width: 15, height: 15 }} /> : <Eye style={{ width: 15, height: 15 }} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={labelStyle} htmlFor="reset-confirm">Confirmar contraseña</label>
+                    <div style={{ position: 'relative' }}>
+                      <Lock style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                      <input
+                        id="reset-confirm"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Repite tu clave"
+                        style={{ ...inputStyle, paddingLeft: 38 }}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    style={{ width: '100%', padding: '12px 20px', borderRadius: 11, background: C.zinc900, color: '#FFFFFF', fontWeight: 700, fontSize: 14, border: 'none', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: '0 8px 24px -8px rgba(15,23,42,0.16)', opacity: loading ? 0.7 : 1, transition: 'all 0.2s', marginTop: 2 }}
+                  >
+                    {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Guardar nueva clave</span>
+                  </button>
+                </form>
               </div>
             )}
 
