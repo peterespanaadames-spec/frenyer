@@ -1607,12 +1607,16 @@ export function Mobile2ProfileUsers() {
       setFormError('Marca al menos un permiso para el usuario.');
       return;
     }
-    const occupied = takenBy(form.role, editing?.id);
-    if (occupied) {
-      setFormError(
-        `Ya existe un ${form.role} (${occupied.name}). Solo se permite uno por negocio.`
-      );
-      return;
+    // En altas se delega al servidor: primero verifica si el correo ya
+    // pertenece a otro usuario y solo después los cupos/roles del negocio.
+    if (editing) {
+      const occupied = takenBy(form.role, editing.id);
+      if (occupied) {
+        setFormError(
+          `Ya existe un ${form.role} (${occupied.name}). Solo se permite uno por negocio.`
+        );
+        return;
+      }
     }
 
     const payload: M2UserInput = {

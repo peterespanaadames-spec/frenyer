@@ -7001,6 +7001,15 @@ async function isUserInOrganization(orgId: string, id?: string, email?: string):
   return false;
 }
 
+const EMAIL_ALREADY_REGISTERED_ERROR =
+  'Ese correo ya pertenece a otro usuario registrado. Usa un correo diferente.';
+
+function isDuplicateEmailAuthError(message?: string): boolean {
+  return /already (registered|been registered|exists)|user with this email/i.test(
+    String(message || '')
+  );
+}
+
 async function findAuthUserByEmail(email: string): Promise<any | null> {
   const adminClient = getSupabaseAdminClient();
   if (!adminClient) return null;
@@ -7020,6 +7029,30 @@ async function findAuthUserByEmail(email: string): Promise<any | null> {
     console.warn('Aviso buscando usuario existente en Auth:', err);
   }
   return null;
+}
+
+/**
+ * Comprueba ANTES de validar cupos o roles si el correo ya está registrado
+ * (perfil o cuenta de Supabase Auth). Un correo existente pertenece a otro
+ * usuario y no se reutiliza ni se sobrescribe su contraseña.
+ */
+async function isEmailAlreadyRegistered(email: string): Promise<boolean> {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return false;
+
+  try {
+    const profileRes = await supabaseServiceRestRequest(
+      `profiles?select=id&email=eq.${encodeURIComponent(cleanEmail)}&limit=1`
+    );
+    if (!profileRes.error && Array.isArray(profileRes.data) && profileRes.data.length > 0) {
+      return true;
+    }
+  } catch (err) {
+    console.warn('Aviso consultando perfiles por correo registrado:', err);
+  }
+
+  const authUser = await findAuthUserByEmail(cleanEmail);
+  return Boolean(authUser?.id);
 }
 
 app.get('/api/users', async (req, res: AuthenticatedResponse) => {
@@ -7068,6 +7101,15 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
       });
     }
 
+    // Antes de cupos o roles, verificar si el correo ya está en la base de
+    // datos: si existe, pertenece a otro usuario y debe pedirse otro correo.
+    if (await isEmailAlreadyRegistered(cleanEmail)) {
+      return res.status(409).json({
+        success: false,
+        error: EMAIL_ALREADY_REGISTERED_ERROR
+      });
+    }
+
     // Reglas del negocio: máximo 3 usuarios internos y un solo usuario por rol,
     // contando únicamente los usuarios de la organización activa.
     const orgUsers = await listOrganizationUsers(orgId);
@@ -7105,7 +7147,6 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
     const adminClient = getSupabaseAdminClient();
     let authUserId = '';
     let createdAuthUserId: string | null = null;
-    let reusedOrphan = false;
 
     if (adminClient) {
       const { data: adminData, error: adminError } = await adminClient.auth.admin.createUser({
@@ -7119,44 +7160,16 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
         createdAuthUserId = authUserId;
       } else {
         const existingAuth = await findAuthUserByEmail(cleanEmail);
-        if (existingAuth?.id) {
-          const { data: memberships, error: memQueryError } = await supabaseServer
-            .from('organization_members')
-            .select('organization_id')
-            .eq('user_id', existingAuth.id);
-          if (memQueryError) {
-            console.warn('Aviso consultando membresías del usuario existente:', memQueryError);
-          }
-          if (Array.isArray(memberships) && memberships.length > 0) {
-            return res.status(409).json({
-              success: false,
-              error: 'Ese correo ya pertenece a una cuenta registrada. Usa otro correo.'
-            });
-          }
-          // Cuenta huérfana en Auth (sin organización): se reutiliza actualizando
-          // su contraseña y confirmación, solo tras validar que no tiene membresías.
-          const { error: updateAuthError } = await adminClient.auth.admin.updateUserById(
-            existingAuth.id,
-            {
-              password,
-              email_confirm: true,
-              user_metadata: { full_name: cleanName, role: canonicalRole }
-            }
-          );
-          if (updateAuthError) {
-            return res.status(500).json({
-              success: false,
-              error: `No se pudo habilitar la cuenta de acceso: ${updateAuthError.message}`
-            });
-          }
-          authUserId = existingAuth.id;
-          reusedOrphan = true;
-        } else {
-          return res.status(500).json({
+        if (existingAuth?.id || isDuplicateEmailAuthError(adminError?.message)) {
+          return res.status(409).json({
             success: false,
-            error: `No se pudo crear la cuenta de acceso: ${adminError?.message || 'error desconocido en Auth'}`
+            error: EMAIL_ALREADY_REGISTERED_ERROR
           });
         }
+        return res.status(500).json({
+          success: false,
+          error: `No se pudo crear la cuenta de acceso: ${adminError?.message || 'error desconocido en Auth'}`
+        });
       }
     } else {
       // Sin cliente admin: solo se acepta un alta real de Supabase Auth.
@@ -7265,7 +7278,6 @@ app.post('/api/users', async (req, res: AuthenticatedResponse) => {
     return res.json({
       success: true,
       data: newUser,
-      reusedExistingAuth: reusedOrphan,
       message: 'Usuario registrado exitosamente.'
     });
   } catch (err: any) {
@@ -12985,6 +12997,11 @@ app.post('/api/auth/register', async (req, res) => {
   const customerRequestRoles = new Set(['cliente', 'customer', 'viewer', 'visitante']);
   const targetRole = customerRequestRoles.has(requestedRoleValue) ? 'cliente' : 'gerente';
 
+  if (await isEmailAlreadyRegistered(cleanEmail)) {
+    logAuthEvent('REGISTRO_FALLIDO', ip, `email=${cleanEmail} motivo=correo ya registrado`);
+    return res.status(409).json({ success: false, error: EMAIL_ALREADY_REGISTERED_ERROR });
+  }
+
   const result = await supabaseAuthRequest('signup', {
     email: cleanEmail,
     password: String(password),
@@ -12996,6 +13013,10 @@ app.post('/api/auth/register', async (req, res) => {
   });
 
   if (result.error) {
+    if (isDuplicateEmailAuthError(result.error)) {
+      logAuthEvent('REGISTRO_FALLIDO', ip, `email=${cleanEmail} motivo=correo ya registrado`);
+      return res.status(409).json({ success: false, error: EMAIL_ALREADY_REGISTERED_ERROR });
+    }
     logAuthEvent('REGISTRO_FALLIDO', ip, `email=${cleanEmail} motivo=${result.error}`);
     return res.status(400).json({ success: false, error: result.error });
   }
