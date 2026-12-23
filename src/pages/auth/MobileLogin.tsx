@@ -1,5 +1,7 @@
 import { ArrowLeft, CircleAlert, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import welcomeImage from '../../../imagensystem/bienvenida-la-ñapa.webp';
+import type { LoginMethod } from '../../lib/auth/otp';
+import { MobileLoginTabs } from './MobileLoginTabs';
 import './mobileLogin.css';
 
 interface MobileLoginProps {
@@ -9,6 +11,8 @@ interface MobileLoginProps {
   onPasswordChange: (value: string) => void;
   showPassword: boolean;
   onTogglePassword: () => void;
+  loginMethod: LoginMethod;
+  onLoginMethodChange: (method: LoginMethod) => void;
   loading: boolean;
   error: string | null;
   successMessage?: string | null;
@@ -29,6 +33,8 @@ export function MobileLogin({
   onPasswordChange,
   showPassword,
   onTogglePassword,
+  loginMethod,
+  onLoginMethodChange,
   loading,
   error,
   successMessage,
@@ -50,6 +56,8 @@ export function MobileLogin({
       </div>
 
       <h1 className="ml-title">Bienvenido de nuevo</h1>
+
+      <MobileLoginTabs value={loginMethod} onChange={onLoginMethodChange} />
 
       {error ? (
         <div className="ml-error" role="alert">

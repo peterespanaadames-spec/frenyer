@@ -57,6 +57,7 @@ interface AuthContextType {
   userOrganizations: UserOrganization[];
   isLoading: boolean;
   signInWithEmail: (email: string, password: string) => Promise<{ error: AuthErrorLike | null }>;
+  signInWithEmailCode: (email: string, code: string) => Promise<{ error: AuthErrorLike | null }>;
   signUpWithEmail: (email: string, password: string, fullName: string, role?: string) => Promise<{ error: AuthErrorLike | null }>;
   signInWithAccessKey: (accessKey: string, email?: string) => Promise<{ error: AuthErrorLike | null }>;
   signInWithGoogle: () => Promise<{ error: AuthErrorLike | null }>;
@@ -366,6 +367,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const signInWithEmailCode = async (email: string, code: string) => {
+    try {
+      const json = await apiPost(
+        '/api/auth/otp/verify',
+        { email, code },
+        'El código es incorrecto o expiró. Solicita uno nuevo.'
+      );
+      // Sesión nueva: descarta la actividad de la pestaña anterior.
+      resetStoredActivity();
+      setSessionHandle(json.data?.sessionId || null);
+      await applySession(json.data);
+      window.dispatchEvent(new CustomEvent('frenyer:auth-changed', { detail: { skipBootstrap: true } }));
+      return { error: null };
+    } catch (err: any) {
+      return { error: { message: err.message } };
+    }
+  };
+
   const signUpWithEmail = async (email: string, password: string, fullName: string, role?: string) => {
     try {
       const json = await apiPost('/api/auth/register', { email, password, fullName, role }, 'No se pudo completar el registro.');
@@ -463,6 +482,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     userOrganizations,
     isLoading,
     signInWithEmail,
+    signInWithEmailCode,
     signUpWithEmail,
     signInWithAccessKey,
     signInWithGoogle,

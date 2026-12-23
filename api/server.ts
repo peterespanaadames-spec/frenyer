@@ -12761,6 +12761,199 @@ app.post('/api/auth/login', async (req, res) => {
   });
 });
 
+/* ---------------------- Acceso con codigo OTP al correo -------------------- */
+// Flujo alternativo (Login B): se envia un codigo de un solo uso al correo de
+// una cuenta existente y se canjea en el servidor por la misma sesion httpOnly
+// del Login A. La solicitud responde siempre igual para no revelar cuentas.
+// Supabase permite codigos de 6 a 10 digitos (el proyecto usa 8 por defecto),
+// por eso se acepta ese rango tal como lo exige el proveedor.
+
+const OTP_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const OTP_CODE_RE = /^\d{6,10}$/;
+const OTP_GENERIC_MESSAGE =
+  'Si el correo está registrado, te enviamos un código de acceso. Revisa también la carpeta de spam.';
+
+app.post('/api/auth/otp/request', async (req, res) => {
+  const ip = getClientIp(req);
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+  if (!OTP_EMAIL_RE.test(cleanEmail)) {
+    return res.status(400).json({ success: false, error: 'Ingresa un correo electrónico válido.' });
+  }
+
+  const ipLimit = checkRateLimit(`otp-request:${ip}`, 10, 15 * 60_000);
+  const emailLimit = checkRateLimit(`otp-request-email:${cleanEmail}`, 5, 15 * 60_000);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    logAuthEvent('LOGIN_OTP_LIMITADO', ip, 'solicitud de codigo excedio el limite');
+    return res.status(429).json({
+      success: false,
+      error: 'Demasiadas solicitudes de código. Espera unos minutos antes de reintentar.'
+    });
+  }
+
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      success: false,
+      error: 'El acceso con código por correo no está disponible en este servidor.'
+    });
+  }
+
+  try {
+    const authUser = await findAuthUserByEmail(cleanEmail);
+    if (authUser?.id) {
+      const { data: profile } = await supabaseServer
+        .from('profiles')
+        .select('active')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (profile?.active === false) {
+        logAuthEvent('LOGIN_OTP_IGNORADO', ip, 'cuenta inactiva');
+      } else {
+        const result = await supabaseAuthRequest('otp', {
+          email: cleanEmail,
+          create_user: false
+        });
+        logAuthEvent(
+          'LOGIN_OTP_SOLICITADO',
+          ip,
+          `email=${cleanEmail} estado=${result.status}${result.error ? ` aviso=${result.error}` : ''}`
+        );
+      }
+    } else {
+      logAuthEvent('LOGIN_OTP_IGNORADO', ip, 'correo sin cuenta asociada');
+    }
+  } catch (err) {
+    console.warn('Aviso solicitando código de acceso:', err);
+  }
+
+  return res.json({ success: true, data: { message: OTP_GENERIC_MESSAGE } });
+});
+
+app.post('/api/auth/otp/verify', async (req, res) => {
+  const ip = getClientIp(req);
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const cleanCode = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '').slice(0, 10) : '';
+
+  if (!OTP_EMAIL_RE.test(cleanEmail)) {
+    return res.status(400).json({ success: false, error: 'Ingresa un correo electrónico válido.' });
+  }
+  if (!OTP_CODE_RE.test(cleanCode)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Ingresa el código de acceso que enviamos a tu correo.'
+    });
+  }
+
+  const ipLimit = checkRateLimit(`otp-verify:${ip}`, 20, 15 * 60_000);
+  const emailLimit = checkRateLimit(`otp-verify-email:${cleanEmail}`, 10, 15 * 60_000);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    logAuthEvent('LOGIN_OTP_LIMITADO', ip, 'verificacion de codigo excedio el limite');
+    return res.status(429).json({
+      success: false,
+      error: `Demasiados intentos con el código. Espera ${Math.max(
+        ipLimit.retryAfterSeconds,
+        emailLimit.retryAfterSeconds
+      )} segundos antes de reintentar.`
+    });
+  }
+
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      success: false,
+      error: 'El acceso con código por correo no está disponible en este servidor.'
+    });
+  }
+
+  const verified = await supabaseAuthRequest('verify', {
+    email: cleanEmail,
+    token: cleanCode,
+    type: 'email'
+  });
+
+  if (verified.error || !verified.data?.access_token) {
+    logAuthEvent(
+      'LOGIN_OTP_FALLIDO',
+      ip,
+      `email=${cleanEmail} motivo=${verified.error || 'sin token'}`
+    );
+    return res.status(401).json({
+      success: false,
+      error: 'El código es incorrecto o expiró. Solicita uno nuevo.'
+    });
+  }
+
+  // Solo se aceptan sesiones emitidas por verificacion OTP (amr=otp).
+  if (!isOtpAccessToken(verified.data.access_token)) {
+    logAuthEvent('LOGIN_OTP_FALLIDO', ip, `email=${cleanEmail} motivo=token_no_otp`);
+    return res.status(401).json({
+      success: false,
+      error: 'El código es incorrecto o expiró. Solicita uno nuevo.'
+    });
+  }
+
+  const resolved = await resolveSessionUser(verified.data.access_token);
+  if (!resolved) {
+    try {
+      await supabaseAuthRequest('logout', {}, 'POST', verified.data.access_token);
+    } catch {
+      // El token no se entrega al cliente y expira por sí solo.
+    }
+    logAuthEvent('LOGIN_OTP_FALLIDO', ip, `email=${cleanEmail} motivo=cuenta_no_habilitada`);
+    return res.status(401).json({
+      success: false,
+      error: 'No se pudo iniciar sesión con este código. La cuenta puede estar inactiva o sin organización asignada.'
+    });
+  }
+
+  const resolvedRole = resolved.role || 'admin';
+  const resolvedOrgId = resolved.organizationId;
+  const resolvedUserId = resolved.user?.id || '';
+
+  resetRateLimit(`otp-verify:${ip}`);
+  resetRateLimit(`otp-verify-email:${cleanEmail}`);
+
+  // Mantiene la misma política de sesión única del Login A.
+  await enforceSingleSessionOnLogin(
+    req,
+    verified.data.access_token,
+    resolvedUserId,
+    resolvedRole,
+    resolvedOrgId,
+    cleanEmail
+  );
+
+  setSessionCookie(res, SESSION_COOKIE, verified.data.access_token, req);
+  if (verified.data.refresh_token) {
+    setSessionCookie(res, REFRESH_COOKIE, verified.data.refresh_token, req);
+  }
+  const sessionId = issueOpaqueSession(
+    verified.data.access_token,
+    resolvedUserId,
+    verified.data.refresh_token,
+    false
+  );
+
+  logAuthEvent('LOGIN_OTP_OK', ip, `email=${cleanEmail} rol=${resolvedRole}`);
+
+  if (sessionCache.has(verified.data.access_token)) {
+    const entry = sessionCache.get(verified.data.access_token)!;
+    entry.name = resolved.name || '';
+    entry.permissions = resolved.permissions || resolveEffectivePermissions(resolvedRole, []);
+  }
+
+  return res.json({
+    success: true,
+    data: {
+      user: { email: cleanEmail, id: resolvedUserId, name: resolved.name || '' },
+      role: resolvedRole,
+      organizationId: resolvedOrgId,
+      permissions: resolved.permissions || resolveEffectivePermissions(resolvedRole, []),
+      sessionId
+    }
+  });
+});
+
 /** Registro de cuenta, resuelto por el servidor. */
 app.post('/api/auth/register', async (req, res) => {
   const ip = getClientIp(req);

@@ -6,8 +6,16 @@ import { getActiveExchangeRate } from '../../lib/currency';
 import { getMobileVersion, resolveMobileLanding, useIsMobileViewport, useIsPhoneViewport } from '../../lib/mobileExperience';
 import { MobileWelcome } from './MobileWelcome';
 import { MobileLogin } from './MobileLogin';
+import { MobileOtpLogin } from './MobileOtpLogin';
 import { MobileRegister } from './MobileRegister';
 import { MobileRecovery } from './MobileRecovery';
+import {
+  normalizeOtpCode,
+  requestLoginCode,
+  validateOtpCode,
+  validateOtpEmail,
+  type LoginMethod
+} from '../../lib/auth/otp';
 import {
   completePasswordRecovery,
   consumeRecoveryLink,
@@ -25,6 +33,7 @@ import {
   ArrowLeft,
   AlertCircle,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Zap,
   Coins,
@@ -63,7 +72,7 @@ type AuthView = 'welcome' | 'login' | 'register' | 'recovery' | 'reset';
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { signInWithEmail, signUpWithEmail } = useAuth();
+  const { signInWithEmail, signInWithEmailCode, signUpWithEmail } = useAuth();
   const isPhoneViewport = useIsMobileViewport();
   const isPhoneAnyOrientation = useIsPhoneViewport();
   // Si la versión elegida es Móvil 2, girar el teléfono no debe cambiar a la
@@ -83,6 +92,11 @@ export function LoginPage() {
   // Recuperación de clave: correo verificado y estado del enlace.
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryChecking, setRecoveryChecking] = useState(false);
+  // Login A (contraseña) y Login B (código de acceso al correo).
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>('password');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSentEmail, setOtpSentEmail] = useState<string | null>(null);
+  const otpSent = Boolean(otpSentEmail && otpSentEmail === email.trim().toLowerCase());
   const [view, setView] = useState<AuthView>(
     isRegisterInitial ? 'register' : isRecoveryInitial ? 'recovery' : 'welcome'
   );
@@ -200,6 +214,59 @@ export function LoginPage() {
       .finally(() => setRecoveryChecking(false));
   }, [isRecoveryInitial]);
 
+  const navigateAfterLogin = () => {
+    // Móvil en teléfono: primero se elige la versión (Móvil 1 o Móvil 2).
+    // En escritorio resolveMobileLanding() devuelve null y nada cambia.
+    const nextParam = new URLSearchParams(location.search).get('next');
+    if (nextParam && nextParam.startsWith('/movil')) {
+      navigate(nextParam, { replace: true });
+    } else {
+      const mobileLanding = resolveMobileLanding();
+      if (mobileLanding) {
+        navigate(mobileLanding, { replace: true });
+      } else if (isInternalRole(localStorage.getItem('frenyer_user_role'))) {
+        navigate('/dashboard', { replace: true });
+      } else {
+        navigate('/', { replace: true });
+      }
+    }
+  };
+
+  const switchLoginMethod = (method: LoginMethod) => {
+    setLoginMethod(method);
+    setError(null);
+    setSuccessMessage(null);
+  };
+
+  const handleRequestOtpCode = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const emailError = validateOtpEmail(cleanEmail);
+    if (emailError) {
+      setError(emailError);
+      return;
+    }
+    setError(null);
+    setSuccessMessage(null);
+    setLoading(true);
+    try {
+      const message = await requestLoginCode(cleanEmail);
+      setOtpSentEmail(cleanEmail);
+      setOtpCode('');
+      setSuccessMessage(message);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo enviar el código de acceso.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetOtpRequest = () => {
+    setOtpSentEmail(null);
+    setOtpCode('');
+    setError(null);
+    setSuccessMessage(null);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -242,11 +309,43 @@ export function LoginPage() {
         const message = await completePasswordRecovery(password);
         setPassword('');
         setConfirmPassword('');
+        setLoginMethod('password');
+        setOtpSentEmail(null);
+        setOtpCode('');
         setView('login');
         setIsRegister(false);
         setSuccessMessage(message);
       } catch (err: any) {
         setError(err?.message || 'No se pudo actualizar la contraseña.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // --- Login B: código OTP de un solo uso enviado al correo ---
+    if (view === 'login' && loginMethod === 'code') {
+      const otpEmail = cleanEmail.toLowerCase();
+      if (!otpSent) {
+        await handleRequestOtpCode();
+        return;
+      }
+      const cleanCode = normalizeOtpCode(otpCode);
+      const codeError = validateOtpCode(cleanCode);
+      if (codeError) {
+        setError(codeError);
+        return;
+      }
+      setLoading(true);
+      try {
+        const { error: signInError } = await signInWithEmailCode(otpEmail, cleanCode);
+        if (signInError) {
+          setError(signInError.message || 'El código es incorrecto o expiró. Solicita uno nuevo.');
+        } else {
+          navigateAfterLogin();
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Error inesperado al iniciar sesión.');
       } finally {
         setLoading(false);
       }
@@ -297,21 +396,7 @@ export function LoginPage() {
         if (signInError) {
           setError(signInError.message || 'Error al iniciar sesión. Verifica tu correo y contraseña.');
         } else {
-          // Móvil en teléfono: primero se elige la versión (Móvil 1 o Móvil 2).
-          // En escritorio resolveMobileLanding() devuelve null y nada cambia.
-          const nextParam = new URLSearchParams(location.search).get('next');
-          if (nextParam && nextParam.startsWith('/movil')) {
-            navigate(nextParam, { replace: true });
-          } else {
-            const mobileLanding = resolveMobileLanding();
-            if (mobileLanding) {
-              navigate(mobileLanding, { replace: true });
-            } else if (isInternalRole(localStorage.getItem('frenyer_user_role'))) {
-              navigate('/dashboard', { replace: true });
-            } else {
-              navigate('/', { replace: true });
-            }
-          }
+          navigateAfterLogin();
         }
       } catch (err: any) {
         setError(err?.message || 'Error inesperado al iniciar sesión.');
@@ -342,6 +427,24 @@ export function LoginPage() {
     marginBottom: 4
   };
 
+  const otpSubmitStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '12px 20px',
+    borderRadius: 11,
+    background: C.zinc900,
+    color: '#FFFFFF',
+    fontWeight: 700,
+    fontSize: 14,
+    border: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    boxShadow: '0 8px 24px -8px rgba(15,23,42,0.16)',
+    transition: 'all 0.2s',
+    marginTop: 2
+  };
+
   const goTo = (v: AuthView) => {
     setView(v);
     setError(null);
@@ -359,6 +462,29 @@ export function LoginPage() {
   // En el teléfono, el inicio de sesión usa la variante amarilla de letras
   // grandes. Escritorio y tablet (768 px o más) siguen con el diseño actual.
   if (showMobileLogin && view === 'login') {
+    if (loginMethod === 'code') {
+      return (
+        <MobileOtpLogin
+          email={email}
+          onEmailChange={setEmail}
+          code={otpCode}
+          onCodeChange={setOtpCode}
+          codeSent={otpSent}
+          codeSentEmail={otpSentEmail}
+          loginMethod={loginMethod}
+          onLoginMethodChange={switchLoginMethod}
+          loading={loading}
+          error={error}
+          successMessage={successMessage}
+          onSubmit={handleSubmit}
+          onResend={handleRequestOtpCode}
+          onChangeEmail={resetOtpRequest}
+          onBack={() => goTo('welcome')}
+          onRegister={() => goTo('register')}
+          onForgotPassword={() => goTo('recovery')}
+        />
+      );
+    }
     return (
       <MobileLogin
         email={email}
@@ -367,6 +493,8 @@ export function LoginPage() {
         onPasswordChange={setPassword}
         showPassword={showPassword}
         onTogglePassword={() => setShowPassword((visible) => !visible)}
+        loginMethod={loginMethod}
+        onLoginMethodChange={switchLoginMethod}
         loading={loading}
         error={error}
         successMessage={successMessage}
@@ -950,9 +1078,30 @@ export function LoginPage() {
                   Volver al inicio
                 </button>
 
-                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 16px 0' }}>
+                <h2 style={{ fontSize: 22, fontWeight: 800, color: C.zinc900, letterSpacing: '-0.02em', margin: '0 0 14px 0' }}>
                   Bienvenido de nuevo
                 </h2>
+
+                <div className="auth-login-tabs" role="group" aria-label="Forma de inicio de sesión">
+                  <button
+                    type="button"
+                    className={`auth-login-tab${loginMethod === 'password' ? ' is-active' : ''}`}
+                    aria-pressed={loginMethod === 'password'}
+                    onClick={() => switchLoginMethod('password')}
+                  >
+                    <Lock style={{ width: 15, height: 15 }} aria-hidden="true" />
+                    <span>Contraseña</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`auth-login-tab${loginMethod === 'code' ? ' is-active' : ''}`}
+                    aria-pressed={loginMethod === 'code'}
+                    onClick={() => switchLoginMethod('code')}
+                  >
+                    <KeyRound style={{ width: 15, height: 15 }} aria-hidden="true" />
+                    <span>Código al correo</span>
+                  </button>
+                </div>
 
                 {error && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: 12.5, marginBottom: 12 }}>
@@ -968,59 +1117,158 @@ export function LoginPage() {
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div>
-                    <label style={labelStyle} htmlFor="login-email">Correo electrónico</label>
-                    <div style={{ position: 'relative' }}>
-                      <Mail style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
-                      <input
-                        id="login-email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="admin@tunegocio.com"
-                        style={{ ...inputStyle, paddingLeft: 38 }}
-                      />
+                {loginMethod === 'password' ? (
+                  <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div>
+                      <label style={labelStyle} htmlFor="login-email">Correo electrónico</label>
+                      <div style={{ position: 'relative' }}>
+                        <Mail style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                        <input
+                          id="login-email"
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="admin@tunegocio.com"
+                          style={{ ...inputStyle, paddingLeft: 38 }}
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <label style={{ ...labelStyle, marginBottom: 0 }} htmlFor="login-pass">Contraseña</label>
-                      <button type="button" onClick={() => goTo('recovery')} style={{ fontSize: 11.5, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                        ¿Olvidaste tu contraseña?
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <label style={{ ...labelStyle, marginBottom: 0 }} htmlFor="login-pass">Contraseña</label>
+                        <button type="button" onClick={() => goTo('recovery')} style={{ fontSize: 11.5, fontWeight: 600, color: '#64748B', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                          ¿Olvidaste tu contraseña?
+                        </button>
+                      </div>
+                      <div style={{ position: 'relative' }}>
+                        <Lock style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                        <input
+                          id="login-pass"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          style={{ ...inputStyle, paddingLeft: 38, paddingRight: 38 }}
+                        />
+                        <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', padding: 4 }} title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}>
+                          {showPassword ? <EyeOff style={{ width: 15, height: 15 }} /> : <Eye style={{ width: 15, height: 15 }} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      style={{ ...otpSubmitStyle, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1 }}
+                    >
+                      {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>Iniciar Sesión</span>
+                      {!loading && <ArrowLeft style={{ width: 15, height: 15, color: C.gold, transform: 'rotate(180deg)' }} />}
+                    </button>
+                  </form>
+                ) : !otpSent ? (
+                  <form key="otp-request" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <p style={{ margin: 0, fontSize: 12.5, color: '#64748B', lineHeight: 1.5 }}>
+                      Te enviaremos un código de acceso a tu correo. Con ese código entras sin necesitar tu contraseña.
+                    </p>
+
+                    <div>
+                      <label style={labelStyle} htmlFor="login-otp-email">Correo electrónico</label>
+                      <div style={{ position: 'relative' }}>
+                        <Mail style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                        <input
+                          id="login-otp-email"
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="admin@tunegocio.com"
+                          style={{ ...inputStyle, paddingLeft: 38 }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      style={{ ...otpSubmitStyle, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1 }}
+                    >
+                      {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>Enviar código</span>
+                      {!loading && <ArrowLeft style={{ width: 15, height: 15, color: C.gold, transform: 'rotate(180deg)' }} />}
+                    </button>
+                  </form>
+                ) : (
+                  <form key="otp-verify" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <p style={{ margin: 0, fontSize: 12.5, color: '#64748B', lineHeight: 1.5 }}>
+                      Escribe el código que enviamos a{' '}
+                      <strong style={{ color: C.zinc900 }}>{otpSentEmail}</strong>. Es de un solo uso y vence automáticamente.
+                    </p>
+
+                    <div>
+                      <label style={labelStyle} htmlFor="login-otp-code">Código de acceso</label>
+                      <div style={{ position: 'relative' }}>
+                        <KeyRound style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
+                        <input
+                          id="login-otp-code"
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={10}
+                          required
+                          autoComplete="one-time-code"
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(normalizeOtpCode(e.target.value))}
+                          placeholder="000000"
+                          style={{
+                            ...inputStyle,
+                            paddingLeft: 38,
+                            textAlign: 'center',
+                            letterSpacing: '0.3em',
+                            fontWeight: 800,
+                            fontSize: 20,
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      style={{ ...otpSubmitStyle, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1 }}
+                    >
+                      {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>Entrar con código</span>
+                      {!loading && <ArrowLeft style={{ width: 15, height: 15, color: C.gold, transform: 'rotate(180deg)' }} />}
+                    </button>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px' }}>
+                      <button
+                        type="button"
+                        className="auth-link-btn"
+                        onClick={() => void handleRequestOtpCode()}
+                        disabled={loading}
+                      >
+                        Reenviar código
+                      </button>
+                      <button
+                        type="button"
+                        className="auth-link-btn"
+                        onClick={resetOtpRequest}
+                        disabled={loading}
+                      >
+                        Usar otro correo
                       </button>
                     </div>
-                    <div style={{ position: 'relative' }}>
-                      <Lock style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: '#94A3B8' }} />
-                      <input
-                        id="login-pass"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="current-password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        style={{ ...inputStyle, paddingLeft: 38, paddingRight: 38 }}
-                      />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', padding: 4 }} title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}>
-                        {showPassword ? <EyeOff style={{ width: 15, height: 15 }} /> : <Eye style={{ width: 15, height: 15 }} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    style={{ width: '100%', padding: '12px 20px', borderRadius: 11, background: C.zinc900, color: '#FFFFFF', fontWeight: 700, fontSize: 14, border: 'none', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: '0 8px 24px -8px rgba(15,23,42,0.16)', opacity: loading ? 0.7 : 1, transition: 'all 0.2s', marginTop: 2 }}
-                  >
-                    {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>Iniciar Sesión</span>
-                    {!loading && <ArrowLeft style={{ width: 15, height: 15, color: C.gold, transform: 'rotate(180deg)' }} />}
-                  </button>
-                </form>
+                  </form>
+                )}
 
                 <p style={{ marginTop: 16, marginBottom: 0, textAlign: 'center', fontSize: 12, color: '#64748B' }}>
                   ¿Aún no tienes cuenta en Frenyer?{' '}
@@ -1322,6 +1570,60 @@ export function LoginPage() {
           background: #FFFFFF !important;
           border-color: #18181B !important;
           box-shadow: 0 0 0 2px rgba(24,24,27,0.1) !important;
+        }
+        .auth-login-tabs {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px;
+          margin: 0 0 14px;
+          padding: 4px;
+          background: #F8FAFC;
+          border: 1px solid #E2E8F0;
+          border-radius: 12px;
+        }
+        .auth-login-tab {
+          min-width: 0;
+          min-height: 40px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          padding: 8px 6px;
+          border: 0;
+          border-radius: 9px;
+          background: transparent;
+          color: #64748B;
+          font-family: inherit;
+          font-size: 13px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: background 0.2s, color 0.2s;
+        }
+        .auth-login-tab.is-active {
+          background: #18181B;
+          color: #FFFFFF;
+        }
+        .auth-login-tab:focus-visible,
+        .auth-link-btn:focus-visible {
+          outline: 3px solid #FACC15;
+          outline-offset: 2px;
+        }
+        .auth-link-btn {
+          min-height: 36px;
+          padding: 6px 2px;
+          border: 0;
+          border-radius: 4px;
+          background: none;
+          color: #18181B;
+          font-family: inherit;
+          font-size: 12.5px;
+          font-weight: 700;
+          text-decoration: underline;
+          cursor: pointer;
+        }
+        .auth-link-btn:disabled {
+          opacity: 0.55;
+          cursor: not-allowed;
         }
         button:hover { opacity: 0.92; }
       `}</style>

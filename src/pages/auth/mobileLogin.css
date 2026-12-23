@@ -175,6 +175,124 @@
   color: #2f2f2f;
 }
 
+.ml-hint strong {
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+/* Selector Login A / Login B en el teléfono */
+.ml-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 4px;
+  background: #ffffff;
+  border: 2px solid #141414;
+  border-radius: 14px;
+}
+
+.ml-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #3f3f46;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+
+.ml-tab.is-active {
+  background: #141414;
+  color: #ffffff;
+}
+
+.ml-tab svg {
+  flex: 0 0 auto;
+}
+
+.ml-tab:focus-visible {
+  outline: 3px solid #141414;
+  outline-offset: 2px;
+}
+
+.ml-input--code {
+  padding: 0 12px;
+}
+
+.ml-input--code input {
+  height: 58px;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ml-otp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: -2px;
+}
+
+.ml-link-btn {
+  min-height: 36px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #141414;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ml-link-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ml-link-btn:focus-visible {
+  outline: 3px solid #141414;
+  outline-offset: 2px;
+}
+
+.ml-otp-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #2f2f2f;
+}
+
+.ml-otp-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.ml-forgot.ml-forgot--center {
+  align-self: center;
+  margin-top: 10px;
+}
+
 .ml-forgot {
   align-self: flex-end;
   margin-top: -4px;
@@ -226,6 +344,9 @@
 }
 
 .mr-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin-bottom: 12px;
   padding: 10px 12px;
   background: #ffffff;
@@ -234,6 +355,30 @@
   color: #15803d;
   font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.4;
+}
+
+.mr-success svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+@media (max-width: 360px) {
+  .ml-tab {
+    gap: 4px;
+    padding: 4px 2px;
+    font-size: 12px;
+  }
+
+  .ml-tab svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .ml-input--code input {
+    font-size: 23px;
+    letter-spacing: 0.24em;
+  }
 }
 
 @media (max-height: 700px) {
