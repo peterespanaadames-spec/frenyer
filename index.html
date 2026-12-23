@@ -19,6 +19,22 @@
     <meta property="og:description" content="Sistema de gestión empresarial para ventas, inventario, finanzas, cuentas por cobrar y pagar, proveedores y asistente Alma." />
   </head>
   <body>
+    <script>
+      // Si un enlace de recuperación aterriza en /auth/callback u otra ruta
+      // (Site URL de Supabase), se traslada a /recuperar-clave antes de cargar
+      // la app para conservar el token y evitar el error de autenticación.
+      (function () {
+        var hash = window.location.hash || '';
+        var search = window.location.search || '';
+        var combined = search + '&' + hash;
+        var isRecovery =
+          combined.indexOf('type=recovery') !== -1 ||
+          combined.indexOf('error_code=otp_expired') !== -1;
+        if (isRecovery && window.location.pathname.indexOf('/recuperar-clave') !== 0) {
+          window.location.replace('/recuperar-clave' + search + hash);
+        }
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

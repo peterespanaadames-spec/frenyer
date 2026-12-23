@@ -3,12 +3,39 @@ import { useNavigate } from 'react-router-dom';
 import { Sparkles, AlertCircle } from 'lucide-react';
 import { setSessionHandle, withSessionInit } from '../../lib/supabase/api';
 
+/**
+ * Detecta si el callback trae un enlace de recuperación de clave. Supabase
+ * puede caer en esta ruta (Site URL) si /recuperar-clave no está en su lista
+ * de Redirect URLs; en ese caso se traslada el token a la pantalla correcta.
+ */
+function recoveryLandingUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  const combined = `${search}&${hash}`;
+  const isRecovery =
+    combined.includes('type=recovery') ||
+    combined.includes('error_code=otp_expired') ||
+    combined.includes('recovery_token=');
+  if (!isRecovery || window.location.pathname.startsWith('/recuperar-clave')) return null;
+  return `/recuperar-clave${search}${hash}`;
+}
+
 export function AuthCallback() {
   const navigate = useNavigate();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isRecoveryRedirect] = useState(() => recoveryLandingUrl() !== null);
 
   useEffect(() => {
     let isMounted = true;
+
+    const recoveryTarget = recoveryLandingUrl();
+    if (recoveryTarget) {
+      window.location.replace(recoveryTarget);
+      return () => {
+        isMounted = false;
+      };
+    }
 
     const processAuth = async () => {
       try {
@@ -75,8 +102,14 @@ export function AuthCallback() {
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center mb-4 shadow-lg shadow-violet-500/20 animate-pulse">
               <Sparkles className="w-7 h-7 text-white" />
             </div>
-            <h3 className="text-white font-medium text-lg mb-1">Completando autenticación</h3>
-            <p className="text-slate-400 text-sm">Validando credenciales y preparando tu sesión...</p>
+            <h3 className="text-white font-medium text-lg mb-1">
+              {isRecoveryRedirect ? 'Abriendo recuperación de clave' : 'Completando autenticación'}
+            </h3>
+            <p className="text-slate-400 text-sm">
+              {isRecoveryRedirect
+                ? 'Te llevamos a la pantalla para restablecer tu contraseña...'
+                : 'Validando credenciales y preparando tu sesión...'}
+            </p>
           </>
         )}
       </div>
