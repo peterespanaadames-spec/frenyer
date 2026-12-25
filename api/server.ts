@@ -1,4 +1,4 @@
-import dns from 'node:dns';
+﻿import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 
 import crypto from 'node:crypto';
@@ -1517,6 +1517,10 @@ app.post('/api/bcv/rates/manual', async (req, res: AuthenticatedResponse) => {
       error: `No se pudo guardar el historial de la tasa: ${persistResult.error}`
     });
   }
+
+  lastCertifiedRate = certifiedRate as any;
+  bcvExternalCache = certifiedRate;
+  bcvExternalCachedAt = Date.now();
 
   return res.json({
     success: true,
@@ -5673,77 +5677,20 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
       }
     } catch {}
 
-    // 2. Si la RPC no existe: actualización con bloqueo optimista (compare-and-set).
-    // Nunca se escribe un saldo calculado sobre una lectura vieja.
+    // 2. Sin RPC no hay garantía atómica (saldo + movimiento). Fail-closed para evitar descuadres.
     if (!rpcSuccess) {
-      let updated = false;
-      for (let attempt = 0; attempt < 3 && !updated; attempt++) {
-        const freshRes = await authenticatedSupabaseRestRequest(
-          res,
-          `bank_accounts?id=eq.${encodeURIComponent(resolvedAccountId)}&select=id,balance&limit=1`
-        );
-        const freshRow = !freshRes.error && Array.isArray(freshRes.data) ? freshRes.data[0] : null;
-        if (!freshRow) break;
-        const freshBalance = Number(freshRow.balance) || 0;
-        const nextBalance = Math.round((freshBalance + delta) * 100) / 100;
-        const patchRes = await authenticatedSupabaseRestRequest(
-          res,
-          `bank_accounts?id=eq.${encodeURIComponent(resolvedAccountId)}&balance=eq.${freshBalance}`,
-          {
-            method: 'PATCH',
-            headers: { 'Prefer': 'return=representation' },
-            body: { balance: nextBalance }
-          }
-        );
-        if (!patchRes.error && Array.isArray(patchRes.data) && patchRes.data.length > 0) {
-          newBalance = nextBalance;
-          updated = true;
-        }
-      }
-
-      if (!updated) {
-        return res.status(409).json({
-          success: false,
-          error: 'No se pudo actualizar el saldo: hubo otro movimiento simultáneo. Intenta de nuevo.'
-        });
-      }
-
-      createdMovement = {
-        id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-        organization_id: targetAccount.organization_id || res.locals.supabaseContext!.organizationId,
-        bank_account_id: resolvedAccountId,
-        type,
-        concept,
-        reference,
-        user_name: userName,
-        rate: numRate,
-        commission: effectiveCommission,
-        commission_type: commType,
-        amount: numAmount,
-        created_at: new Date().toISOString()
-      };
-
-      // Intentar insertar en tabla bank_movements de Supabase
-      try {
-        await authenticatedSupabaseRestRequest(res, 'bank_movements', {
-          method: 'POST',
-          headers: { 'Prefer': 'return=representation' },
-          body: createdMovement
-        });
-      } catch {}
+      return res.status(503).json({
+        success: false,
+        error: 'No se pudo registrar el movimiento bancario de forma atómica. Verifica que la migración 0012_atomic_bank_movements.sql esté aplicada y reintenta.',
+        code: 'BANK_MOVEMENT_RPC_REQUIRED'
+      });
     }
-
-    // Persistir siempre en almacenamiento resiliente local
-    savePersistedBankMovement(createdMovement);
-    try {
-      savePersistedBankAccount({ ...targetAccount, balance: newBalance });
-    } catch {}
 
     return res.json({
       success: true,
       data: createdMovement,
       bank_account_id: resolvedAccountId,
-      new_balance: newBalance
+      new_balance: null
     });
   } catch (error) {
     if (sendRateUnavailable(res, error)) return;
@@ -5810,100 +5757,11 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
     } catch {}
 
     if (!rpcSuccess) {
-      const accListRes = await authenticatedSupabaseRestRequest(res, 'bank_accounts?select=*');
-      const remoteAccounts: any[] = (!accListRes.error && Array.isArray(accListRes.data)) ? accListRes.data : [];
-      // Igual que GET /api/bank-accounts: se suman las cuentas locales para que
-      // una transferencia funcione aunque la cuenta aún no exista en Supabase.
-      const accountMap = new Map<string, any>();
-      for (const acc of loadPersistedBankAccounts()) {
-        if (acc?.id) accountMap.set(acc.id, acc);
-      }
-      for (const acc of remoteAccounts) {
-        if (acc?.id) accountMap.set(acc.id, acc);
-      }
-      const accounts = Array.from(accountMap.values());
-      const srcAcc = accounts.find((a: any) => a.id === sourceAccountId);
-      const tgtAcc = accounts.find((a: any) => a.id === targetAccountId);
-
-      if (!srcAcc || !tgtAcc) {
-        return res.status(404).json({ success: false, error: 'No se encontraron las cuentas bancarias especificadas.' });
-      }
-
-      const newSrcBal = Math.round(((Number(srcAcc.balance) || 0) - (numSrcAmount + effectiveCommission)) * 100) / 100;
-      const newTgtBal = Math.round(((Number(tgtAcc.balance) || 0) + numTgtAmount) * 100) / 100;
-
-      // Actualizar origen y destino directamente en Supabase
-      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(sourceAccountId)}`, {
-        method: 'PATCH',
-        headers: { 'Prefer': 'return=representation' },
-        body: { balance: newSrcBal }
+      return res.status(503).json({
+        success: false,
+        error: 'No se pudo registrar la transferencia de forma atómica. Verifica que la migración 0012_atomic_bank_movements.sql esté aplicada y reintenta.',
+        code: 'BANK_TRANSFER_RPC_REQUIRED'
       });
-
-      await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(targetAccountId)}`, {
-        method: 'PATCH',
-        headers: { 'Prefer': 'return=representation' },
-        body: { balance: newTgtBal }
-      });
-
-      const srcMov = {
-        id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now() + '-src',
-        organization_id: srcAcc.organization_id || '00000000-0000-0000-0000-000000000001',
-        bank_account_id: sourceAccountId,
-        type: 'SALIDA',
-        concept: `Transferencia enviada a ${tgtAcc.bank_name}: ${concept}`,
-        reference,
-        user_name: 'Gerente General',
-        rate: numRate,
-        commission: effectiveCommission,
-        commission_type: commType,
-        amount: numSrcAmount,
-        created_at: new Date().toISOString()
-      };
-
-      const tgtMov = {
-        id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now() + '-tgt',
-        organization_id: tgtAcc.organization_id || '00000000-0000-0000-0000-000000000001',
-        bank_account_id: targetAccountId,
-        type: 'ENTRADA',
-        concept: `Transferencia recibida de ${srcAcc.bank_name}: ${concept}`,
-        reference,
-        user_name: 'Gerente General',
-        rate: numRate,
-        commission: 0,
-        commission_type: 'Fija',
-        amount: numTgtAmount,
-        created_at: new Date().toISOString()
-      };
-
-      savePersistedBankMovement(srcMov);
-      savePersistedBankMovement(tgtMov);
-      try {
-        savePersistedBankAccount({ ...srcAcc, balance: newSrcBal });
-        savePersistedBankAccount({ ...tgtAcc, balance: newTgtBal });
-      } catch {}
-
-      // Insertar movimientos de transferencia en la base de datos de Supabase
-      try {
-        await authenticatedSupabaseRestRequest(res, 'bank_movements', {
-          method: 'POST',
-          headers: { 'Prefer': 'return=representation' },
-          body: srcMov
-        });
-        await authenticatedSupabaseRestRequest(res, 'bank_movements', {
-          method: 'POST',
-          headers: { 'Prefer': 'return=representation' },
-          body: tgtMov
-        });
-      } catch (insertErr) {
-        console.warn('Aviso insertando movimientos de transferencia en Supabase:', insertErr);
-      }
-
-      transferData = {
-        source_movement: srcMov,
-        target_movement: tgtMov,
-        source_new_balance: newSrcBal,
-        target_new_balance: newTgtBal
-      };
     }
 
     if (effectiveCommission > 0) {
@@ -8777,6 +8635,14 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     // Sello de integridad encadenado (0042). Si la base aún no tiene las
     // columnas, la venta se registra igual y queda sin sello.
     const saleOrgId = res.locals?.supabaseContext?.organizationId || '';
+    // Guardia anti-duplicado: evita reintentos/doble click con mismo documento en la organización.
+    if (saleOrgId && cleanSale.doc_number) {
+      const dup = await authenticatedSupabaseRestRequest(res, `sales?select=id,doc_number&organization_id=eq.${encodeURIComponent(saleOrgId)}&doc_type=eq.${encodeURIComponent(String(cleanSale.doc_type || 'FACTURA'))}&doc_number=eq.${encodeURIComponent(String(cleanSale.doc_number))}&limit=1`);
+      if (!dup.error && Array.isArray(dup.data) && dup.data.length > 0) {
+        return res.status(409).json({ success: false, error: `Ya existe una venta con el número ${cleanSale.doc_number}. Actualiza la página e intenta de nuevo.`, code: 'DUPLICATE_SALE_DOC' });
+      }
+    }
+
     const insertSaleRow = (payload: Record<string, any>) =>
       authenticatedSupabaseRestRequest(res, 'sales', {
         method: 'POST',
