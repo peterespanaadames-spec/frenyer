@@ -39,7 +39,22 @@ import type { DetectedCode } from '../../../lib/barcode/scanner';
 import { Badge } from '../../../components/ui/Badge';
 import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/currency';
 import { isDecimalUnit, roundQuantity3, parseQuantity3Input } from '../../../lib/inventory/units';
-import { baseToDecimalText, inferMeasureType, toBaseUnits } from '../../../lib/inventory/measure';
+import {
+  BASE_PER_UNIT,
+  baseToDecimalText,
+  inferMeasureType,
+  toBaseUnits,
+  type MeasureType
+} from '../../../lib/inventory/measure';
+import {
+  PRODUCT_SPREADSHEET_GUIDE,
+  PRODUCT_SPREADSHEET_HEADERS,
+  buildProductExportMatrix,
+  formatIvaLabel,
+  readProductImportWorksheet,
+  resolveSpreadsheetMeasure,
+  type ProductImportIssue
+} from '../../../lib/inventory/productSpreadsheet';
 import { QuantityModal } from '../../../components/modals/QuantityModal';
 import {
   compressProductImage,
@@ -81,14 +96,30 @@ interface Product {
   priceWholesale: number;
   priceCustom: number;
   iva: string;
+  ivaPercent: number | null;
   stock: number;
   minStock: number;
   status: string;
   expiry: string;
-  location: string;
+  expiryDate: string | null;
+  isFeatured: boolean;
+  measureType: MeasureType;
+  basePerUnit: number;
+  stockBase: number;
+  minStockBase: number;
   branchId?: string;
   branchName?: string;
   image?: string;
+}
+
+function formatImportIssues(issues: ProductImportIssue[]): string {
+  const visible = issues
+    .slice(0, 6)
+    .map((issue) => `Fila ${issue.row}: ${issue.messages.join(' ')}`);
+  if (issues.length > visible.length) {
+    visible.push(`… y ${issues.length - visible.length} fila(s) más con errores.`);
+  }
+  return visible.join(' | ');
 }
 
 export function Inventory() {
@@ -120,6 +151,31 @@ export function Inventory() {
 
     const mappedProducts = (dbProds || []).map(p => {
       const bName = p.branch_id ? (branchMap.get(p.branch_id) || p.branch_id) : 'Sede Principal';
+      const unit = p.unit || 'Unidad';
+      const measureType = resolveSpreadsheetMeasure(unit, p.measure_type);
+      const basePerUnit =
+        Number(p.base_per_unit) > 0 ? Number(p.base_per_unit) : BASE_PER_UNIT[measureType];
+      const stock = Number(p.stock) || 0;
+      const minStock = Number(p.min_stock) || 0;
+      let stockBase =
+        p.stock_base === null || p.stock_base === undefined
+          ? toBaseUnits(stock, measureType)
+          : Math.max(0, Math.round(Number(p.stock_base) || 0));
+      let minStockBase =
+        p.min_stock_base === null || p.min_stock_base === undefined
+          ? toBaseUnits(minStock, measureType)
+          : Math.max(0, Math.round(Number(p.min_stock_base) || 0));
+      // Filas anteriores al trigger de medida: reponer la base solo si la escala es la esperada.
+      if (stockBase === 0 && stock > 0 && basePerUnit === BASE_PER_UNIT[measureType]) {
+        stockBase = toBaseUnits(stock, measureType);
+      }
+      if (minStockBase === 0 && minStock > 0 && basePerUnit === BASE_PER_UNIT[measureType]) {
+        minStockBase = toBaseUnits(minStock, measureType);
+      }
+      const ivaNumber =
+        p.iva_percent === null || p.iva_percent === undefined ? null : Number(p.iva_percent);
+      const ivaPercent = ivaNumber !== null && Number.isFinite(ivaNumber) ? ivaNumber : null;
+      const expiryDate = p.expiry_date ? String(p.expiry_date).slice(0, 10) : null;
       return {
         id: p.id,
         sku: p.sku,
@@ -127,18 +183,24 @@ export function Inventory() {
         barcode: p.barcode || '',
         category: p.category || 'General',
         brand: p.brand || 'Genérica',
-        unit: p.unit || 'Unidad',
+        unit,
         currency: 'Dólar (USD)',
         cost: Number(p.cost_usd) || 0,
         price: Number(p.price_usd) || 0,
         priceWholesale: Number(p.price_wholesale_usd) || 0,
         priceCustom: Number(p.price_custom_usd) || 0,
-        iva: 'General (16%)',
-        stock: Number(p.stock) || 0,
-        minStock: Number(p.min_stock) || 0,
+        iva: formatIvaLabel(ivaPercent),
+        ivaPercent,
+        stock,
+        minStock,
         status: p.status || 'Activo',
-        expiry: '—',
-        location: bName,
+        expiry: expiryDate || '—',
+        expiryDate,
+        isFeatured: Boolean(p.is_featured),
+        measureType,
+        basePerUnit,
+        stockBase,
+        minStockBase,
         branchId: p.branch_id || '',
         branchName: bName,
         image: p.image_url
@@ -233,9 +295,10 @@ export function Inventory() {
       return;
     }
     setIsSubmittingImport(true);
+    let importedCount = 0;
     try {
       const data = await selectedImportFile.arrayBuffer();
-      const workbook = XLSX.read(data);
+      const workbook = XLSX.read(data, { cellDates: true });
       const firstSheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[firstSheetName];
       if (!worksheet || !worksheet['!ref']) {
@@ -246,65 +309,72 @@ export function Inventory() {
       if (rowCount > maxImportRows) {
         throw new Error(`El archivo tiene ${rowCount} filas y el máximo es ${maxImportRows}. Divídelo en partes.`);
       }
-      const json: any[] = XLSX.utils.sheet_to_json(worksheet);
 
-      let count = 0;
-      const rate = activeExchangeRate;
+      // Validar todas las filas antes de escribir: si hay errores no se guarda nada.
+      const parsed = readProductImportWorksheet(worksheet, {
+        activeExchangeRate,
+        convertLegacyBsToUsd: convertBcvBsToUsd,
+        branches
+      });
+      if (parsed.errors.length > 0) {
+        throw new Error(
+          `Se detectaron ${parsed.errors.length} fila(s) con errores y no se guardó ningún producto. ${formatImportIssues(parsed.errors)}`
+        );
+      }
+      if (parsed.products.length === 0) {
+        throw new Error('El archivo no contiene filas de productos para importar.');
+      }
 
-      for (const row of json) {
-        const sku = String(row['SKU'] || row['sku'] || row['Código'] || row['codigo'] || '').trim()
-          || `PRD-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
-        const name = String(row['Nombre'] || row['nombre'] || row['Descripción'] || row['descripcion'] || '').trim();
-        if (!name) {
-          throw new Error('Cada fila importada debe incluir el nombre del producto.');
-        }
-        const category = String(row['Categoría'] || row['categoria'] || 'General');
-        let cost = parseFloat(row['Costo'] || row['costo'] || 0) || 0;
-        let price = parseFloat(row['Precio'] || row['precio'] || row['PVP'] || row['pvp'] || 0) || 0;
-        const stock = parseInt(row['Stock'] || row['stock'] || row['Existencia'] || row['existencia'] || '0', 10) || 0;
-        const barcode = String(row['Barcode'] || row['barcode'] || row['Barras'] || row['barras'] || row['Código de barras'] || row['Codigo de barras'] || '');
-const brand = String(row['Marca'] || row['marca'] || row['Brand'] || row['brand'] || 'Genérica').trim() || 'Genérica';
-const unit = String(row['Unidad'] || row['unidad'] || row['Unit'] || row['unit'] || 'UND').trim() || 'UND';
-const minStock = parseInt(row['Stock Mínimo'] || row['Stock_Minimo'] || row['stock_minimo'] || row['min_stock'] || row['minStock'] || '5', 10) || 5;
-const status = String(row['Estado'] || row['estado'] || row['Status'] || row['status'] || 'Activo').trim() || 'Activo';
-const branchId = String(row['Sucursal'] || row['sucursal'] || row['Branch'] || row['branch'] || row['branch_id'] || row['branchId'] || '').trim();
-const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['image'] || row['image_url'] || '').trim();
-        const location = String(row['Ubicación'] || row['ubicacion'] || '—');
-
-        if (convertBcvBsToUsd && rate > 0) {
-          cost = cost / rate;
-          price = price / rate;
-        }
-
+      for (const row of parsed.products) {
+        const sku =
+          row.sku ||
+          `PRD-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
         const dbProductPayload: DbProduct = {
           sku,
-          name,
-          barcode,
-          category,
-          brand,
-          cost_usd: Math.round(cost * 100) / 100,
-          price_usd: Math.round(price * 100) / 100,
-          stock,
-          min_stock: minStock,
-          unit,
-          status,
-          branch_id: branchId || undefined,
-          image_url: imageUrl || undefined
+          name: row.name,
+          barcode: row.barcode || '',
+          category: row.category,
+          brand: row.brand,
+          unit: row.unit,
+          measure_type: row.measureType,
+          base_per_unit: row.basePerUnit,
+          cost_usd: row.costUsd,
+          price_usd: row.priceUsd,
+          price_wholesale_usd: row.priceWholesaleUsd,
+          price_custom_usd: row.priceCustomUsd,
+          iva_percent: row.ivaPercent,
+          expiry_date: row.expiryDate,
+          stock: row.stock,
+          stock_base: row.stockBase,
+          min_stock: row.minStock,
+          min_stock_base: row.minStockBase,
+          status: row.status,
+          is_featured: row.isFeatured,
+          branch_id: row.branchId,
+          image_url: row.imageUrl || undefined
         };
 
         const result = await createProductInSupabase(dbProductPayload);
         if (!result.success) {
-          throw new Error(result.error || `No se pudo guardar el producto ${sku}.`);
+          throw new Error(
+            `No se pudo guardar el producto ${sku}: ${result.error || 'error del servidor'}`
+          );
         }
-        count++;
+        importedCount++;
       }
 
-      showToast(`Se importaron ${count} productos correctamente.`);
+      showToast(`Se importaron ${importedCount} productos correctamente.`);
       await loadProducts();
       setIsManagementOpen(false);
       setSelectedImportFile(null);
+      if (modalFileInputRef.current) modalFileInputRef.current.value = '';
     } catch (err: any) {
-      showToast('Error al importar archivo: ' + (err?.message || 'Formato no válido'), 'info');
+      const prefix =
+        importedCount > 0 ? `Se guardaron ${importedCount} producto(s) antes del error. ` : '';
+      showToast(
+        'Error al importar archivo: ' + prefix + (err?.message || 'Formato no válido'),
+        'info'
+      );
     } finally {
       setIsSubmittingImport(false);
     }
@@ -366,17 +436,16 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
   const [newCategory, setNewCategory] = useState('Sin categoría');
   const [newBrandState, setNewBrandState] = useState('Genérica'); // alias or use newBrand directly
 
-  const [newCurrency, setNewCurrency] = useState('Bolívar (VES)');
   const [newCost, setNewCost] = useState('0');
   const [newPrice, setNewPrice] = useState('0');
   const [newPriceWholesale, setNewPriceWholesale] = useState('0');
   const [newPriceCustom, setNewPriceCustom] = useState('0');
-  const [newIva, setNewIva] = useState('General (16%)');
+  const [newIva, setNewIva] = useState('16');
   const [newStock, setNewStock] = useState('3');
   const [newMinStock, setNewMinStock] = useState('3');
   const [newStatus, setNewStatus] = useState('Activo');
   const [newExpiry, setNewExpiry] = useState('');
-  const [newLocation, setNewLocation] = useState('—');
+  const [newFeatured, setNewFeatured] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   /** Vista previa local de la imagen ya comprimida (aún no subida). */
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -457,7 +526,9 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
 
   const showToast = (message: string, type: 'success' | 'info' = 'success') => {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 3000);
+    const duration =
+      type === 'info' ? Math.min(15000, Math.max(4000, message.length * 55)) : 3000;
+    setTimeout(() => setToast(null), duration);
   };
 
   /** Lectura del escáner: llena el código de barras del formulario o la búsqueda. */
@@ -488,7 +559,6 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (p.branchName && p.branchName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      p.location.toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.barcode.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesBranch =
@@ -521,17 +591,16 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewCategory('Sin categoría');
     setNewBrand('Genérica');
     setNewUnit('Unidad');
-    setNewCurrency('Dólar (USD)');
     setNewCost('0');
     setNewPrice('0');
     setNewPriceWholesale('0');
     setNewPriceCustom('0');
-    setNewIva('General (16%)');
+    setNewIva('16');
     setNewStock('3');
     setNewMinStock('3');
     setNewStatus('Activo');
     setNewExpiry('');
-    setNewLocation('—');
+    setNewFeatured(false);
     const validFirstBranch = branches.find(b => isValidUuid(b.id));
     setNewBranchId(validFirstBranch ? validFirstBranch.id! : '');
     setEditingProductId(null);
@@ -547,17 +616,16 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     setNewCategory(p.category);
     setNewBrand(p.brand || 'Genérica');
     setNewUnit(p.unit || 'Unidad');
-    setNewCurrency(p.currency);
     setNewCost(p.cost.toString());
     setNewPrice(p.price.toString());
     setNewPriceWholesale((p.priceWholesale || 0).toString());
     setNewPriceCustom((p.priceCustom || 0).toString());
-    setNewIva(p.iva);
+    setNewIva(p.ivaPercent === null ? '' : String(p.ivaPercent));
     setNewStock(p.stock.toString());
     setNewMinStock(p.minStock.toString());
     setNewStatus(p.status);
-    setNewExpiry(p.expiry === '—' ? '' : p.expiry);
-    setNewLocation(p.location);
+    setNewExpiry(p.expiryDate || '');
+    setNewFeatured(p.isFeatured);
     setNewBranchId(isValidUuid(p.branchId) ? p.branchId! : '');
     setEditingProductId(p.id || null);
     setImagePreview(null);
@@ -617,6 +685,20 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       }
     }
 
+    const existingMeasure = editingSku
+      ? products.find(p => p.sku === editingSku)?.measureType
+      : undefined;
+    const measureType: MeasureType =
+      inferMeasureType(newUnit) !== 'UNIDAD'
+        ? inferMeasureType(newUnit)
+        : existingMeasure || 'UNIDAD';
+    const basePerUnit = BASE_PER_UNIT[measureType];
+    const stockValue = measureType !== 'UNIDAD' ? parseQuantity3Input(newStock) : Math.round(Number(newStock) || 0);
+    const minStockValue = measureType !== 'UNIDAD' ? parseQuantity3Input(newMinStock) : Math.round(Number(newMinStock) || 0);
+    const parsedIvaPercent = newIva === '' ? null : Number(newIva);
+    const ivaPercent =
+      parsedIvaPercent !== null && Number.isFinite(parsedIvaPercent) ? parsedIvaPercent : null;
+
     const payload: DbProduct = {
       sku: targetSku,
       name: newName.trim(),
@@ -625,13 +707,20 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
       brand: newBrand || 'Genérica',
       branch_id: sanitizedBranchId,
       unit: newUnit || 'Unidad',
+      measure_type: measureType,
+      base_per_unit: basePerUnit,
       cost_usd: parseFloat(newCost) || 0,
       price_usd: parseFloat(newPrice) || 0,
       price_wholesale_usd: parseFloat(newPriceWholesale) || 0,
       price_custom_usd: parseFloat(newPriceCustom) || 0,
+      iva_percent: ivaPercent,
+      expiry_date: newExpiry.trim() || null,
+      is_featured: newFeatured,
       // Kilogramo/Metro admiten existencia con decimales (ej. 1.25 kg)
-      stock: isDecimalUnit(newUnit) ? parseQuantity3Input(newStock) : (parseInt(newStock) || 0),
-      min_stock: isDecimalUnit(newUnit) ? parseQuantity3Input(newMinStock) : (parseInt(newMinStock) || 0),
+      stock: stockValue,
+      stock_base: Math.round(stockValue * basePerUnit),
+      min_stock: minStockValue,
+      min_stock_base: Math.round(minStockValue * basePerUnit),
       status: newStatus,
       // null explícito = foto quitada; el servidor borra la anterior del bucket.
       image_url: (finalImageUrl ?? null) as any
@@ -828,48 +917,42 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     }
   };
 
-  // 8. Download as CSV
-  const triggerCSVDownload = (itemsList: Product[], fileName: string) => {
-    const headers = 'SKU,Producto,Código de barras,Categoría,Marca,Unidad,Moneda,Costo,Precio,IVA,Stock,Stock mínimo,Estado,Vencimiento,Ubicación,Sucursal,Imagen\n';
-    const rows = itemsList.map(p => 
-      `"${p.sku}","${p.name}","${p.barcode}","${p.category}","${p.brand}","${p.unit}","${p.currency}",${p.cost},${p.price},"${p.iva}",${p.stock},${p.minStock},"${p.status}","${p.expiry}","${p.location}","${p.branchId || p.branchName || ''}","${p.image || ''}"`
-    ).join('\n');
-
-    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast(`Archivo CSV ${fileName} descargado.`);
-  };
-
-  // Download as real Excel .xlsx
+  // Exportar el catálogo con la planilla única de 24 columnas.
   const triggerExcelDownload = (itemsList: Product[], fileName: string) => {
     try {
-      const dataForExcel = itemsList.map(p => ({
-        'SKU': p.sku,
-        'Producto': p.name,
-        'Código de Barras': p.barcode,
-        'Categoría': p.category,
-        'Marca': p.brand,
-        'Unidad': p.unit,
-        'Moneda': p.currency,
-        'Costo (USD)': p.cost,
-        'Precio PVP (USD)': p.price,
-        'Esquema IVA': p.iva,
-        'Stock Actual': p.stock,
-        'Stock Mínimo': p.minStock,
-        'Estado': p.status,
-        'Vencimiento': p.expiry,
-        'Ubicación': p.location,
-        'Sucursal': p.branchId || p.branchName || '',
-        'Imagen': p.image || ''
-      }));
+      const dataMatrix = buildProductExportMatrix(
+        itemsList.map((p) => ({
+          sku: p.sku,
+          name: p.name,
+          barcode: p.barcode,
+          category: p.category,
+          brand: p.brand,
+          unit: p.unit,
+          measureType: p.measureType,
+          basePerUnit: p.basePerUnit,
+          cost: p.cost,
+          price: p.price,
+          priceWholesale: p.priceWholesale,
+          priceCustom: p.priceCustom,
+          ivaPercent: p.ivaPercent,
+          stock: p.stock,
+          stockBase: p.stockBase,
+          minStock: p.minStock,
+          minStockBase: p.minStockBase,
+          status: p.status,
+          isFeatured: p.isFeatured,
+          expiryDate: p.expiryDate,
+          branchName: p.branchId ? p.branchName || '' : '',
+          branchId: p.branchId || '',
+          image: p.image || ''
+        }))
+      );
 
-      const worksheet = createWorksheetWithBusinessHeader('Catálogo Maestro de Inventario', dataForExcel);
+      const worksheet = createWorksheetWithBusinessHeader(
+        'Catálogo Maestro de Inventario',
+        dataMatrix,
+        { isAOA: true }
+      );
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventario');
       XLSX.writeFile(workbook, fileName);
@@ -879,37 +962,55 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
     }
   };
 
-  // Download real multi-sheet Excel Template (.xlsx)
+  // Plantilla con la misma planilla única y hojas de referencia del catálogo.
   const triggerExcelTemplateDownload = (fileName: string) => {
     try {
       const workbook = XLSX.utils.book_new();
 
-      // Sheet 1: Plantilla_Inventario
-      const inventoryColumns = [
-        'SKU', 'Nombre', 'Barras', 'Categoría', 'Marca', 'Unidad', 'Moneda', 'Costo',
-        'PVP', 'IVA', 'Stock', 'Stock_Minimo', 'Estado', 'Ubicacion', 'Sucursal', 'Imagen', 'Vencimiento'
-      ];
-      const wsInventory = XLSX.utils.aoa_to_sheet([inventoryColumns]);
+      const makeReferenceSheet = (
+        columns: string[],
+        rows: Array<Record<string, string>>
+      ): XLSX.WorkSheet =>
+        rows.length > 0
+          ? XLSX.utils.json_to_sheet(rows, { header: columns })
+          : XLSX.utils.aoa_to_sheet([columns]);
+
+      // Hoja 1: Plantilla_Inventario con las 24 columnas canónicas.
+      const wsInventory = XLSX.utils.aoa_to_sheet([[...PRODUCT_SPREADSHEET_HEADERS]]);
       XLSX.utils.book_append_sheet(workbook, wsInventory, 'Plantilla_Inventario');
 
-      // Sheet 2: Categorias_Referencia
-      const catData = categories.map(c => ({ 'Categorías Registradas': c }));
-      const wsCategories = XLSX.utils.json_to_sheet(catData);
+      // Hojas de referencia para llenar los campos de texto.
+      const wsCategories = makeReferenceSheet(
+        ['Categorías Registradas'],
+        categories.map((category) => ({ 'Categorías Registradas': category }))
+      );
       XLSX.utils.book_append_sheet(workbook, wsCategories, 'Categorias_Referencia');
 
-      // Sheet 3: Guia_Instrucciones
-      const guideData = [
-        { 'Campo': 'SKU', 'Tipo': 'Texto único', 'Obligatorio': 'Sí; puede dejarse en blanco para autogenerar' },
-        { 'Campo': 'Nombre', 'Tipo': 'Texto', 'Obligatorio': 'Sí' },
-        { 'Campo': 'Categoría', 'Tipo': 'Texto', 'Obligatorio': 'Opcional' },
-        { 'Campo': 'Unidad', 'Tipo': 'UND, KG, L, MTS, CJ, PQ, PAR', 'Obligatorio': 'Sí' },
-        { 'Campo': 'Moneda', 'Tipo': 'Bolívar (VES), Dólar (USD)', 'Obligatorio': 'Sí' },
-        { 'Campo': 'Costo', 'Tipo': 'Numérico (decimal)', 'Obligatorio': 'Sí' },
-        { 'Campo': 'PVP', 'Tipo': 'Numérico (decimal)', 'Obligatorio': 'Sí' },
-        { 'Campo': 'IVA', 'Tipo': 'General (16%), Reducido (8%), Exento (0%)', 'Obligatorio': 'Sí' },
-        { 'Campo': 'Stock', 'Tipo': 'Numérico entero', 'Obligatorio': 'Sí' }
-      ];
-      const wsGuide = XLSX.utils.json_to_sheet(guideData);
+      const wsBrands = makeReferenceSheet(
+        ['Marcas Registradas'],
+        brands.map((brand) => ({ 'Marcas Registradas': brand }))
+      );
+      XLSX.utils.book_append_sheet(workbook, wsBrands, 'Marcas_Referencia');
+
+      const wsUnits = makeReferenceSheet(
+        ['Unidades Registradas'],
+        units.map((unit) => ({ 'Unidades Registradas': unit }))
+      );
+      XLSX.utils.book_append_sheet(workbook, wsUnits, 'Unidades_Referencia');
+
+      const wsBranches = makeReferenceSheet(
+        ['Sucursal ID', 'Código', 'Nombre', 'Estado'],
+        branches.map((branch) => ({
+          'Sucursal ID': branch.id || '',
+          Código: branch.code || '',
+          Nombre: branch.name || '',
+          Estado: branch.status || ''
+        }))
+      );
+      XLSX.utils.book_append_sheet(workbook, wsBranches, 'Sucursales_Referencia');
+
+      // Guía completa: una fila por cada columna de la planilla.
+      const wsGuide = XLSX.utils.json_to_sheet(PRODUCT_SPREADSHEET_GUIDE);
       XLSX.utils.book_append_sheet(workbook, wsGuide, 'Guia_Instrucciones');
 
       XLSX.writeFile(workbook, fileName);
@@ -969,11 +1070,14 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
             fontSize: 13,
             fontWeight: 600,
             display: 'flex',
-            alignItems: 'center',
-            gap: 8
+            alignItems: 'flex-start',
+            gap: 8,
+            maxWidth: 'min(560px, calc(100vw - 32px))',
+            lineHeight: 1.4,
+            wordBreak: 'break-word'
           }}
         >
-          <CheckCircle size={16} />
+          <CheckCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
           {toast.message}
         </div>
       )}
@@ -1227,7 +1331,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                     </div>
                   </td>
                   <td className="inv-col-more">
-                    <Badge tone={p.iva === 'Exento' ? 'success' : 'brand'}>
+                    <Badge tone={p.ivaPercent === 0 ? 'success' : 'brand'}>
                       {p.iva}
                     </Badge>
                   </td>
@@ -1325,7 +1429,9 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
               position: 'relative',
               display: 'flex',
               flexDirection: 'column',
-              gap: 20
+              gap: 20,
+              maxHeight: 'calc(100dvh - 32px)',
+              overflowY: 'auto'
             }}
           >
             {/* Close button */}
@@ -1342,10 +1448,13 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                 border: 'none',
                 color: '#64748b',
                 cursor: 'pointer',
-                padding: 4,
+                width: 32,
+                height: 32,
+                padding: 0,
                 borderRadius: 8,
                 display: 'grid',
-                placeItems: 'center'
+                placeItems: 'center',
+                flexShrink: 0
               }}
             >
               <X size={18} />
@@ -1384,6 +1493,7 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   onChange={(e) => setExportFilterOption(e.target.value)}
                   style={{
                     flex: 1,
+                    minWidth: 0,
                     height: 40,
                     background: '#fff',
                     border: '1px solid #cbd5e1',
@@ -1497,7 +1607,11 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                     fontWeight: 700,
                     textDecoration: 'underline',
                     cursor: 'pointer',
-                    padding: 0
+                    padding: '6px 0',
+                    minHeight: 32,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    textAlign: 'left'
                   }}
                 >
                   Descargar plantilla Excel
@@ -1574,7 +1688,18 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                   setIsNewProductOpen(false);
                   setEditingSku(null);
                 }}
-                style={{ background: 'transparent', border: 'none', color: '#9aa0ad', cursor: 'pointer' }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#9aa0ad',
+                  cursor: 'pointer',
+                  width: 32,
+                  height: 32,
+                  padding: 0,
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0
+                }}
               >
                 <X size={20} />
               </button>
@@ -1848,9 +1973,13 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                     value={newIva}
                     onChange={(e) => setNewIva(e.target.value)}
                   >
-                    <option value="General (16%)">General (16%)</option>
-                    <option value="Exento">Exento (0%)</option>
-                    <option value="Reducido (8%)">Reducido (8%)</option>
+                    <option value="">Sin definir</option>
+                    <option value="16">General (16%)</option>
+                    <option value="8">Reducido (8%)</option>
+                    <option value="0">Exento (0%)</option>
+                    {newIva !== '' && !['0', '8', '16'].includes(newIva) && (
+                      <option value={newIva}>{newIva}%</option>
+                    )}
                   </select>
                 </div>
 
@@ -1949,6 +2078,22 @@ const imageUrl = String(row['Imagen'] || row['imagen'] || row['Image'] || row['i
                 />
                 <span className="muted small" style={{ fontSize: 11, display: 'block', marginTop: 4, color: '#64748b' }}>
                   No es obligatorio registrar la fecha de vencimiento. Puedes guardar los cambios sin llenarla.
+                </span>
+              </div>
+
+              {/* Producto destacado en la tienda */}
+              <div className="field full">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 32, cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                  <input
+                    type="checkbox"
+                    checked={newFeatured}
+                    onChange={(e) => setNewFeatured(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#2D2E32', cursor: 'pointer', flexShrink: 0 }}
+                  />
+                  <span>Producto destacado en la tienda</span>
+                </label>
+                <span className="muted small" style={{ fontSize: 11, display: 'block', marginTop: 4, color: '#64748b' }}>
+                  Se muestra con una insignia especial en la tienda pública.
                 </span>
               </div>
 
