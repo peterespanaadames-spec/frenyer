@@ -26,9 +26,10 @@ interface BarcodeScannerProps {
 
 type ScannerStatus = 'starting' | 'active' | 'error';
 
-const BEEP_FREQUENCY = 880;
+const SCAN_BEEP_FREQUENCY = 2200;
+const SCAN_BEEP_DURATION = 0.12;
 
-function playBeep(): void {
+export function playBarcodeScanSound(): void {
   try {
     const AudioCtor =
       (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -36,12 +37,19 @@ function playBeep(): void {
     const context = new AudioCtor();
     const oscillator = context.createOscillator();
     const gain = context.createGain();
-    oscillator.frequency.value = BEEP_FREQUENCY;
-    gain.gain.value = 0.04;
+    const now = context.currentTime;
+
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(SCAN_BEEP_FREQUENCY, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + SCAN_BEEP_DURATION);
+
     oscillator.connect(gain);
     gain.connect(context.destination);
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.07);
+    oscillator.start(now);
+    oscillator.stop(now + SCAN_BEEP_DURATION);
     oscillator.onended = () => context.close().catch(() => undefined);
   } catch {
     // El sonido es opcional.
@@ -84,7 +92,7 @@ export function BarcodeScanner({
   const [scanned, setScanned] = useState<Array<DetectedCode & { at: number }>>([]);
 
   const feedback = () => {
-    playBeep();
+    playBarcodeScanSound();
     try {
       navigator.vibrate?.(80);
     } catch {
