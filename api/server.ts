@@ -1964,6 +1964,75 @@ async function authenticatedSupabaseRestRequest(
 }
 
 /**
+ * Llamada REST con el token del usuario (clave anonima + Bearer del usuario).
+ * Se usa solo para RPCs security invoker que dependen de auth.uid(); no
+ * reemplaza el acceso general del backend con service_role.
+ */
+function supabaseUserRestRequest(
+  endpoint: string,
+  options: { method?: string; body?: any; headers?: Record<string, string> } = {},
+  userToken?: string
+): Promise<{ status: number; data: any; error?: string }> {
+  if (!userToken) {
+    return Promise.resolve({ status: 401, data: null, error: 'Token de usuario requerido.' });
+  }
+  return supabaseRestRequest(endpoint, {
+    ...options,
+    headers: {
+      ...(options.headers || {}),
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${userToken}`
+    }
+  });
+}
+
+/**
+ * Ejecuta una RPC bancaria atómica. Primero usa la versión service_role de la
+ * migración 0052 (con organización explícita). Si todavía no está aplicada y
+ * la sesión es de Supabase, intenta la RPC original de 0012 con el token del
+ * usuario (solo funciona si 0032 no revocó los privilegios de authenticated).
+ */
+async function callAtomicBankRpc(
+  res: AuthenticatedResponse,
+  v2Endpoint: string,
+  v2Body: Record<string, any>,
+  legacyEndpoint: string,
+  legacyBody: Record<string, any>
+): Promise<{ data?: any; error?: string }> {
+  const ctx = res.locals.supabaseContext;
+  if (!ctx?.organizationId) {
+    return { error: 'La sesión no tiene una organización asignada.' };
+  }
+  const actor = ctx.userEmail || ctx.userId || 'Sistema';
+  const v2 = await authenticatedSupabaseRestRequest(res, v2Endpoint, {
+    method: 'POST',
+    body: {
+      ...v2Body,
+      p_organization_id: ctx.organizationId,
+      p_user_name: actor
+    }
+  });
+  if (!v2.error && v2.data) return { data: v2.data };
+
+  const v2Error = v2.error || `HTTP ${v2.status}`;
+  console.error('RPC bancaria v2 falló:', { endpoint: v2Endpoint, status: v2.status, error: v2Error });
+
+  const looksMissing = v2.status === 404 || /does not exist|schema cache|PGRST202/i.test(v2Error);
+  const canUseLegacy =
+    looksMissing &&
+    !ctx.isLocalSession &&
+    Boolean(ctx.accessToken) &&
+    ctx.accessToken !== SUPABASE_ANON_KEY;
+  if (canUseLegacy) {
+    const legacy = await supabaseUserRestRequest(legacyEndpoint, { method: 'POST', body: legacyBody }, ctx.accessToken);
+    if (!legacy.error && legacy.data) return { data: legacy.data };
+    console.error('RPC bancaria legacy falló:', { endpoint: legacyEndpoint, status: legacy.status, error: legacy.error });
+    return { error: legacy.error || v2Error };
+  }
+  return { error: v2Error };
+}
+
+/**
  * Organizacion demo/legacy por defecto (marcada con is_demo = true en la BD).
  * Solo se usa como alcance de lectura para accesos SIN sesion: nunca como
  * respaldo de datos inventados.
@@ -4886,19 +4955,23 @@ app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
         // operación. Solo si no está disponible se ajusta el saldo a mano.
         let bankMovementOk = false;
         try {
-          const rpcRes = await authenticatedSupabaseRestRequest(res, 'rpc/record_bank_movement', {
-            method: 'POST',
-            body: {
-              p_bank_account_id: bankAcc.id,
-              p_type: 'ENTRADA',
-              p_amount: depositAmount,
-              p_rate: exchangeRate,
-              p_concept: concept,
-              p_reference: String(body.paymentReference || '').trim() || docNumber,
-              p_commission: 0,
-              p_commission_type: 'Fija'
-            }
-          });
+          const rpcBody = {
+            p_bank_account_id: bankAcc.id,
+            p_type: 'ENTRADA',
+            p_amount: depositAmount,
+            p_rate: exchangeRate,
+            p_concept: concept,
+            p_reference: String(body.paymentReference || '').trim() || docNumber,
+            p_commission: 0,
+            p_commission_type: 'Fija'
+          };
+          const rpcRes = await callAtomicBankRpc(
+            res,
+            'rpc/record_bank_movement_v2',
+            rpcBody,
+            'rpc/record_bank_movement',
+            rpcBody
+          );
           bankMovementOk = !rpcRes.error && Boolean(rpcRes.data);
         } catch {
           bankMovementOk = false;
@@ -5655,12 +5728,25 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
 
     let rpcSuccess = false;
     let createdMovement: any = null;
+    let rpcFailureReason = '';
 
     // 1. Intentar registrar vía RPC atómica si está disponible
     try {
-      const rpcResult = await authenticatedSupabaseRestRequest(res, 'rpc/record_bank_movement', {
-        method: 'POST',
-        body: {
+      const rpcResult = await callAtomicBankRpc(
+        res,
+        'rpc/record_bank_movement_v2',
+        {
+          p_bank_account_id: resolvedAccountId,
+          p_type: type,
+          p_amount: numAmount,
+          p_rate: numRate,
+          p_concept: concept,
+          p_reference: reference,
+          p_commission: numComm,
+          p_commission_type: commType
+        },
+        'rpc/record_bank_movement',
+        {
           p_bank_account_id: resolvedAccountId,
           p_type: type,
           p_amount: numAmount,
@@ -5670,18 +5756,23 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
           p_commission: numComm,
           p_commission_type: commType
         }
-      });
+      );
       if (!rpcResult.error && rpcResult.data) {
         rpcSuccess = true;
         createdMovement = rpcResult.data;
+      } else {
+        rpcFailureReason = rpcResult.error || '';
       }
-    } catch {}
+    } catch (rpcErr: any) {
+      rpcFailureReason = rpcErr?.message || 'Error ejecutando la RPC bancaria.';
+    }
 
     // 2. Sin RPC no hay garantía atómica (saldo + movimiento). Fail-closed para evitar descuadres.
     if (!rpcSuccess) {
+      console.error('No se registró el movimiento bancario por RPC atómica:', rpcFailureReason);
       return res.status(503).json({
         success: false,
-        error: 'No se pudo registrar el movimiento bancario de forma atómica. Verifica que la migración 0012_atomic_bank_movements.sql esté aplicada y reintenta.',
+        error: 'No se pudo registrar el movimiento bancario de forma atómica. Verifica que las migraciones 0012_atomic_bank_movements.sql y 0052_atomic_bank_movements_service.sql estén aplicadas y reintenta.',
         code: 'BANK_MOVEMENT_RPC_REQUIRED'
       });
     }
@@ -5734,32 +5825,42 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
 
     let rpcSuccess = false;
     let transferData: any = null;
+    let rpcFailureReason = '';
 
     try {
-      const rpcResult = await authenticatedSupabaseRestRequest(res, 'rpc/record_bank_transfer', {
-        method: 'POST',
-        body: {
-          p_source_account_id: sourceAccountId,
-          p_target_account_id: targetAccountId,
-          p_source_amount: numSrcAmount,
-          p_target_amount: numTgtAmount,
-          p_rate: numRate,
-          p_concept: concept,
-          p_reference: reference,
-          p_commission: numComm,
-          p_commission_type: commType
-        }
-      });
+      const rpcBody = {
+        p_source_account_id: sourceAccountId,
+        p_target_account_id: targetAccountId,
+        p_source_amount: numSrcAmount,
+        p_target_amount: numTgtAmount,
+        p_rate: numRate,
+        p_concept: concept,
+        p_reference: reference,
+        p_commission: numComm,
+        p_commission_type: commType
+      };
+      const rpcResult = await callAtomicBankRpc(
+        res,
+        'rpc/record_bank_transfer_v2',
+        rpcBody,
+        'rpc/record_bank_transfer',
+        rpcBody
+      );
       if (!rpcResult.error && rpcResult.data) {
         rpcSuccess = true;
         transferData = rpcResult.data;
+      } else {
+        rpcFailureReason = rpcResult.error || '';
       }
-    } catch {}
+    } catch (rpcErr: any) {
+      rpcFailureReason = rpcErr?.message || 'Error ejecutando la RPC de transferencia.';
+    }
 
     if (!rpcSuccess) {
+      console.error('No se registró la transferencia bancaria por RPC atómica:', rpcFailureReason);
       return res.status(503).json({
         success: false,
-        error: 'No se pudo registrar la transferencia de forma atómica. Verifica que la migración 0012_atomic_bank_movements.sql esté aplicada y reintenta.',
+        error: 'No se pudo registrar la transferencia de forma atómica. Verifica que las migraciones 0012_atomic_bank_movements.sql y 0052_atomic_bank_movements_service.sql estén aplicadas y reintenta.',
         code: 'BANK_TRANSFER_RPC_REQUIRED'
       });
     }
