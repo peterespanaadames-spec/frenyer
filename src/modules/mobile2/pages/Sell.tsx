@@ -72,6 +72,7 @@ import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 import { codeMatches } from '../../../lib/barcode/codeMatching';
 import type { DetectedCode } from '../../../lib/barcode/scanner';
 import { CustomerForm } from './contacts/ContactScreens';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 /* -------------------------------- Tipos ---------------------------------- */
 
@@ -2105,7 +2106,7 @@ export function Mobile2Sell() {
                 className="m2-input"
                 inputMode="decimal"
                 value={productPrice}
-                onChange={(event) => setProductPrice(event.target.value)}
+                onChange={(event) => setProductPrice(applyAtmInput(event.target.value, 2).display)}
                 placeholder="0,00"
               />
             </label>
@@ -2113,9 +2114,9 @@ export function Mobile2Sell() {
               <span className="m2-field__label">Stock inicial</span>
               <input
                 className="m2-input"
-                inputMode="decimal"
+                inputMode="numeric"
                 value={productStock}
-                onChange={(event) => setProductStock(event.target.value)}
+                onChange={(event) => setProductStock(applyAtmInput(event.target.value, 0).display)}
                 placeholder="0"
               />
             </label>
@@ -2210,7 +2211,7 @@ export function Mobile2Sell() {
                 type="text"
                 inputMode="decimal"
                 value={discountValue}
-                onChange={(event) => setDiscountValue(event.target.value)}
+                onChange={(event) => setDiscountValue(applyAtmInput(event.target.value, discountKind === 'percent' ? 2 : 2).display)}
                 placeholder="0,00"
               />
             </div>

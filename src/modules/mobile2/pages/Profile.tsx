@@ -61,6 +61,7 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 const PROFILE_HUB = '/movil2/perfil';
 const ACCOUNT_TYPES = ['Corriente', 'Ahorro', 'Custodia', 'Efectivo'];

@@ -23,6 +23,7 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 interface Mobile2ExpenseDetailProps {
   expense: M2Expense;
@@ -160,7 +161,7 @@ export function Mobile2ExpenseDetail({ expense, onClose, onChanged }: Mobile2Exp
   };
 
   const submitPayment = async () => {
-    const amount = parseFloat(payAmount.replace(',', '.'));
+    const amount = parseDecimalInput(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setPayError('Escribe un monto mayor que cero.');
       return;

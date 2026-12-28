@@ -81,6 +81,7 @@ import {
   type SalesReport
 } from '../../data';
 import { M2Empty, M2Error, M2Loading, M2Sheet, M2Toast, formatBs, formatShortDate, formatUsd, useToast } from '../../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../../lib/input/atmInput';
 import { Mobile2Credits } from '../Credits';
 
 /* ------------------------------ Marco común ------------------------------- */
@@ -655,7 +656,7 @@ function MovementSheet({
             className="m2-input"
             inputMode="decimal"
             value={amount}
-            onChange={(event) => setAmount(event.target.value)}
+            onChange={(event) => setAmount(applyAtmInput(event.target.value, 2).display)}
             placeholder="0,00"
             disabled={isSaving}
             autoFocus
@@ -854,7 +855,7 @@ function TransferSheet({
               className="m2-input"
               inputMode="decimal"
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={(event) => setAmount(applyAtmInput(event.target.value, 2).display)}
               placeholder="0,00"
               disabled={isSaving}
             />
@@ -893,7 +894,7 @@ function TransferSheet({
               className="m2-input"
               inputMode="decimal"
               value={commission}
-              onChange={(event) => setCommission(event.target.value)}
+              onChange={(event) => setCommission(applyAtmInput(event.target.value, 2).display)}
               placeholder="0,00"
               disabled={isSaving}
             />
@@ -1220,7 +1221,7 @@ export function Mobile2AdvancesScreen() {
                 className="m2-input"
                 inputMode="decimal"
                 value={amount}
-                onChange={(event) => setAmount(event.target.value)}
+                onChange={(event) => setAmount(applyAtmInput(event.target.value, 2).display)}
                 placeholder="0,00"
               />
             </label>
@@ -1739,7 +1740,7 @@ function AdvanceDetailSheet({
                   className="m2-input"
                   inputMode="decimal"
                   value={amount}
-                  onChange={(event) => setAmount(event.target.value)}
+                  onChange={(event) => setAmount(applyAtmInput(event.target.value, 2).display)}
                   placeholder="0,00"
                   disabled={isSaving}
                 />
@@ -1780,7 +1781,7 @@ function AdvanceDetailSheet({
                       className="m2-input"
                       inputMode="decimal"
                       value={amount}
-                      onChange={(event) => setAmount(event.target.value)}
+                      onChange={(event) => setAmount(applyAtmInput(event.target.value, 2).display)}
                       placeholder="0,00"
                       disabled={isSaving}
                     />

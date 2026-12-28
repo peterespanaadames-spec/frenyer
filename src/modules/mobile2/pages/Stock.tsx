@@ -6,6 +6,7 @@ import { getActiveExchangeRate } from '../../../lib/currency';
 import { loadProducts, roundMoney, type M2Product } from '../data';
 import { Mobile2ProductEditor } from './ProductEditor';
 import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 import {
   M2Empty,
   M2Error,
@@ -93,12 +94,12 @@ export function Mobile2Stock() {
 
   const openProduct = (product: M2Product) => {
     setSelected(product);
-    setStockDraft(String(product.stock));
+    setStockDraft(formatAtmNumber(product.stock, product.allowDecimal ? 3 : 0));
   };
 
   const saveStock = async () => {
     if (!selected) return;
-    const parsed = parseFloat(stockDraft.replace(',', '.'));
+    const parsed = parseDecimalInput(stockDraft);
     if (!Number.isFinite(parsed) || parsed < 0) {
       show('Escribe una cantidad válida.');
       return;
@@ -275,8 +276,8 @@ export function Mobile2Stock() {
               type="text"
               inputMode="decimal"
               value={stockDraft}
-              onChange={(event) => setStockDraft(event.target.value)}
-              placeholder="0"
+              onChange={(event) => setStockDraft(applyAtmInput(event.target.value, selected.allowDecimal ? 3 : 0).display)}
+              placeholder={selected.allowDecimal ? '0,000' : '0'}
             />
           </label>
 

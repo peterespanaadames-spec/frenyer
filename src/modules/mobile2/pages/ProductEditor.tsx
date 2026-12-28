@@ -21,9 +21,11 @@ import {
 } from '../../../lib/supabase/db';
 import type { M2Product } from '../data';
 import { M2Toast, formatBs, formatUsd, useToast } from '../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 
 type EditorTab = 'product' | 'stock';
+type PickerField = 'category' | 'brand';
 
 interface Mobile2ProductEditorProps {
   /** Producto a editar; null cuando se registra uno nuevo. */
@@ -85,18 +87,18 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
   const [category, setCategory] = useState(product?.category || 'General');
   const [brand, setBrand] = useState(product?.brand || 'Genérica');
   const [unit, setUnit] = useState(product?.unit || 'Unidad');
-  const [cost, setCost] = useState(String(product?.costUsd ?? 0));
-  const [price, setPrice] = useState(String(product?.priceUsd ?? 0));
-  const [wholesale, setWholesale] = useState(String(product?.priceWholesaleUsd ?? 0));
-  const [custom, setCustom] = useState(String(product?.priceCustomUsd ?? 0));
+  const [cost, setCost] = useState(formatAtmNumber(product?.costUsd ?? 0, 2));
+  const [price, setPrice] = useState(formatAtmNumber(product?.priceUsd ?? 0, 2));
+  const [wholesale, setWholesale] = useState(formatAtmNumber(product?.priceWholesaleUsd ?? 0, 2));
+  const [custom, setCustom] = useState(formatAtmNumber(product?.priceCustomUsd ?? 0, 2));
   const [iva, setIva] = useState(
     product ? (product.ivaPercent === null || product.ivaPercent === undefined ? '' : String(product.ivaPercent)) : '16'
   );
   const [status, setStatus] = useState(product?.status || 'Activo');
   const [branchId, setBranchId] = useState(product?.branchId || '');
 
-  const [stock, setStock] = useState(String(product?.stock ?? 0));
-  const [minStock, setMinStock] = useState(String(product?.minStock ?? 0));
+  const [stock, setStock] = useState(formatAtmNumber(product?.stock ?? 0, product?.allowDecimal ? 3 : 0));
+  const [minStock, setMinStock] = useState(formatAtmNumber(product?.minStock ?? 0, product?.allowDecimal ? 3 : 0));
   const [expiry, setExpiry] = useState((product?.expiryDate || '').slice(0, 10));
 
   const [branches, setBranches] = useState<DbBranch[]>([]);
@@ -106,6 +108,8 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
   const [isImageProcessing, setIsImageProcessing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [pickerField, setPickerField] = useState<PickerField | null>(null);
+  const [pickerDraft, setPickerDraft] = useState('');
   const imageInputRef = useRef<HTMLInputElement>(null);
   const captureInputRef = useRef<HTMLInputElement>(null);
 
@@ -134,6 +138,22 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
 
   const unitOptions = Array.from(new Set([...(products || []).map((p) => p.unit).filter(Boolean), ...UNIT_OPTIONS]));
 
+  const openPicker = (field: PickerField) => {
+    setPickerDraft(field === 'category' ? category : brand);
+    setPickerField(field);
+  };
+  const pickerOptions = pickerField === 'category' ? categoryOptions : pickerField === 'brand' ? brandOptions : [];
+  const pickerTitle = pickerField === 'category' ? 'Categor?a' : 'Marca';
+  const pickerPlaceholder = pickerField === 'category' ? 'Ej. Bebidas' : 'Ej. Polar';
+  const applyPicker = (value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    if (pickerField === 'category') setCategory(clean);
+    if (pickerField === 'brand') setBrand(clean);
+    setPickerField(null);
+    setPickerDraft('');
+  };
+
   const nextSku = () => {
     const prefix =
       (category || 'PRO')
@@ -148,17 +168,22 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
     return `${prefix}-${String(number).padStart(4, '0')}`;
   };
 
+  const allowsDecimal = inferMeasureType(unit) !== 'UNIDAD';
+  const stockDecimals = allowsDecimal ? 3 : 0;
   const stockNumber = parseAmount(stock);
   const minStockNumber = parseAmount(minStock);
   const availability =
     stockNumber <= 0
       ? { label: 'Agotado', tone: 'bad', hint: 'Sin existencia disponible.' }
       : stockNumber <= minStockNumber
-        ? { label: 'Reponer', tone: 'warn', hint: 'La existencia está en el mínimo o por debajo.' }
-        : { label: 'Disponible', tone: 'ok', hint: 'Existencia por encima del mínimo.' };
-
-  const allowsDecimal = inferMeasureType(unit) !== 'UNIDAD';
+        ? { label: 'Reponer', tone: 'warn', hint: 'La existencia est? en el m?nimo o por debajo.' }
+        : { label: 'Disponible', tone: 'ok', hint: 'Existencia por encima del m?nimo.' };
   const customBs = Math.round(parseAmount(custom) * rate * 100) / 100;
+
+  useEffect(() => {
+    setStock((prev) => formatAtmNumber(parseDecimalInput(prev), stockDecimals));
+    setMinStock((prev) => formatAtmNumber(parseDecimalInput(prev), stockDecimals));
+  }, [stockDecimals]);
 
   const handleImageChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -385,37 +410,25 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
                 </div>
               </label>
 
-              <div className="m2-grid-2">
-                <label className="m2-field">
-                  <span className="m2-field__label">Categoría</span>
-                  <input
-                    className="m2-input"
-                    list="m2-editor-categories"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="General"
-                  />
-                  <datalist id="m2-editor-categories">
-                    {categoryOptions.map((option) => (
-                      <option key={option} value={option} />
-                    ))}
-                  </datalist>
-                </label>
-                <label className="m2-field">
+                            <div className="m2-grid-2">
+                <div className="m2-field">
+                  <span className="m2-field__label">Categor?a</span>
+                  <button type="button" className="m2-input m2-input--picker" onClick={() => openPicker('category')}>
+                    <span className={category ? '' : 'm2-input__placeholder'}>{category || 'General'}</span>
+                  </button>
+                  <button type="button" className="m2-link-btn" onClick={() => openPicker('category')}>
+                    Agregar o elegir categor?a
+                  </button>
+                </div>
+                <div className="m2-field">
                   <span className="m2-field__label">Marca</span>
-                  <input
-                    className="m2-input"
-                    list="m2-editor-brands"
-                    value={brand}
-                    onChange={(e) => setBrand(e.target.value)}
-                    placeholder="Genérica"
-                  />
-                  <datalist id="m2-editor-brands">
-                    {brandOptions.map((option) => (
-                      <option key={option} value={option} />
-                    ))}
-                  </datalist>
-                </label>
+                  <button type="button" className="m2-input m2-input--picker" onClick={() => openPicker('brand')}>
+                    <span className={brand ? '' : 'm2-input__placeholder'}>{brand || 'Gen?rica'}</span>
+                  </button>
+                  <button type="button" className="m2-link-btn" onClick={() => openPicker('brand')}>
+                    Agregar o elegir marca
+                  </button>
+                </div>
               </div>
 
               <div className="m2-grid-2">
@@ -444,22 +457,22 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
               <div className="m2-grid-2">
                 <label className="m2-field">
                   <span className="m2-field__label">Costo de compra</span>
-                  <input className="m2-input" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0,00" />
+                  <input className="m2-input" inputMode="decimal" value={cost} onChange={(e) => setCost(applyAtmInput(e.target.value, 2).display)} placeholder="0,00" />
                 </label>
                 <label className="m2-field">
                   <span className="m2-field__label">Precio de venta</span>
-                  <input className="m2-input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0,00" />
+                  <input className="m2-input" inputMode="decimal" value={price} onChange={(e) => setPrice(applyAtmInput(e.target.value, 2).display)} placeholder="0,00" />
                 </label>
               </div>
 
               <div className="m2-grid-2">
                 <label className="m2-field">
                   <span className="m2-field__label">Precio al mayor</span>
-                  <input className="m2-input" inputMode="decimal" value={wholesale} onChange={(e) => setWholesale(e.target.value)} placeholder="0,00" />
+                  <input className="m2-input" inputMode="decimal" value={wholesale} onChange={(e) => setWholesale(applyAtmInput(e.target.value, 2).display)} placeholder="0,00" />
                 </label>
                 <label className="m2-field">
                   <span className="m2-field__label">Precio personalizado</span>
-                  <input className="m2-input" inputMode="decimal" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="0,00" />
+                  <input className="m2-input" inputMode="decimal" value={custom} onChange={(e) => setCustom(applyAtmInput(e.target.value, 2).display)} placeholder="0,00" />
                   <span className="m2-meta">Equivale a {formatBs(customBs)}</span>
                 </label>
               </div>
@@ -497,14 +510,14 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
               <div className="m2-grid-2">
                 <label className="m2-field">
                   <span className="m2-field__label">Stock</span>
-                  <input className="m2-input" inputMode="decimal" value={stock} onChange={(e) => setStock(e.target.value)} placeholder="0" />
+                  <input className="m2-input" inputMode="decimal" value={stock} onChange={(e) => setStock(applyAtmInput(e.target.value, stockDecimals).display)} placeholder="0" />
                   <span className="m2-meta">
                     {allowsDecimal ? `Admite decimales (${unit.toLowerCase()}).` : 'En unidades.'}
                   </span>
                 </label>
                 <label className="m2-field">
                   <span className="m2-field__label">Stock mínimo</span>
-                  <input className="m2-input" inputMode="decimal" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="0" />
+                  <input className="m2-input" inputMode="decimal" value={minStock} onChange={(e) => setMinStock(applyAtmInput(e.target.value, stockDecimals).display)} placeholder="0" />
                 </label>
               </div>
 
@@ -566,7 +579,68 @@ export function Mobile2ProductEditor({ product, products, onClose, onSaved }: Mo
         </button>
       </footer>
 
-      <BarcodeScanner
+      {pickerField ? (
+        <div className="m2-editor m2-editor--sub" role="dialog" aria-modal="true" aria-label={pickerTitle}>
+          <header className="m2-editor__head">
+            <button type="button" className="m2-editor__back" onClick={() => setPickerField(null)} aria-label="Volver">
+              <ArrowLeft size={22} strokeWidth={2.5} />
+            </button>
+            <h1 className="m2-editor__title">{pickerTitle}</h1>
+            <span className="m2-editor__sku">Producto</span>
+          </header>
+          <div className="m2-editor__body">
+            <div className="m2-card m2-stack">
+              <label className="m2-field">
+                <span className="m2-field__label">Nueva {pickerTitle.toLowerCase()}</span>
+                <input
+                  className="m2-input"
+                  value={pickerDraft}
+                  onChange={(e) => setPickerDraft(e.target.value)}
+                  placeholder={pickerPlaceholder}
+                  autoFocus
+                />
+              </label>
+              <button
+                type="button"
+                className="m2-btn m2-btn--primary m2-btn--block"
+                onClick={() => applyPicker(pickerDraft)}
+                disabled={!pickerDraft.trim()}
+              >
+                Guardar {pickerTitle.toLowerCase()}
+              </button>
+              <p className="m2-meta">Se usar? en este producto y quedar? guardada al guardar el producto.</p>
+            </div>
+
+            <div className="m2-card m2-card--flat">
+              <div className="m2-card__body">
+                <p className="m2-section-title" style={{ marginBottom: 8 }}>Opciones guardadas</p>
+                <div className="m2-list">
+                  {pickerOptions.length === 0 ? (
+                    <div className="m2-row"><div className="m2-row__main"><div className="m2-row__sub">A?n no hay opciones guardadas.</div></div></div>
+                  ) : pickerOptions.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className="m2-row"
+                      style={{ width: '100%', background: 'none', border: 0, borderBottom: '1px solid var(--m2-soft)', textAlign: 'left' }}
+                      onClick={() => applyPicker(option)}
+                    >
+                      <div className="m2-row__main">
+                        <div className="m2-row__title">{option}</div>
+                      </div>
+                      {(pickerField === 'category' ? category : brand) === option ? (
+                        <span className="m2-badge">Actual</span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+            <BarcodeScanner
         open={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         onDetected={(code) => setBarcode(code.value)}

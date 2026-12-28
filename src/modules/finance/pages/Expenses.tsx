@@ -59,6 +59,7 @@ import {
   type ExpenseCategoryType
 } from '../../../lib/expenses/categories';
 import { getActiveExchangeRate, convertUSDtoVES, convertVEStoUSD, formatUSD } from '../../../lib/currency';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 type TabFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
@@ -121,7 +122,7 @@ export function ExpensesPage() {
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formCategory, setFormCategory] = useState('Alquiler');
-  const [formAmount, setFormAmount] = useState('');
+  const [formAmount, setFormAmount] = useState(formatAtmNumber(0, 2));
   const [formCurrency, setFormCurrency] = useState<'USD' | 'VES'>('USD');
   const [formDueDate, setFormDueDate] = useState(new Date().toISOString().slice(0, 10));
   const [formFrequency, setFormFrequency] = useState<ExpenseFrequency>('MENSUAL');
@@ -140,7 +141,7 @@ export function ExpensesPage() {
   })();
 
   // Pay Modal State
-  const [payAmount, setPayAmount] = useState('');
+  const [payAmount, setPayAmount] = useState(formatAtmNumber(0, 2));
   const [payCurrency, setPayCurrency] = useState<'USD' | 'VES'>('USD');
   const [payBankAccountId, setPayBankAccountId] = useState('');
   const [payMethod, setPayMethod] = useState('Transferencia bancaria');
@@ -342,7 +343,7 @@ export function ExpensesPage() {
     setFormName('');
     setFormDescription('');
     setFormCategory(categoriesForExpenseType(type)[0] || 'Alquiler');
-    setFormAmount('');
+    setFormAmount(formatAtmNumber(0, 2));
     setFormCurrency('USD');
     setFormDueDate(new Date().toISOString().slice(0, 10));
     setFormFrequency('MENSUAL');
@@ -364,7 +365,7 @@ export function ExpensesPage() {
     setFormName(exp.name);
     setFormDescription(exp.description);
     setFormCategory(exp.category);
-    setFormAmount(exp.amount.toString());
+    setFormAmount(formatAtmNumber(Number(exp.amount || 0), 2));
     setFormCurrency(exp.currency);
     setFormDueDate(exp.due_date);
     setFormFrequency(exp.frequency || 'MENSUAL');
@@ -387,7 +388,7 @@ export function ExpensesPage() {
       showToast('Introduce un concepto o descripción para el gasto.', 'error');
       return;
     }
-    const numAmount = parseFloat(formAmount);
+    const numAmount = parseDecimalInput(formAmount);
     if (!numAmount || numAmount <= 0) {
       showToast('Introduce un monto válido mayor a cero.', 'error');
       return;
@@ -469,7 +470,7 @@ export function ExpensesPage() {
   // Abrir Modal de Pago
   const handleOpenPayModal = (exp: DbExpense) => {
     setPayingExpense(exp);
-    setPayAmount(exp.amount.toString());
+    setPayAmount(formatAtmNumber(Number(exp.amount || 0), 2));
     setPayCurrency(exp.currency);
     setPayDate(new Date().toISOString().slice(0, 10));
     setPayMethod(exp.currency === 'USD' ? 'Efectivo USD' : 'Transferencia bancaria');
@@ -520,7 +521,7 @@ export function ExpensesPage() {
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payingExpense) return;
-    const numAmount = parseFloat(payAmount);
+    const numAmount = parseDecimalInput(payAmount);
     if (!numAmount || numAmount <= 0) {
       showToast('Ingresa un monto de pago válido.', 'error');
       return;
@@ -1769,13 +1770,12 @@ grant all on table public.expense_payments to anon, authenticated;
                     Monto *
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
+                    type="text"
+                    inputMode="decimal"
                     className="input"
-                    placeholder="0.00"
+                    placeholder="0,00"
                     value={formAmount}
-                    onChange={e => setFormAmount(e.target.value)}
+                    onChange={e => setFormAmount(applyAtmInput(e.target.value, 2).display)}
                     required
                     style={{ width: '100%', height: 40, fontSize: 14, fontWeight: 700 }}
                   />
@@ -1798,7 +1798,7 @@ grant all on table public.expense_payments to anon, authenticated;
               </div>
 
               {/* Equivalencia en vivo */}
-              {parseFloat(formAmount) > 0 && (
+              {parseDecimalInput(formAmount) > 0 && (
                 <div
                   style={{
                     padding: '10px 14px',
@@ -1813,8 +1813,8 @@ grant all on table public.expense_payments to anon, authenticated;
                   Equivalente con tasa BCV ({activeRate.toFixed(2)}):{' '}
                   <strong style={{ color: 'var(--text-main)' }}>
                     {formCurrency === 'USD'
-                      ? `Bs. ${convertUSDtoVES(parseFloat(formAmount), activeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : `$ ${convertVEStoUSD(parseFloat(formAmount), activeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      ? `Bs. ${convertUSDtoVES(parseDecimalInput(formAmount), activeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `$ ${convertVEStoUSD(parseDecimalInput(formAmount), activeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </strong>
                 </div>
               )}
@@ -2075,12 +2075,11 @@ grant all on table public.expense_payments to anon, authenticated;
                     Monto a Pagar *
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
+                    type="text"
+                    inputMode="decimal"
                     className="input"
                     value={payAmount}
-                    onChange={e => setPayAmount(e.target.value)}
+                    onChange={e => setPayAmount(applyAtmInput(e.target.value, 2).display)}
                     required
                     style={{ width: '100%', height: 40, fontSize: 14, fontWeight: 700 }}
                   />

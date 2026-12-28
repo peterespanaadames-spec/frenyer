@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, House, LogOut, ShoppingCart, Store } from 'lucide-react';
+import { House, LogOut, Package, Receipt, ShoppingCart, Wallet } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
 import { getMobileVersion, useIsPhoneViewport } from '../../lib/mobileExperience';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../lib/input/atmInput';
 import './mobile2.css';
 
 interface NavItem {
@@ -35,10 +36,11 @@ export function Mobile2Shell() {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: 'Inicio', to: '/movil2', icon: House, isActive: (p) => p === '/movil2' || p === '/movil2/' },
+  { label: 'Home', to: '/movil2', icon: House, isActive: (p) => p === '/movil2' || p === '/movil2/' },
   { label: 'Vender', to: '/movil2/vender', icon: ShoppingCart, isActive: (p) => p.startsWith('/movil2/vender') },
-  { label: 'Cuentas', to: '/movil2/cuentas', icon: Calculator, isActive: (p) => p.startsWith('/movil2/cuentas') },
-  { label: 'Cuenta', to: '/movil2/cuenta', icon: Store, isActive: (p) => p.startsWith('/movil2/cuenta') }
+  { label: 'Mercanc?a', to: '/movil2/mercancia', icon: Package, isActive: (p) => p.startsWith('/movil2/mercancia') },
+  { label: 'Fiaos', to: '/movil2/cuentas/cobrar', icon: Receipt, isActive: (p) => p.startsWith('/movil2/cuentas/cobrar') || p.startsWith('/movil2/cuentas/anticipos') },
+  { label: 'Gastos', to: '/movil2/gastos', icon: Wallet, isActive: (p) => p.startsWith('/movil2/gastos') }
 ];
 
 export function Mobile2Layout() {
@@ -113,7 +115,6 @@ export function Mobile2Layout() {
   // menú inferior.
   const isFullScreen =
     location.pathname.startsWith('/movil2/vender') ||
-    location.pathname.startsWith('/movil2/cuentas') ||
     location.pathname.startsWith('/movil2/perfil') ||
     location.pathname.startsWith('/movil2/contactos') ||
     location.pathname.startsWith('/movil2/recibo');

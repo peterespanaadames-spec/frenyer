@@ -15,6 +15,7 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 type ExpenseFilter = 'FIJO' | 'VARIABLE' | 'TODOS';
 
@@ -109,7 +110,7 @@ export function Mobile2Expenses() {
   };
 
   const save = async () => {
-    const parsed = parseFloat(amountText.replace(',', '.'));
+    const parsed = parseDecimalInput(amountText);
     if (!name.trim()) {
       setFormError('Escribe el nombre del gasto.');
       return;

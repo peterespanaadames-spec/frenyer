@@ -25,6 +25,7 @@ import {
   formatUsd,
   useToast
 } from '../../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../../lib/input/atmInput';
 import { AccountsFrame } from './AccountsScreens';
 
 type PayableFilter = 'pending' | 'paid' | 'all';
@@ -827,7 +828,7 @@ export function Mobile2PayableInvoiceScreen() {
           </label>
           <label className="m2-field">
             <span className="m2-field__label">Total USD</span>
-            <input className="m2-input" inputMode="decimal" value={total} onChange={(event) => setTotal(event.target.value)} placeholder="0,00" />
+            <input className="m2-input" inputMode="decimal" value={total} onChange={(event) => setTotal(applyAtmInput(event.target.value, 2).display)} placeholder="0,00" />
           </label>
         </div>
         <label className="m2-field">
@@ -861,7 +862,7 @@ export function Mobile2PayableInvoiceScreen() {
             <div className="m2-grid-2">
               <label className="m2-field">
                 <span className="m2-field__label">Monto del abono</span>
-                <input className="m2-input" inputMode="decimal" value={initialAmount} onChange={(event) => setInitialAmount(event.target.value)} placeholder="0,00" />
+                <input className="m2-input" inputMode="decimal" value={initialAmount} onChange={(event) => setInitialAmount(applyAtmInput(event.target.value, 2).display)} placeholder="0,00" />
               </label>
               <label className="m2-field">
                 <span className="m2-field__label">Cuenta bancaria</span>

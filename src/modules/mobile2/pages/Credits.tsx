@@ -32,6 +32,7 @@ import {
   formatUsd,
   useToast
 } from '../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 
 type CreditFilter = 'pending' | 'overdue' | 'paid' | 'all';
 
@@ -176,7 +177,7 @@ export function Mobile2Credits() {
 
   const registerPayment = async () => {
     if (!selected) return;
-    const parsed = parseFloat(amountText.replace(',', '.'));
+    const parsed = parseDecimalInput(amountText);
     if (!Number.isFinite(parsed) || parsed <= 0) {
       show('Escribe el monto del abono.');
       return;

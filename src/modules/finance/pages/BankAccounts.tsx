@@ -22,6 +22,7 @@ import {
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { getActiveExchangeRate, convertUSDtoVES, formatUSD, formatVES } from '../../../lib/currency';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import {
   fetchBankAccountsFromSupabase,
@@ -264,7 +265,7 @@ export function BankAccountsPage() {
       account_number: newAccNum.trim() || '—',
       account_type: newAccType,
       currency: newAccCurrency,
-      balance: parseFloat(newAccInitialBalance) || 0,
+      balance: parseDecimalInput(newAccInitialBalance) || 0,
       status: 'Activo'
     };
 
@@ -605,7 +606,7 @@ export function BankAccountsPage() {
       return;
     }
 
-    const amt = parseFloat(tfAmount);
+    const amt = parseDecimalInput(tfAmount);
     if (isNaN(amt) || amt <= 0) {
       showToast('Ingresa un monto de transferencia válido.', 'info');
       return;
@@ -616,7 +617,7 @@ export function BankAccountsPage() {
     if (!srcAccount || !tgtAccount) return;
 
     const rate = parseFloat(tfRate) || activeRate;
-    const comm = parseFloat(tfCommission) || 0;
+    const comm = parseDecimalInput(tfCommission) || 0;
 
     let depositAmount = amt;
     if (srcAccount.currency !== tgtAccount.currency) {
@@ -1529,7 +1530,7 @@ export function BankAccountsPage() {
 
               <div className="field">
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>SALDO INICIAL</label>
-                <input type="number" step="0.01" className="input" placeholder="0.00" value={newAccInitialBalance} onChange={(e) => setNewAccountInitialBalance(e.target.value)} />
+                <input type="text" inputMode="decimal" className="input" placeholder="0,00" value={newAccInitialBalance} onChange={(e) => setNewAccountInitialBalance(applyAtmInput(e.target.value, 2).display)} />
               </div>
 
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
@@ -1671,14 +1672,14 @@ export function BankAccountsPage() {
 
               <div className="field">
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>MONTO A TRANSFERIR *</label>
-                <input type="number" step="0.01" className="input" placeholder="0.00" value={tfAmount} onChange={(e) => setTfAmount(e.target.value)} required />
+                <input type="text" inputMode="decimal" className="input" placeholder="0,00" value={tfAmount} onChange={(e) => setTfAmount(applyAtmInput(e.target.value, 2).display)} required />
               </div>
 
               {/* Conversion and Balance preview */}
               {(() => {
                 const src = normalAccounts.find(a => a.id === tfSourceId);
                 const tgt = normalAccounts.find(a => a.id === tfTargetId);
-                const amt = parseFloat(tfAmount) || 0;
+                const amt = parseDecimalInput(tfAmount) || 0;
                 const rate = parseFloat(tfRate) || activeRate;
                 if (!src || !tgt || amt <= 0) return null;
 
@@ -1718,7 +1719,7 @@ export function BankAccountsPage() {
 
                 <div className="field">
                   <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>COMISIÓN</label>
-                  <input type="number" step="0.01" className="input" placeholder="0" value={tfCommission} onChange={(e) => setTfCommission(e.target.value)} />
+                  <input type="text" inputMode="decimal" className="input" placeholder="0,00" value={tfCommission} onChange={(e) => setTfCommission(applyAtmInput(e.target.value, 2).display)} />
                 </div>
               </div>
 
@@ -1786,7 +1787,7 @@ export function BankAccountsPage() {
 
               {(() => {
                 const src = normalAccounts.find(a => a.id === wdSourceId);
-                const amt = parseFloat(wdAmount) || 0;
+                const amt = parseDecimalInput(wdAmount) || 0;
                 if (!src) return null;
                 const isOverdraft = amt > (src.balance || 0);
                 return (
@@ -1799,7 +1800,7 @@ export function BankAccountsPage() {
 
               <div className="field">
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>MONTO A RETIRAR *</label>
-                <input type="number" step="0.01" className="input" placeholder="0.00" value={wdAmount} onChange={(e) => setWdAmount(e.target.value)} required />
+                <input type="text" inputMode="decimal" className="input" placeholder="0,00" value={wdAmount} onChange={(e) => setWdAmount(applyAtmInput(e.target.value, 2).display)} required />
               </div>
 
               <div className="field">
@@ -1876,7 +1877,7 @@ export function BankAccountsPage() {
 
               <div className="field">
                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>MONTO A INGRESAR *</label>
-                <input type="number" step="0.01" className="input" placeholder="0.00" value={dpAmount} onChange={(e) => setDpAmount(e.target.value)} required />
+                <input type="text" inputMode="decimal" className="input" placeholder="0,00" value={dpAmount} onChange={(e) => setDpAmount(applyAtmInput(e.target.value, 2).display)} required />
               </div>
 
               <div className="field">

@@ -22,6 +22,7 @@ import {
   type M2Supplier
 } from '../../data';
 import { M2Empty, M2Error, M2Loading, M2Sheet, M2Toast, formatUsd, useToast } from '../../ui';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../../lib/input/atmInput';
 
 const CUSTOMER_DOC_TYPES = [
   'Natural (V / E)',
@@ -86,7 +87,7 @@ export function CustomerForm({
   const [docNumber, setDocNumber] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [creditLimit, setCreditLimit] = useState('');
+  const [creditLimit, setCreditLimit] = useState(formatAtmNumber(0, 2));
   const [address, setAddress] = useState('');
   const [status, setStatus] = useState<'Activo' | 'Inactivo'>('Activo');
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +106,7 @@ export function CustomerForm({
       docNumber,
       phone,
       email,
-      creditLimit: Number(String(creditLimit).replace(',', '.')) || 0,
+      creditLimit: parseDecimalInput(creditLimit),
       address,
       status
     });
@@ -189,8 +190,8 @@ export function CustomerForm({
           className="m2-input"
           inputMode="decimal"
           value={creditLimit}
-          onChange={(event) => setCreditLimit(event.target.value)}
-          placeholder="0"
+          onChange={(event) => setCreditLimit(applyAtmInput(event.target.value, 2).display)}
+          placeholder="0,00"
         />
       </label>
 

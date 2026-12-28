@@ -9,6 +9,7 @@ import {
   parseDecimal,
   type MeasureType
 } from '../../lib/inventory/measure';
+import { applyAtmInput, formatAtmNumber } from '../../lib/input/atmInput';
 
 interface QuantityModalProps {
   isOpen: boolean;
@@ -70,9 +71,11 @@ export function QuantityModal({
   useEffect(() => {
     if (!isOpen) return;
     const start = Math.max(0, Math.round(Number(initialBase) || 0));
-    setQuantityText(baseToDecimalText(start, measureType));
+    const decimals = isUnit ? 0 : 3;
+    const majorValue = start / BASE_PER_UNIT[measureType];
+    setQuantityText(formatAtmNumber(majorValue, decimals));
     setError(null);
-  }, [isOpen, initialBase, measureType]);
+  }, [isOpen, initialBase, measureType, isUnit]);
 
   // Cierre con Escape: mismo comportamiento que el resto de pantallas del POS.
   useEffect(() => {
@@ -106,7 +109,8 @@ export function QuantityModal({
   const belowMinimum = allowZero ? base < 0 : base <= 0;
 
   const handleQuantityChange = (value: string) => {
-    setQuantityText(value);
+    const decimals = isUnit ? 0 : 3;
+    setQuantityText(applyAtmInput(value, decimals).display);
     setError(null);
   };
 
@@ -174,16 +178,16 @@ export function QuantityModal({
             id="quantity-value"
             className="input"
             type="text"
-            inputMode={isUnit ? 'numeric' : 'decimal'}
+            inputMode="numeric"
             autoFocus
             value={quantityText}
-            placeholder={isUnit ? '1' : '1,250'}
+            placeholder={isUnit ? '0' : '0,000'}
             onChange={(event) => handleQuantityChange(event.target.value)}
             onFocus={(event) => event.target.select()}
           />
           {!isUnit ? (
             <span className="muted small" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
-              Escribe la cantidad en {majorUnit}; admite coma o punto (ej. 1,250).
+              Escribe la cantidad en {majorUnit} (entrada tipo cajero autom?tico).
             </span>
           ) : null}
         </div>

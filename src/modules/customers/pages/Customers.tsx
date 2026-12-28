@@ -27,6 +27,7 @@ import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/
 import { Button } from '../../../components/ui/Button';
 import { MobileSearchBar } from '../../../components/mobile/MobileSearchBar';
 import { CedulaLookupButton } from '../../../components/ui/CedulaLookupButton';
+import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/input/atmInput';
 import { isConsultaDocType, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
@@ -73,7 +74,7 @@ export function Customers() {
   const [docNumberInput, setDocNumberInput] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
-  const [creditLimitInput, setCreditLimitInput] = useState('0');
+  const [creditLimitInput, setCreditLimitInput] = useState(formatAtmNumber(0, 2));
   const [addressInput, setAddressInput] = useState('');
 
   // Client Details Drawer & Real-Time Stats
@@ -234,7 +235,7 @@ export function Customers() {
     setDocNumberInput('');
     setPhoneInput('');
     setEmailInput('');
-    setCreditLimitInput('0');
+    setCreditLimitInput(formatAtmNumber(0, 2));
     setAddressInput('');
     setIsModalOpen(true);
   };
@@ -247,7 +248,7 @@ export function Customers() {
     setDocNumberInput(c.doc_number || '');
     setPhoneInput(c.phone || '');
     setEmailInput(c.email || '');
-    setCreditLimitInput((c.credit_limit || 0).toString());
+    setCreditLimitInput(formatAtmNumber(Number(c.credit_limit || 0), 2));
     setAddressInput(c.address || '');
     setIsModalOpen(true);
   };
@@ -265,7 +266,7 @@ export function Customers() {
         doc_number: docNumberInput.trim(),
         phone: phoneInput.trim(),
         email: emailInput.trim(),
-        credit_limit: parseFloat(creditLimitInput) || 0,
+        credit_limit: parseDecimalInput(creditLimitInput),
         address: addressInput.trim()
       });
 
@@ -286,7 +287,7 @@ export function Customers() {
         doc_number: docNumberInput.trim(),
         phone: phoneInput.trim(),
         email: emailInput.trim(),
-        credit_limit: parseFloat(creditLimitInput) || 0,
+        credit_limit: parseDecimalInput(creditLimitInput),
         address: addressInput.trim(),
         status: 'Activo',
         orders_count: 0,
@@ -775,12 +776,11 @@ export function Customers() {
                   </label>
                   <input
                     className="input"
-                    type="number"
-                    step="1"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={creditLimitInput}
-                    onChange={(e) => setCreditLimitInput(e.target.value)}
-                    placeholder="0"
+                    onChange={(e) => setCreditLimitInput(applyAtmInput(e.target.value, 2).display)}
+                    placeholder="0,00"
                     style={{ height: 48, fontSize: 14 }}
                   />
                 </div>
