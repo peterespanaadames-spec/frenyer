@@ -6,6 +6,7 @@ import {
   ShoppingCart,
   TrendingUp,
   User,
+  Users,
   Wallet
 } from 'lucide-react';
 
@@ -41,6 +42,17 @@ export function Mobile2Home() {
             <Calculator size={30} strokeWidth={2.2} aria-hidden="true" />
           </span>
           <span>Cuentas</span>
+        </button>
+
+        <button
+          type="button"
+          className="m2-action m2-action--white"
+          onClick={() => navigate('/movil2/contactos')}
+        >
+          <span className="m2-action__icon">
+            <Users size={30} strokeWidth={2.2} aria-hidden="true" />
+          </span>
+          <span>Gestión de contacto</span>
         </button>
       </nav>
 

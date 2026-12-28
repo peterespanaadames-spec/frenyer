@@ -29,7 +29,6 @@ import {
 } from '../../../lib/inventory/measure';
 import {
   applyCustomerAdvance,
-  createQuickCustomer,
   createQuickProduct,
   createQuickSale,
   discountPercentFor,
@@ -72,6 +71,7 @@ import { loadReceiptDataForSale, lookupCustomerPhone } from '../saleReceipt';
 import { BarcodeScanner } from '../../../components/scanner/BarcodeScanner';
 import { codeMatches } from '../../../lib/barcode/codeMatching';
 import type { DetectedCode } from '../../../lib/barcode/scanner';
+import { CustomerForm } from './contacts/ContactScreens';
 
 /* -------------------------------- Tipos ---------------------------------- */
 
@@ -283,9 +283,6 @@ export function Mobile2Sell() {
   const [isCustomerSheetOpen, setIsCustomerSheetOpen] = useState(false);
   const [isNewCustomerOpen, setIsNewCustomerOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
-  const [newCustomerName, setNewCustomerName] = useState('');
-  const [newCustomerDoc, setNewCustomerDoc] = useState('');
-  const [newCustomerPhone, setNewCustomerPhone] = useState('');
 
   const [isNewProductOpen, setIsNewProductOpen] = useState(false);
   const [productName, setProductName] = useState('');
@@ -731,30 +728,6 @@ export function Mobile2Sell() {
     setIsCustomerSheetOpen(false);
     setIsNewCustomerOpen(false);
     setCustomerSearch('');
-  };
-
-  const saveNewCustomer = async () => {
-    if (!newCustomerName.trim()) {
-      show('Escribe el nombre del cliente.');
-      return;
-    }
-    const result = await createQuickCustomer({
-      name: newCustomerName,
-      docNumber: newCustomerDoc,
-      phone: newCustomerPhone
-    });
-    if (!result.ok || !result.data) {
-      show(result.error || 'No se pudo guardar el cliente.');
-      return;
-    }
-    setCustomers((prev) => [result.data as M2Customer, ...prev]);
-    setCustomer(result.data);
-    setNewCustomerName('');
-    setNewCustomerDoc('');
-    setNewCustomerPhone('');
-    setIsNewCustomerOpen(false);
-    setIsCustomerSheetOpen(false);
-    show(`Cliente "${result.data.name}" guardado.`);
   };
 
   const openReceived = (key: MethodKey) => {
@@ -2091,48 +2064,16 @@ export function Mobile2Sell() {
           </div>
 
           {isNewCustomerOpen ? (
-            <div className="m2-stack">
-              <label className="m2-field">
-                <span className="m2-field__label">Nombre del cliente</span>
-                <input
-                  className="m2-input"
-                  value={newCustomerName}
-                  onChange={(event) => setNewCustomerName(event.target.value)}
-                  placeholder="Ej. María Pérez"
-                />
-              </label>
-              <label className="m2-field">
-                <span className="m2-field__label">Cédula o RIF</span>
-                <input
-                  className="m2-input"
-                  value={newCustomerDoc}
-                  onChange={(event) => setNewCustomerDoc(event.target.value)}
-                  placeholder="Ej. V-12345678"
-                />
-              </label>
-              <label className="m2-field">
-                <span className="m2-field__label">Teléfono (para WhatsApp)</span>
-                <input
-                  className="m2-input"
-                  type="tel"
-                  value={newCustomerPhone}
-                  onChange={(event) => setNewCustomerPhone(event.target.value)}
-                  placeholder="Ej. 04141234567"
-                />
-              </label>
-              <div className="m2-actions-pair">
-                <button
-                  type="button"
-                  className="m2-btn m2-btn--quiet"
-                  onClick={() => setIsNewCustomerOpen(false)}
-                >
-                  Cancelar
-                </button>
-                <button type="button" className="m2-btn m2-btn--green" onClick={saveNewCustomer}>
-                  Guardar cliente
-                </button>
-              </div>
-            </div>
+            <CustomerForm
+              onCancel={() => setIsNewCustomerOpen(false)}
+              onSaved={(created) => {
+                setCustomers((prev) => [created, ...prev]);
+                setCustomer(created);
+                setIsNewCustomerOpen(false);
+                setIsCustomerSheetOpen(false);
+                show(`Cliente "${created.name}" guardado.`);
+              }}
+            />
           ) : (
             <button
               type="button"
@@ -2140,7 +2081,7 @@ export function Mobile2Sell() {
               onClick={() => setIsNewCustomerOpen(true)}
             >
               <UserPlus size={18} strokeWidth={2.4} aria-hidden="true" />
-              Crear cliente rápido
+              Nuevo cliente
             </button>
           )}
         </M2Sheet>

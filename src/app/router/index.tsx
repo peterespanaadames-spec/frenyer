@@ -50,6 +50,9 @@ export const router = createBrowserRouter([
       { path: 'perfil/cuentas', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profile').then(m => ({ Component: m.Mobile2ProfileAccounts }))) },
       { path: 'perfil/usuarios', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profile').then(m => ({ Component: m.Mobile2ProfileUsers }))) },
       { path: 'perfil/respaldo', lazy: lazyRoute(() => import('../../modules/mobile2/pages/Profile').then(m => ({ Component: m.Mobile2ProfileBackup }))) },
+      { path: 'contactos', lazy: lazyRoute(() => import('../../modules/mobile2/pages/contacts/ContactScreens').then(m => ({ Component: m.Mobile2ContactsHub }))) },
+      { path: 'contactos/clientes', lazy: lazyRoute(() => import('../../modules/mobile2/pages/contacts/ContactScreens').then(m => ({ Component: m.Mobile2CustomersScreen }))) },
+      { path: 'contactos/proveedores', lazy: lazyRoute(() => import('../../modules/mobile2/pages/contacts/ContactScreens').then(m => ({ Component: m.Mobile2SuppliersScreen }))) },
     ],
   },
   {

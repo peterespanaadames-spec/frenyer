@@ -148,8 +148,38 @@ export interface M2BankAccountInput {
 export interface M2Customer {
   id: string;
   name: string;
+  docType?: string;
   docNumber: string;
   phone: string;
+  email?: string;
+  creditLimit?: number;
+  address?: string;
+  status?: string;
+}
+
+export interface CustomerInput {
+  name: string;
+  docType?: string;
+  docNumber?: string;
+  phone?: string;
+  email?: string;
+  creditLimit?: number;
+  address?: string;
+  status?: 'Activo' | 'Inactivo';
+}
+
+function mapCustomerRow(row: any): M2Customer {
+  return {
+    id: pick(row?.id),
+    name: pick(row?.name, 'Cliente'),
+    docType: pick(row?.doc_type, 'Natural (V / E)'),
+    docNumber: pick(row?.doc_number),
+    phone: pick(row?.phone),
+    email: pick(row?.email),
+    creditLimit: num(row?.credit_limit),
+    address: pick(row?.address),
+    status: pick(row?.status, 'Activo')
+  };
 }
 
 export interface SalesReport {
@@ -596,11 +626,8 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
 /* ---------------------- Clientes, pedidos y anticipos --------------------- */
 
 /** Alta rápida de cliente desde el cobro (queda en la tabla real de clientes). */
-export async function createQuickCustomer(input: {
-  name: string;
-  docNumber?: string;
-  phone?: string;
-}): Promise<Result<M2Customer>> {
+/** Alta de cliente en la tabla real de clientes (compartida con Ventas). */
+export async function createCustomer(input: CustomerInput): Promise<Result<M2Customer>> {
   const name = String(input.name || '').trim();
   if (!name) return { ok: false, error: 'Escribe el nombre del cliente.' };
 
@@ -610,13 +637,13 @@ export async function createQuickCustomer(input: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
-        doc_type: 'Natural (V / E)',
+        doc_type: input.docType || 'Natural (V / E)',
         doc_number: String(input.docNumber || '').trim() || 'S/N',
         phone: String(input.phone || '').trim(),
-        email: '',
-        credit_limit: 0,
-        address: '',
-        status: 'Activo',
+        email: String(input.email || '').trim(),
+        credit_limit: roundMoney(input.creditLimit),
+        address: String(input.address || '').trim(),
+        status: input.status || 'Activo',
         orders_count: 0,
         total_spent_usd: 0
       })
@@ -629,6 +656,7 @@ export async function createQuickCustomer(input: {
     return {
       ok: true,
       data: {
+        ...mapCustomerRow(row),
         id: pick(row.id),
         name: pick(row.name, name),
         docNumber: pick(row.doc_number),
@@ -638,6 +666,15 @@ export async function createQuickCustomer(input: {
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo guardar el cliente.' };
   }
+}
+
+/** Alta rǭpida de cliente desde el cobro (queda en la tabla real de clientes). */
+export async function createQuickCustomer(input: {
+  name: string;
+  docNumber?: string;
+  phone?: string;
+}): Promise<Result<M2Customer>> {
+  return createCustomer(input);
 }
 
 export interface ParkedOrderInput {
@@ -1501,11 +1538,46 @@ export async function createPayable(
 
 export interface M2Supplier {
   id: string;
+  code?: string;
   name: string;
+  docType?: string;
   docNumber: string;
   phone: string;
   email: string;
   contactPerson: string;
+  address?: string;
+  category?: string;
+  balanceUsd?: number;
+  status?: string;
+}
+
+export interface SupplierInput {
+  name: string;
+  docType?: string;
+  docNumber: string;
+  contactPerson?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  category?: string;
+  status?: 'Activo' | 'Inactivo';
+}
+
+function mapSupplierRow(row: any): M2Supplier {
+  return {
+    id: pick(row?.id),
+    code: pick(row?.code),
+    name: pick(row?.name, 'Proveedor'),
+    docType: pick(row?.doc_type, 'RIF (J / G / V)'),
+    docNumber: pick(row?.doc_number),
+    phone: pick(row?.phone),
+    email: pick(row?.email),
+    contactPerson: pick(row?.contact_person),
+    address: pick(row?.address),
+    category: pick(row?.category, 'General'),
+    balanceUsd: num(row?.balance_usd),
+    status: pick(row?.status, 'Activo')
+  };
 }
 
 export async function loadSuppliers(): Promise<Result<M2Supplier[]>> {
@@ -1515,16 +1587,42 @@ export async function loadSuppliers(): Promise<Result<M2Supplier[]>> {
   return {
     ok: true,
     data: rows
-      .map((s: any) => ({
-        id: pick(s.id),
-        name: pick(s.name, 'Proveedor'),
-        docNumber: pick(s.doc_number),
-        phone: pick(s.phone),
-        email: pick(s.email),
-        contactPerson: pick(s.contact_person)
-      }))
+      .map(mapSupplierRow)
       .filter((s) => s.id && s.name)
   };
+}
+
+export async function createSupplier(input: SupplierInput): Promise<Result<M2Supplier>> {
+  const name = String(input.name || '').trim();
+  const docNumber = String(input.docNumber || '').trim();
+  if (!name) return { ok: false, error: 'Escribe la razón social o nombre del proveedor.' };
+  if (!docNumber) return { ok: false, error: 'Escribe el RIF o documento del proveedor.' };
+
+  try {
+    const res = await authenticatedFetch('/api/suppliers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        doc_type: input.docType || 'RIF (J / G / V)',
+        doc_number: docNumber.toUpperCase(),
+        contact_person: String(input.contactPerson || '').trim(),
+        phone: String(input.phone || '').trim(),
+        email: String(input.email || '').trim().toLowerCase(),
+        address: String(input.address || '').trim(),
+        category: String(input.category || '').trim() || 'General',
+        balance_usd: 0,
+        status: input.status || 'Activo'
+      })
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      return { ok: false, error: json?.error || 'No se pudo guardar el proveedor.' };
+    }
+    return { ok: true, data: mapSupplierRow(json.data) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo guardar el proveedor.' };
+  }
 }
 
 /* ------------------------------ Comprobantes ------------------------------- */
@@ -2423,12 +2521,7 @@ export async function loadCustomers(): Promise<Result<M2Customer[]>> {
   return {
     ok: true,
     data: rows
-      .map((c: any) => ({
-        id: pick(c.id),
-        name: pick(c.name, 'Cliente'),
-        docNumber: pick(c.doc_number),
-        phone: pick(c.phone)
-      }))
+      .map(mapCustomerRow)
       .filter((c) => c.id && c.name)
   };
 }
