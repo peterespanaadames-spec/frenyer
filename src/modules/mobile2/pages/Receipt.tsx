@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Link2, MessageCircle, Printer } from 'lucide-react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { FileDown, Link2, MessageCircle, Printer } from 'lucide-react';
 import {
   getReceiptQrDataUrl,
   printReceipt,
@@ -18,6 +18,7 @@ import {
   useToast
 } from '../ui';
 import {
+  downloadReceiptPdf,
   isWhatsAppCompatible,
   prepareReceiptShare,
   receiptLink,
@@ -34,6 +35,8 @@ import {
 export function Mobile2Receipt() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const backTo = (location.state as { from?: string } | null)?.from || '/movil2/vender';
   const { message, show } = useToast();
 
   const [sale, setSale] = useState<SaleDetail | null>(null);
@@ -91,6 +94,16 @@ export function Mobile2Receipt() {
     printReceipt(receiptData, '80mm').catch((error: Error) =>
       show(error?.message || 'No se pudo abrir la impresión.')
     );
+  };
+
+  const onDownloadPdf = async () => {
+    if (!receiptData) return;
+    try {
+      await downloadReceiptPdf(receiptData);
+      show('PDF descargado.');
+    } catch (error: any) {
+      show(error?.message || 'No se pudo descargar el PDF.');
+    }
   };
 
   // Deja el PDF y el teléfono listos antes del clic para que el menú nativo
@@ -172,7 +185,7 @@ export function Mobile2Receipt() {
 
   return (
     <div className="m2-screen m2-receipt">
-      <M2PageHead title="Recibo" onBack={() => navigate('/movil2/vender')} />
+      <M2PageHead title="Recibo" onBack={() => navigate(backTo)} />
 
       {isLoading ? <M2Loading label="Cargando recibo…" /> : null}
       {!isLoading && !sale ? (
@@ -321,7 +334,7 @@ export function Mobile2Receipt() {
             <p className="m2-receipt__foot">¡Gracias por su compra!</p>
           </div>
 
-          <div className="m2-receipt__actions">
+          <div className="m2-receipt__actions m2-receipt__actions--4">
             <button
               type="button"
               className="m2-btn m2-btn--green"
@@ -334,6 +347,10 @@ export function Mobile2Receipt() {
                 : isSharingWhatsApp
                   ? 'Enviando…'
                   : 'WhatsApp'}
+            </button>
+            <button type="button" className="m2-btn" onClick={() => void onDownloadPdf()}>
+              <FileDown size={19} strokeWidth={2.3} aria-hidden="true" />
+              PDF
             </button>
             <button type="button" className="m2-btn" onClick={onPrint}>
               <Printer size={19} strokeWidth={2.3} aria-hidden="true" />

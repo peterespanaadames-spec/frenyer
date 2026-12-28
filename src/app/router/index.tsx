@@ -27,7 +27,6 @@ export const router = createBrowserRouter([
       { path: 'cuentas', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsHub').then(m => ({ Component: m.Mobile2AccountsHub }))) },
       { path: 'cuentas/bancos', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2BankAccountsScreen }))) },
       { path: 'cuentas/bancos/:accountId', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2BankAccountDetailScreen }))) },
-      { path: 'cuentas/metodos-pago', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2PaymentMethodsScreen }))) },
       { path: 'cuentas/anticipos', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2AdvancesScreen }))) },
       { path: 'cuentas/anticipos/reporte', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2AdvancesReportScreen }))) },
       { path: 'cuentas/cobrar', lazy: lazyRoute(() => import('../../modules/mobile2/pages/accounts/AccountsScreens').then(m => ({ Component: m.Mobile2ReceivablesScreen }))) },

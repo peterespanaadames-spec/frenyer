@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import {
   isInPeriod,
@@ -106,7 +107,7 @@ export function Mobile2Accounts() {
       </div>
 
       {error ? <M2Error message={error} /> : null}
-      {isLoading ? <M2Loading label="Cargando cuentas…" /> : null}
+      {isLoading ? <M2Loading label="Cargando cuentas..." /> : null}
 
       {!isLoading ? (
         <>
@@ -167,18 +168,27 @@ export function Mobile2Accounts() {
               <div className="m2-card">
                 <div className="m2-list">
                   {latestSales.map((sale) => (
-                    <div key={sale.id} className="m2-row">
+                    <button
+                      key={sale.id}
+                      type="button"
+                      className="m2-row m2-row--tap"
+                      onClick={() =>
+                        navigate(`/movil2/recibo/${encodeURIComponent(sale.id)}`, {
+                          state: { from: '/movil2/ventas' }
+                        })
+                      }
+                    >
                       <div className="m2-row__main">
                         <div className="m2-row__title">
-                          {sale.docType === 'NOTA' ? 'Nota' : 'Factura'} {sale.docNumber || '—'}
+                          {sale.docType === 'NOTA' ? 'Nota' : 'Factura'} {sale.docNumber || '-'}
                         </div>
                         <div className="m2-row__sub">
-                          {formatShortDate(sale.createdAt)} ·{' '}
-                          {sale.paymentType === 'CREDITO' ? 'Fiado' : 'Contado'}
+                          {formatShortDate(sale.createdAt)} · {sale.paymentType === 'CREDITO' ? 'Fiado' : 'Contado'}
                         </div>
                       </div>
                       <div className="m2-row__value">{formatUsd(sale.totalUsd)}</div>
-                    </div>
+                      <ChevronRight size={18} className="m2-row__chevron" aria-hidden="true" />
+                    </button>
                   ))}
                 </div>
               </div>
