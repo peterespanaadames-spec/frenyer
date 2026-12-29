@@ -38,7 +38,7 @@ export function Mobile2Shell() {
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', to: '/movil2', icon: House, isActive: (p) => p === '/movil2' || p === '/movil2/' },
   { label: 'Vender', to: '/movil2/vender', icon: ShoppingCart, isActive: (p) => p.startsWith('/movil2/vender') },
-  { label: 'Mercanc?a', to: '/movil2/mercancia', icon: Package, isActive: (p) => p.startsWith('/movil2/mercancia') },
+  { label: 'MERCANCIA', to: '/movil2/mercancia', icon: Package, isActive: (p) => p.startsWith('/movil2/mercancia') },
   { label: 'Fiaos', to: '/movil2/cuentas/cobrar', icon: Receipt, isActive: (p) => p.startsWith('/movil2/cuentas/cobrar') || p.startsWith('/movil2/cuentas/anticipos') },
   { label: 'Gastos', to: '/movil2/gastos', icon: Wallet, isActive: (p) => p.startsWith('/movil2/gastos') }
 ];
