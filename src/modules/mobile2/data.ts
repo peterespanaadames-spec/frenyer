@@ -332,6 +332,30 @@ export async function loadProducts(): Promise<Result<M2Product[]>> {
   }
 }
 
+/**
+ * Rotación real por SKU: unidades vendidas en las últimas 300 ventas
+ * completadas del inquilino activo (la calcula el servidor en
+ * GET /api/sales/rotation). Si no hay datos o falla la red, el catálogo
+ * sigue funcionando sin orden de rotación.
+ */
+export async function loadProductRotation(): Promise<Record<string, number>> {
+  try {
+    const res = await authenticatedFetch('/api/sales/rotation');
+    if (!res.ok) return {};
+    const json = await res.json().catch(() => null);
+    const raw = json?.data;
+    if (!raw || typeof raw !== 'object') return {};
+    const rotation: Record<string, number> = {};
+    for (const [sku, value] of Object.entries(raw as Record<string, unknown>)) {
+      const units = Number(value);
+      if (sku && Number.isFinite(units) && units > 0) rotation[sku] = units;
+    }
+    return rotation;
+  } catch {
+    return {};
+  }
+}
+
 export interface NewProductInput {
   name: string;
   category: string;

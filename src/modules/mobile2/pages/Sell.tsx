@@ -39,6 +39,7 @@ import {
   loadCustomerAdvances,
   loadCustomers,
   loadParkedOrders,
+  loadProductRotation,
   loadProducts,
   nextDocumentNumber,
   productAvailable,
@@ -78,6 +79,10 @@ import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/
 /* -------------------------------- Tipos ---------------------------------- */
 
 type Screen = 'catalog' | 'quantity' | 'cart' | 'payments' | 'received' | 'done';
+
+/** Primera tanda del catálogo (los más vendidos) y cuántos se suman al hacer scroll. */
+const SELL_INITIAL_PRODUCTS = 6;
+const SELL_PRODUCTS_PAGE = 12;
 type MethodKey = 'fiado' | 'advance' | `acc:${string}`;
 type DiscountKind = 'percent' | 'amount';
 type DiscountTarget = 'cart' | string;
@@ -242,12 +247,21 @@ export function Mobile2Sell() {
   const safeRate = rate > 0 ? rate : 1;
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const checkoutStartedRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const [products, setProducts] = useState<M2Product[]>([]);
+  const [rotation, setRotation] = useState<Record<string, number>>({});
+  const [visibleCount, setVisibleCount] = useState(SELL_INITIAL_PRODUCTS);
+  const [hasScrolledCatalog, setHasScrolledCatalog] = useState(false);
+  const [highlightSku, setHighlightSku] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<M2Account[]>([]);
   const [customers, setCustomers] = useState<M2Customer[]>([]);
   const [advances, setAdvances] = useState<M2Advance[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
+  const [checkoutRequested, setCheckoutRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [screen, setScreen] = useState<Screen>('catalog');
@@ -316,27 +330,29 @@ export function Mobile2Sell() {
   } | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const load = async () => {
       setIsLoading(true);
       setError(null);
-      const [productResult, accountResult, customerResult, advanceResult] = await Promise.all([
-        loadProducts(),
-        loadBankAccounts(),
-        loadCustomers(),
-        loadCustomerAdvances()
-      ]);
+      // La rotación se pide en paralelo y nunca bloquea el catálogo: si tarda
+      // o falla, los productos se muestran igual y se reordenan al llegar.
+      void loadProductRotation().then((map) => {
+        if (active && Object.keys(map).length > 0) setRotation(map);
+      });
+      const productResult = await loadProducts();
       if (!active) return;
       if (productResult.ok) {
         setProducts(productResult.data || []);
       } else {
         setError(productResult.error || 'No se pudo cargar la mercancía.');
       }
-      if (accountResult.ok) setAccounts(accountResult.data || []);
-      if (customerResult.ok) setCustomers(customerResult.data || []);
-      if (advanceResult.ok) setAdvances(advanceResult.data || []);
-      const firstAccount = accountResult.ok ? (accountResult.data || [])[0] : null;
-      setActiveMethod(firstAccount ? `acc:${firstAccount.id}` : 'fiado');
       setIsLoading(false);
     };
     void load();
@@ -345,10 +361,52 @@ export function Mobile2Sell() {
     };
   }, []);
 
+  // Cuentas, clientes y anticipos solo se piden al entrar al cobro (o abrir
+  // pedidos guardados): el catálogo inicial no espera por ellos.
+  const needsCheckoutData = checkoutRequested || (screen !== 'catalog' && screen !== 'quantity');
+  useEffect(() => {
+    if (!needsCheckoutData || checkoutStartedRef.current) return;
+    checkoutStartedRef.current = true;
+    setIsCheckoutLoading(true);
+    void Promise.all([loadBankAccounts(), loadCustomers(), loadCustomerAdvances()]).then(
+      ([accountResult, customerResult, advanceResult]) => {
+        if (!mountedRef.current) return;
+        if (accountResult.ok) {
+          const list = accountResult.data || [];
+          setAccounts(list);
+          setActiveMethod((prev) => {
+            if (prev && (prev === 'advance' || prev.startsWith('acc:'))) {
+              const exists = prev === 'advance' || list.some((item) => `acc:${item.id}` === prev);
+              if (exists) return prev;
+            }
+            return list[0] ? `acc:${list[0].id}` : 'fiado';
+          });
+        }
+        if (customerResult.ok) setCustomers(customerResult.data || []);
+        if (advanceResult.ok) setAdvances(advanceResult.data || []);
+        setIsCheckoutLoading(false);
+      }
+    );
+  }, [needsCheckoutData]);
+
   // Cada pantalla empieza desde arriba.
   useEffect(() => {
     const scroller = rootRef.current?.parentElement;
     if (scroller) scroller.scrollTop = 0;
+    setHasScrolledCatalog(false);
+  }, [screen]);
+
+  // La carga automática por scroll solo actúa cuando la persona se desplaza:
+  // así la primera pantalla muestra exactamente los 6 más vendidos.
+  useEffect(() => {
+    if (screen !== 'catalog') return;
+    const scroller = rootRef.current?.parentElement;
+    if (!scroller) return;
+    const handleScroll = () => {
+      if (scroller.scrollTop > 8) setHasScrolledCatalog(true);
+    };
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', handleScroll);
   }, [screen]);
 
   // Número que tocaría según el tipo de documento (factura o nota de entrega).
@@ -450,9 +508,32 @@ export function Mobile2Sell() {
     return Array.from(set).slice(0, 14);
   }, [products]);
 
+  const sortedProducts = useMemo(() => {
+    const indexed = products.map((product, index) => ({ product, index }));
+    const hasRotation = Object.keys(rotation).length > 0;
+    indexed.sort((a, b) => {
+      if (highlightSku) {
+        if (a.product.sku === highlightSku) return -1;
+        if (b.product.sku === highlightSku) return 1;
+      }
+      if (hasRotation) {
+        const diff = (rotation[b.product.sku] || 0) - (rotation[a.product.sku] || 0);
+        if (diff !== 0) return diff;
+      }
+      const aOut = productAvailable(a.product) <= 0 ? 1 : 0;
+      const bOut = productAvailable(b.product) <= 0 ? 1 : 0;
+      if (aOut !== bOut) return aOut - bOut;
+      if (!hasRotation && a.product.isFeatured !== b.product.isFeatured) {
+        return a.product.isFeatured ? -1 : 1;
+      }
+      return a.index - b.index;
+    });
+    return indexed.map((entry) => entry.product);
+  }, [products, rotation, highlightSku]);
+
   const filteredProducts = useMemo(() => {
     const term = search.trim().toLowerCase();
-    const list = products.filter((product) => {
+    return sortedProducts.filter((product) => {
       if (activeCategory === 'FEATURED' && !product.isFeatured) return false;
       if (activeCategory !== 'ALL' && activeCategory !== 'FEATURED' && product.category !== activeCategory) {
         return false;
@@ -465,8 +546,41 @@ export function Mobile2Sell() {
         product.category.toLowerCase().includes(term)
       );
     });
-    return list.slice(0, 90);
-  }, [products, search, activeCategory]);
+  }, [sortedProducts, search, activeCategory]);
+
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
+  );
+  const hasMoreProducts = visibleProducts.length < filteredProducts.length;
+
+  // Cada búsqueda o categoría empieza de nuevo con la primera tanda.
+  useEffect(() => {
+    setVisibleCount(SELL_INITIAL_PRODUCTS);
+    setHasScrolledCatalog(false);
+  }, [search, activeCategory]);
+
+  const loadMoreProducts = () => {
+    setVisibleCount((prev) => Math.min(prev + SELL_PRODUCTS_PAGE, filteredProducts.length));
+  };
+
+  // Carga incremental: al asomar el final de la lista se suma la siguiente tanda.
+  useEffect(() => {
+    if (screen !== 'catalog' || !hasMoreProducts || !hasScrolledCatalog) return;
+    const target = sentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const root = rootRef.current?.parentElement || null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(prev + SELL_PRODUCTS_PAGE, filteredProducts.length));
+        }
+      },
+      { root, rootMargin: '160px 0px', threshold: 0 }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [screen, hasMoreProducts, hasScrolledCatalog, filteredProducts.length, visibleCount]);
 
   const quantityInCart = (sku: string) => {
     const line = cart.find((item) => item.sku === sku);
@@ -713,7 +827,7 @@ export function Mobile2Sell() {
 
   // Mantiene una forma de pago activa que exista y no se haya usado aún.
   useEffect(() => {
-    if (isLoading) return;
+    if (isCheckoutLoading) return;
     if (
       activeMethod &&
       payMethods.some((item) => item.key === activeMethod) &&
@@ -723,7 +837,7 @@ export function Mobile2Sell() {
     }
     const next = payMethods.find((item) => !usedMethodKeys.has(item.key));
     setActiveMethod(next ? next.key : '');
-  }, [activeMethod, isLoading, payMethods, usedMethodKeys]);
+  }, [activeMethod, isCheckoutLoading, payMethods, usedMethodKeys]);
 
   const selectCustomer = (next: M2Customer | null) => {
     setCustomer(next);
@@ -1121,6 +1235,10 @@ export function Mobile2Sell() {
       return;
     }
     setProducts((prev) => [result.data as M2Product, ...prev]);
+    setHighlightSku(result.data.sku);
+    setSearch('');
+    setActiveCategory('ALL');
+    setVisibleCount(SELL_INITIAL_PRODUCTS);
     setProductName('');
     setProductPrice('');
     setProductStock('');
@@ -1182,6 +1300,7 @@ export function Mobile2Sell() {
   };
 
   const openParked = async () => {
+    setCheckoutRequested(true);
     setIsParkedOpen(true);
     setIsLoadingParked(true);
     const result = await loadParkedOrders();
@@ -1238,6 +1357,8 @@ export function Mobile2Sell() {
     setDone(null);
     setSearch('');
     setActiveCategory('ALL');
+    setHighlightSku(null);
+    setVisibleCount(SELL_INITIAL_PRODUCTS);
     setReceivedText('');
     setReceivedAccountId('');
     setQtyProduct(null);
@@ -1421,7 +1542,7 @@ export function Mobile2Sell() {
           ) : null}
 
           <div className="m2-prodgrid">
-            {filteredProducts.map((product) => {
+            {visibleProducts.map((product) => {
               const quantity = quantityInCart(product.sku);
               const available = productAvailable(product);
               return (
@@ -1485,6 +1606,21 @@ export function Mobile2Sell() {
               </span>
             </button>
           </div>
+
+          {!isLoading && hasMoreProducts ? (
+            <div className="m2-prodmore" ref={sentinelRef}>
+              <span className="m2-prodmore__count">
+                Mostrando {visibleProducts.length} de {filteredProducts.length}
+              </span>
+              <button
+                type="button"
+                className="m2-btn m2-btn--quiet m2-prodmore__btn"
+                onClick={loadMoreProducts}
+              >
+                Ver más productos
+              </button>
+            </div>
+          ) : null}
 
           <div className="m2-totalbar">
             {cart.length === 0 ? (
@@ -1761,6 +1897,7 @@ export function Mobile2Sell() {
             type="button"
             className="m2-btn m2-btn--primary m2-btn--block m2-client-btn"
             onClick={() => setIsCustomerSheetOpen(true)}
+            disabled={isCheckoutLoading}
           >
             <UserPlus size={19} strokeWidth={2.4} aria-hidden="true" />
             {customer ? customer.name : 'Ver cliente'}
@@ -1808,6 +1945,8 @@ export function Mobile2Sell() {
             </div>
           ) : null}
 
+          {isCheckoutLoading ? <M2Loading label="Cargando formas de pago…" /> : null}
+
           <div className="m2-methodgrid" role="group" aria-label="Formas de pago">
             {payMethods.map((method) => {
               const Icon = method.icon;
@@ -1820,7 +1959,7 @@ export function Mobile2Sell() {
                   key={method.key}
                   type="button"
                   className={`m2-method${active ? ' is-active' : ''}`}
-                  disabled={used || limitReached}
+                  disabled={used || limitReached || isCheckoutLoading}
                   title={used ? 'Ya usado en este cobro' : undefined}
                   onClick={() => {
                     if (method.key === 'fiado') {
@@ -1880,7 +2019,7 @@ export function Mobile2Sell() {
               type="button"
               className="m2-btn m2-btn--green m2-btn--block"
               onClick={handleAdvance}
-              disabled={isSubmitting || (creditMode && !customer)}
+              disabled={isSubmitting || isCheckoutLoading || (creditMode && !customer)}
             >
               {isSubmitting
                 ? 'Guardando…'

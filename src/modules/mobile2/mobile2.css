@@ -2079,6 +2079,26 @@
   color: #a1a1aa;
 }
 
+.m2-prodmore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.m2-prodmore__count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--m2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.m2-prodmore__btn {
+  width: 100%;
+  min-height: 44px;
+}
+
 .m2-prod--add .m2-prod__name {
   text-align: center;
   min-height: 0;
