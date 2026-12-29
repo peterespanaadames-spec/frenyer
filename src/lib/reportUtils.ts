@@ -1,5 +1,6 @@
-import * as XLSX from 'xlsx';
+import type { WorkSheet } from 'xlsx';
 import { getBusinessProfile, BusinessProfile } from './businessProfile';
+import { loadXlsx } from './xlsxLoader';
 
 /** Escapa texto antes de interpolarlo en el HTML de un reporte. */
 const escapeHtml = (value: unknown): string =>
@@ -61,11 +62,12 @@ function buildExcelHeaderRows(reportTitle: string): any[][] {
  * Genera una hoja de cálculo XLSX de SheetJS que incluye el encabezado fiscal
  * del negocio registrado antes de la tabla de datos.
  */
-export function createWorksheetWithBusinessHeader(
+export async function createWorksheetWithBusinessHeader(
   reportTitle: string,
   dataRows: Record<string, any>[] | any[][],
   options?: { isAOA?: boolean }
-): XLSX.WorkSheet {
+): Promise<WorkSheet> {
+  const XLSX = await loadXlsx();
   const headerRows = buildExcelHeaderRows(reportTitle);
 
   if (options?.isAOA && Array.isArray(dataRows)) {

@@ -35,8 +35,8 @@ import { OperationReceiptModal } from '../../../components/receipts/OperationRec
 import { operationReceiptLabel } from '../../../lib/operationReceiptPrint';
 import type { OperationReceiptRow } from '../../../lib/operationReceiptPrint';
 import { authenticatedFetch } from '../../../lib/supabase/api';
-import * as XLSX from 'xlsx';
 import { createWorksheetWithBusinessHeader, getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 import {
   DbExpense,
   ExpenseType,
@@ -614,13 +614,15 @@ export function ExpensesPage() {
   };
 
   // ===================== Exportar gastos (Excel / PDF) =====================
-  const handleExportExpensesExcel = () => {
+  const handleExportExpensesExcel = async () => {
     setIsExportMenuOpen(false);
     if (filteredExpenses.length === 0) {
       showToast('No hay gastos para exportar.', 'info');
       return;
     }
-    const rows = filteredExpenses.map((exp) => {
+    try {
+      const XLSX = await loadXlsx();
+      const rows = filteredExpenses.map((exp) => {
       const rate = exp.exchange_rate || activeRate;
       const amtUsd = exp.currency === 'USD' ? Number(exp.amount) : convertVEStoUSD(Number(exp.amount), rate);
       const amtVes = exp.currency === 'VES' ? Number(exp.amount) : convertUSDtoVES(Number(exp.amount), rate);
@@ -641,11 +643,14 @@ export function ExpensesPage() {
         'Notas': exp.notes || ''
       };
     });
-    const ws = createWorksheetWithBusinessHeader('Gastos', rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Gastos');
-    XLSX.writeFile(wb, `Gastos_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    showToast('Archivo Excel de gastos generado.');
+      const ws = await createWorksheetWithBusinessHeader('Gastos', rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Gastos');
+      XLSX.writeFile(wb, `Gastos_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Archivo Excel de gastos generado.');
+    } catch {
+      showToast('No se pudo generar el archivo Excel.', 'error');
+    }
   };
 
   const handlePrintExpensesPdf = () => {

@@ -1,5 +1,4 @@
 import { Fragment, useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Search,
   CreditCard,
@@ -20,6 +19,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { formatUSD, formatVES, getActiveExchangeRate } from '../../../lib/currency';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 
 // ---------------------------------------------------------------------------
 // Reporte de Cuentas: tres pestañas internas (Cuentas Bancarias, Cuentas por
@@ -460,7 +460,7 @@ export function AccountsReportPage() {
   });
 
   // ===================== Exportación =====================
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     let exportData: any[] = [];
     let sheetName = 'Cuentas Bancarias';
     let fileName = 'Reporte_Cuentas';
@@ -537,7 +537,8 @@ export function AccountsReportPage() {
     }
 
     if (exportData.length === 0) return;
-    const ws = createWorksheetWithBusinessHeader(sheetName, exportData);
+    const XLSX = await loadXlsx();
+    const ws = await createWorksheetWithBusinessHeader(sheetName, exportData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
     XLSX.writeFile(wb, `${fileName}_${new Date().toISOString().split('T')[0]}.xlsx`);

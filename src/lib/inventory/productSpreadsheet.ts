@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type { WorkSheet } from 'xlsx';
 import {
   BASE_PER_UNIT,
   inferMeasureType,
@@ -585,9 +585,18 @@ function parseExpiryCell(value: unknown): { value?: string | null; error?: strin
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return { error: 'Vencimiento no es una fecha válida.' };
-    const parsed = XLSX.SSF.parse_date_code(value);
-    if (!parsed) return { error: 'Vencimiento no es una fecha válida.' };
-    const iso = formatIsoDate(parsed.y, parsed.m, parsed.d);
+    // Fecha serial de Excel (sistema 1900): 1 = 1900-01-01.
+    const wholeDays = Math.floor(value);
+    const epoch = wholeDays >= 60 ? Date.UTC(1899, 11, 30) : Date.UTC(1899, 11, 31);
+    const parsedDate = new Date(epoch + wholeDays * 86400000);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return { error: 'Vencimiento no es una fecha válida.' };
+    }
+    const iso = formatIsoDate(
+      parsedDate.getUTCFullYear(),
+      parsedDate.getUTCMonth() + 1,
+      parsedDate.getUTCDate()
+    );
     return iso ? { value: iso } : { error: 'Vencimiento no es una fecha válida.' };
   }
   const raw = cellText(value);
@@ -944,9 +953,62 @@ export function parseProductSpreadsheetRows(
   return { products, errors };
 }
 
+/** Convierte el índice de columna (0 = A) a su letra en notación A1. */
+function columnIndexToLetters(index: number): string {
+  let letters = '';
+  let n = index;
+  while (n >= 0) {
+    letters = String.fromCharCode(65 + (n % 26)) + letters;
+    n = Math.floor(n / 26) - 1;
+  }
+  return letters;
+}
+
+/** Decodifica una referencia A1 o rango A1:C5 sin depender de SheetJS. */
+function decodeWorksheetRange(ref: string): {
+  s: { r: number; c: number };
+  e: { r: number; c: number };
+} {
+  const parseCell = (address: string) => {
+    const match = address.trim().match(/^\$?([A-Z]+)\$?(\d+)$/i);
+    if (!match) return { r: 0, c: 0 };
+    const letters = match[1].toUpperCase();
+    let col = 0;
+    for (let i = 0; i < letters.length; i++) {
+      col = col * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return { r: Math.max(0, Number(match[2]) - 1), c: Math.max(0, col - 1) };
+  };
+  const [startRef, endRef] = ref.split(':');
+  const start = parseCell(startRef || 'A1');
+  const end = parseCell(endRef || startRef || 'A1');
+  return {
+    s: { r: Math.min(start.r, end.r), c: Math.min(start.c, end.c) },
+    e: { r: Math.max(start.r, end.r), c: Math.max(start.c, end.c) }
+  };
+}
+
+/** Lee las celdas de una hoja ya abierta como matriz de valores crudos. */
+function worksheetToRows(worksheet: WorkSheet): unknown[][] {
+  const ref = worksheet['!ref'];
+  if (!ref) return [];
+  const range = decodeWorksheetRange(ref);
+  const rows: unknown[][] = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row: unknown[] = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const address = `${columnIndexToLetters(c)}${r + 1}`;
+      const cell = (worksheet as Record<string, { v?: unknown } | undefined>)[address];
+      row.push(cell && cell.v !== undefined ? cell.v : '');
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 /** Lee la primera hoja de un libro ya abierto y devuelve filas validadas o errores por fila. */
 export function readProductImportWorksheet(
-  worksheet: XLSX.WorkSheet,
+  worksheet: WorkSheet,
   options: ProductImportOptions
 ): ProductImportResult {
   if (!worksheet || !worksheet['!ref']) {
@@ -955,13 +1017,8 @@ export function readProductImportWorksheet(
       errors: [{ row: 1, messages: ['La hoja del archivo está vacía.'] }]
     };
   }
-  const range = XLSX.utils.decode_range(worksheet['!ref']);
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
-    header: 1,
-    raw: true,
-    defval: '',
-    blankrows: true
-  }) as unknown[][];
+  const range = decodeWorksheetRange(worksheet['!ref']);
+  const rows = worksheetToRows(worksheet);
   return parseProductSpreadsheetRows(rows, {
     ...options,
     baseRowNumber: (options.baseRowNumber ?? 1) + range.s.r

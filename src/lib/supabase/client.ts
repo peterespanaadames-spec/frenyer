@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 const DEFAULT_SUPABASE_URL = 'https://knyqrwpaksawuxoqcayu.supabase.co';
 
@@ -34,14 +34,99 @@ let supabaseServerStatus: SupabaseServerStatus = {
   credentialsSource: 'desconocida'
 };
 
-function createInertSupabaseInstance(url: string): SupabaseClient {
-  return createClient(url, 'sin-credencial-en-el-navegador', {
+const INERT_CLIENT_ERROR = {
+  message: 'El cliente Supabase del navegador es inerte; usa el proxy /api/*',
+  details: '',
+  hint: '',
+  code: 'INERT_CLIENT'
+};
+
+const INERT_CLIENT_RESULT = { data: null, error: INERT_CLIENT_ERROR } as const;
+
+/**
+ * Constructor de consultas inerte compatible con la API encadenable de
+ * Supabase. No importa `@supabase/supabase-js` en el navegador (ahorra ~55 KB
+ * gzip en el bundle inicial); cualquier consulta directa se resuelve al
+ * instante con un error controlado y los flujos usan el proxy `/api/*`.
+ */
+function createInertQueryBuilder(): any {
+  const resolved = Promise.resolve(INERT_CLIENT_RESULT);
+  const builder: any = {
+    then: (onFulfilled?: any, onRejected?: any) => resolved.then(onFulfilled, onRejected),
+    catch: (onRejected?: any) => resolved.catch(onRejected),
+    finally: (onFinally?: any) => resolved.finally(onFinally)
+  };
+  const chainMethods = [
+    'select',
+    'insert',
+    'update',
+    'upsert',
+    'delete',
+    'eq',
+    'neq',
+    'gt',
+    'gte',
+    'lt',
+    'lte',
+    'like',
+    'ilike',
+    'is',
+    'in',
+    'contains',
+    'containedBy',
+    'overlaps',
+    'textSearch',
+    'range',
+    'order',
+    'limit',
+    'filter',
+    'match',
+    'not',
+    'or',
+    'and',
+    'single',
+    'maybeSingle',
+    'returns',
+    'overrideTypes'
+  ];
+  for (const method of chainMethods) {
+    builder[method] = () => builder;
+  }
+  return builder;
+}
+
+function createInertChannel(): any {
+  const channel: any = {};
+  const chain = () => channel;
+  channel.on = chain;
+  channel.subscribe = chain;
+  channel.unsubscribe = () => Promise.resolve('ok');
+  channel.send = () => Promise.resolve('ok');
+  channel.track = () => Promise.resolve('ok');
+  channel.untrack = () => Promise.resolve('ok');
+  return channel;
+}
+
+function createInertSupabaseInstance(_url: string): SupabaseClient {
+  const inert = {
+    from: () => createInertQueryBuilder(),
+    rpc: () => createInertQueryBuilder(),
+    schema: () => inert,
+    channel: () => createInertChannel(),
+    removeChannel: () => Promise.resolve('ok'),
+    removeAllChannels: () => Promise.resolve([]),
+    getChannels: () => [],
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false
+      getSession: () => Promise.resolve({ data: { session: null }, error: null }),
+      getUser: () => Promise.resolve({ data: { user: null }, error: null }),
+      signOut: () => Promise.resolve({ error: null })
+    },
+    storage: {
+      from: () => ({}),
+      listBuckets: () => Promise.resolve({ data: [], error: null })
     }
-  });
+  };
+  return inert as unknown as SupabaseClient;
 }
 
 export let supabase: SupabaseClient = createInertSupabaseInstance(SUPABASE_URL);

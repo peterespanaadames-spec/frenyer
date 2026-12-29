@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import * as XLSX from 'xlsx';
+import { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
+import type { WorkSheet } from 'xlsx';
 import {
   Plus,
   Search,
@@ -66,6 +66,8 @@ import {
 } from '../../../lib/imageCompression';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
+import { getProductThumbnailUrl, handleProductImageError } from '../../../lib/productImages';
 import {
   fetchProductsFromSupabase,
   createProductInSupabase,
@@ -112,6 +114,8 @@ interface Product {
   image?: string;
 }
 
+const INVENTORY_PAGE_SIZE = 50;
+
 function formatImportIssues(issues: ProductImportIssue[]): string {
   const visible = issues
     .slice(0, 6)
@@ -130,6 +134,8 @@ export function Inventory() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const [currentPage, setCurrentPage] = useState(1);
   /** Qué campo llenará la próxima lectura del escáner. */
   const [scannerTarget, setScannerTarget] = useState<'search' | 'barcode' | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -279,9 +285,8 @@ export function Inventory() {
       const catName = exportFilterOption.replace('cat_', '');
       list = list.filter(p => p.category === catName);
     }
-    triggerExcelDownload(list, 'inventario_exportado.xlsx');
+    void triggerExcelDownload(list, 'inventario_exportado.xlsx');
     setIsManagementOpen(false);
-    showToast('Inventario exportado exitosamente.');
   };
 
   const handleExecuteModalImport = async () => {
@@ -297,6 +302,7 @@ export function Inventory() {
     setIsSubmittingImport(true);
     let importedCount = 0;
     try {
+      const XLSX = await loadXlsx();
       const data = await selectedImportFile.arrayBuffer();
       const workbook = XLSX.read(data, { cellDates: true });
       const firstSheetName = workbook.SheetNames[0];
@@ -382,7 +388,7 @@ export function Inventory() {
 
   const handleDownloadTemplate = () => {
     const bName = getBusinessProfile().businessName.replace(/[^a-zA-Z0-9]/g, '_');
-    triggerExcelTemplateDownload(`plantilla_inventario_${bName}.xlsx`);
+    void triggerExcelTemplateDownload(`plantilla_inventario_${bName}.xlsx`);
   };
   
   // Product Creation/Edition Modal
@@ -547,41 +553,92 @@ export function Inventory() {
   };
 
   // 1. Dynamic Statistics
-  const totalProducts = products.length;
-  const totalUnities = products.reduce((sum, p) => sum + p.stock, 0);
-  const totalCostValue = products.reduce((sum, p) => sum + (p.stock * p.cost), 0);
-  const totalPvpValue = products.reduce((sum, p) => sum + (p.stock * p.price), 0);
+  const { totalProducts, totalUnities, totalCostValue, totalPvpValue } = useMemo(() => {
+    let unities = 0;
+    let costValue = 0;
+    let pvpValue = 0;
+    for (const p of products) {
+      unities += p.stock;
+      costValue += p.stock * p.cost;
+      pvpValue += p.stock * p.price;
+    }
+    return {
+      totalProducts: products.length,
+      totalUnities: unities,
+      totalCostValue: costValue,
+      totalPvpValue: pvpValue
+    };
+  }, [products]);
 
-  // Filtered list for search bar and branch selector
-  const filteredProducts = products.filter(p => {
-    const matchesSearch =
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.branchName && p.branchName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      p.barcode.toLowerCase().includes(searchTerm.toLowerCase());
+  // Filtered list for search bar and branch selector (búsqueda diferida)
+  const filteredProducts = useMemo(() => {
+    const query = deferredSearchTerm.trim().toLowerCase();
+    return products.filter(p => {
+      const matchesSearch =
+        query === '' ||
+        p.sku.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query) ||
+        p.category.toLowerCase().includes(query) ||
+        (p.branchName && p.branchName.toLowerCase().includes(query)) ||
+        p.barcode.toLowerCase().includes(query);
 
-    const matchesBranch =
-      selectedBranchFilter === 'all' ||
-      p.branchId === selectedBranchFilter ||
-      p.branchName === selectedBranchFilter;
+      const matchesBranch =
+        selectedBranchFilter === 'all' ||
+        p.branchId === selectedBranchFilter ||
+        p.branchName === selectedBranchFilter;
 
-    return matchesSearch && matchesBranch;
-  });
+      return matchesSearch && matchesBranch;
+    });
+  }, [products, deferredSearchTerm, selectedBranchFilter]);
+
+  // Reinicia la paginación cuando cambia el conjunto filtrado.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearchTerm, selectedBranchFilter]);
+
+  const totalFiltered = filteredProducts.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / INVENTORY_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedProducts = useMemo(
+    () =>
+      filteredProducts.slice(
+        (safePage - 1) * INVENTORY_PAGE_SIZE,
+        safePage * INVENTORY_PAGE_SIZE
+      ),
+    [filteredProducts, safePage]
+  );
+  const pageStart = totalFiltered === 0 ? 0 : (safePage - 1) * INVENTORY_PAGE_SIZE + 1;
+  const pageEnd = Math.min(safePage * INVENTORY_PAGE_SIZE, totalFiltered);
 
   // Filtered list for preview & export inside Management Modal
-  const previewProducts = products.filter(p => {
-    const matchesCat = exportCategory === 'Todas' || p.category === exportCategory;
-    const matchesStock = exportStockLevel === 'Todo' ||
-      (exportStockLevel === 'Bajo' && p.stock <= 10 && p.stock > 0) ||
-      (exportStockLevel === 'Agotado' && p.stock === 0);
-    return matchesCat && matchesStock;
-  });
+  const previewProducts = useMemo(
+    () =>
+      products.filter(p => {
+        const matchesCat = exportCategory === 'Todas' || p.category === exportCategory;
+        const matchesStock = exportStockLevel === 'Todo' ||
+          (exportStockLevel === 'Bajo' && p.stock <= 10 && p.stock > 0) ||
+          (exportStockLevel === 'Agotado' && p.stock === 0);
+        return matchesCat && matchesStock;
+      }),
+    [products, exportCategory, exportStockLevel]
+  );
 
-  const exportProductCount = previewProducts.length;
-  const exportUnities = previewProducts.reduce((sum, p) => sum + p.stock, 0);
-  const exportCostVal = previewProducts.reduce((sum, p) => sum + (p.stock * p.cost), 0);
-  const exportPvpVal = previewProducts.reduce((sum, p) => sum + (p.stock * p.price), 0);
+  const { exportProductCount, exportUnities, exportCostVal, exportPvpVal } = useMemo(() => {
+    let unities = 0;
+    let cost = 0;
+    let pvp = 0;
+    for (const p of previewProducts) {
+      unities += p.stock;
+      cost += p.stock * p.cost;
+      pvp += p.stock * p.price;
+    }
+    return {
+      exportProductCount: previewProducts.length,
+      exportUnities: unities,
+      exportCostVal: cost,
+      exportPvpVal: pvp
+    };
+  }, [previewProducts]);
 
   // 2. Open Product creation handle
   const handleOpenNewProduct = () => {
@@ -918,8 +975,9 @@ export function Inventory() {
   };
 
   // Exportar el catálogo con la planilla única de 24 columnas.
-  const triggerExcelDownload = (itemsList: Product[], fileName: string) => {
+  const triggerExcelDownload = async (itemsList: Product[], fileName: string) => {
     try {
+      const XLSX = await loadXlsx();
       const dataMatrix = buildProductExportMatrix(
         itemsList.map((p) => ({
           sku: p.sku,
@@ -948,7 +1006,7 @@ export function Inventory() {
         }))
       );
 
-      const worksheet = createWorksheetWithBusinessHeader(
+      const worksheet = await createWorksheetWithBusinessHeader(
         'Catálogo Maestro de Inventario',
         dataMatrix,
         { isAOA: true }
@@ -963,14 +1021,15 @@ export function Inventory() {
   };
 
   // Plantilla con la misma planilla única y hojas de referencia del catálogo.
-  const triggerExcelTemplateDownload = (fileName: string) => {
+  const triggerExcelTemplateDownload = async (fileName: string) => {
     try {
+      const XLSX = await loadXlsx();
       const workbook = XLSX.utils.book_new();
 
       const makeReferenceSheet = (
         columns: string[],
         rows: Array<Record<string, string>>
-      ): XLSX.WorkSheet =>
+      ): WorkSheet =>
         rows.length > 0
           ? XLSX.utils.json_to_sheet(rows, { header: columns })
           : XLSX.utils.aoa_to_sheet([columns]);
@@ -1253,7 +1312,7 @@ export function Inventory() {
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((p) => (
+                pagedProducts.map((p) => (
                 <tr key={p.sku} onClick={() => openMobileProductSheet(p)}>
                   <td className="inv-col-more">
                     <div
@@ -1273,7 +1332,8 @@ export function Inventory() {
                     >
                       {p.image ? (
                         <img
-                          src={p.image}
+                          src={getProductThumbnailUrl(p.image, 160)}
+                          onError={e => handleProductImageError(e, p.image)}
                           alt={p.name}
                           width={34}
                           height={34}
@@ -1406,6 +1466,39 @@ export function Inventory() {
             </tbody>
           </table>
         </div>
+
+        {!isLoading && totalFiltered > 0 && (
+          <div className="inv-pagination">
+            <span className="inv-pagination-info">
+              Mostrando {pageStart}–{pageEnd} de {totalFiltered} productos
+            </span>
+            {totalPages > 1 && (
+              <div className="inv-pagination-controls">
+                <button
+                  type="button"
+                  className="inv-pagination-btn"
+                  onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
+                  disabled={safePage <= 1}
+                  aria-label="Página anterior"
+                >
+                  Anterior
+                </button>
+                <span className="inv-pagination-page">
+                  Página {safePage} de {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="inv-pagination-btn"
+                  onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
+                  disabled={safePage >= totalPages}
+                  aria-label="Página siguiente"
+                >
+                  Siguiente
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </Card>
 
       {/* Gestión de Inventario Modal */}

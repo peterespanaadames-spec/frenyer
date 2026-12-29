@@ -65,7 +65,7 @@ describe('planilla única de inventario', () => {
     expect(row['Sucursal ID']).toBe(branchId);
   });
 
-  it('permite exportar e importar el mismo archivo sin perder datos (incluye membrete fiscal)', () => {
+  it('permite exportar e importar el mismo archivo sin perder datos (incluye membrete fiscal)', async () => {
     const zeroProduct: ProductSpreadsheetSource = {
       ...baseProduct,
       sku: 'ZERO-0001',
@@ -82,7 +82,7 @@ describe('planilla única de inventario', () => {
       image: null
     };
     const matrix = buildProductExportMatrix([baseProduct, zeroProduct]);
-    const worksheet = createWorksheetWithBusinessHeader('Catálogo Maestro de Inventario', matrix, {
+    const worksheet = await createWorksheetWithBusinessHeader('Catálogo Maestro de Inventario', matrix, {
       isAOA: true
     });
 

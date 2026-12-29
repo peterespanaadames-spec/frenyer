@@ -27,6 +27,7 @@ import {
 import { formatUSD, formatVES } from '../../../lib/currency';
 import { lookupCedula, parseCedulaDoc, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { withSessionInit } from '../../../lib/supabase/api';
+import { getProductThumbnailUrl, handleProductImageError } from '../../../lib/productImages';
 
 interface CustomerPortalOrderItem {
   sku?: string;
@@ -769,7 +770,8 @@ export function CustomerPortal({
                       <div className="cp-wishlist-thumb">
                         {item.image_url ? (
                           <img
-                            src={item.image_url}
+                            src={getProductThumbnailUrl(item.image_url, 160)}
+                            onError={e => handleProductImageError(e, item.image_url)}
                             alt={item.name || ''}
                             width={56}
                             height={56}

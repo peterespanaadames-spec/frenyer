@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Search,
@@ -39,8 +39,8 @@ import {
   ArrowDownWideNarrow,
   Share2
 } from 'lucide-react';
-import { supabase } from '../../../lib/supabase/client';
 import { setSessionHandle, withSessionInit } from '../../../lib/supabase/api';
+import { getProductThumbnailUrl, handleProductImageError } from '../../../lib/productImages';
 import { canManageUsersRole, defaultPermissionsForRole, isInternalRole } from '../../../lib/auth/roles';
 import { requestPasswordRecovery } from '../../../lib/auth/recovery';
 import {
@@ -215,6 +215,7 @@ export function ShopPage() {
   // --- STATE: CATEGORY FILTERS ---
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
 
   // --- STATE: FILTROS AVANZADOS DEL CATÁLOGO ---
@@ -867,7 +868,7 @@ export function ShopPage() {
 
   // Predictive typing suggestions
   const predictiveSuggestions = useMemo(() => {
-    const q = searchTerm.trim();
+    const q = deferredSearchTerm.trim();
     if (!q || q.length < 1) return { products: [], categories: [], brands: [] };
 
     const matchedProducts = products
@@ -887,7 +888,7 @@ export function ShopPage() {
       categories: matchedCategories,
       brands: matchedBrands
     };
-  }, [products, searchTerm, systemCategories, intelligentMatch, normalizeText]);
+  }, [products, deferredSearchTerm, systemCategories, intelligentMatch, normalizeText]);
 
   // Filtered catalog with intelligent search
   const filteredProducts = useMemo(() => {
@@ -901,8 +902,8 @@ export function ShopPage() {
       }
 
       // 2. Intelligent Search query
-      if (searchTerm.trim()) {
-        if (!intelligentMatch(p, searchTerm)) return false;
+      if (deferredSearchTerm.trim()) {
+        if (!intelligentMatch(p, deferredSearchTerm)) return false;
       }
 
       // 3. Marca / fabricante
@@ -928,7 +929,7 @@ export function ShopPage() {
   }, [
     products,
     selectedCategory,
-    searchTerm,
+    deferredSearchTerm,
     intelligentMatch,
     selectedBrands,
     priceMin,
@@ -937,6 +938,17 @@ export function ShopPage() {
     featuredOnly,
     sortBy
   ]);
+
+  // Render incremental del catálogo: evita montar cientos de tarjetas a la vez.
+  const SHOP_PAGE_SIZE = 24;
+  const [visibleProductCount, setVisibleProductCount] = useState(SHOP_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleProductCount(SHOP_PAGE_SIZE);
+  }, [deferredSearchTerm, selectedCategory, selectedBrands, priceMin, priceMax, inStockOnly, featuredOnly, sortBy]);
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, visibleProductCount),
+    [filteredProducts, visibleProductCount]
+  );
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -1774,6 +1786,30 @@ export function ShopPage() {
           display: grid;
           grid-template-columns: repeat(2, 1fr);
           gap: 12px;
+        }
+        .cr-load-more-wrap {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 8px;
+          padding: 22px 0 4px;
+        }
+        .cr-load-more-info {
+          font-size: 12px;
+          font-weight: 600;
+          color: #64748b;
+          text-align: center;
+        }
+        .cr-load-more-btn {
+          min-height: 42px;
+          padding: 0 26px;
+          border-radius: 999px;
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #0f172a;
+          font-size: 13px;
+          font-weight: 700;
+          cursor: pointer;
         }
         @media (min-width: 640px) {
           .cr-product-grid {
@@ -3679,7 +3715,8 @@ export function ShopPage() {
                           <div style={{ width: 38, height: 38, borderRadius: 8, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                             {prod.image_url ? (
                               <img
-                                src={prod.image_url}
+                                src={getProductThumbnailUrl(prod.image_url, 160)}
+                                onError={e => handleProductImageError(e, prod.image_url)}
                                 alt={prod.name}
                                 width={38}
                                 height={38}
@@ -3899,8 +3936,9 @@ export function ShopPage() {
             )}
           </div>
         ) : (
+          <>
           <div className="cr-product-grid">
-            {filteredProducts.map(product => {
+            {visibleProducts.map(product => {
               const prices = formatPrice(product.priceUsd);
 
               return (
@@ -3912,7 +3950,8 @@ export function ShopPage() {
                   >
                     {product.image_url ? (
                       <img
-                        src={product.image_url}
+                        src={getProductThumbnailUrl(product.image_url, 320)}
+                        onError={e => handleProductImageError(e, product.image_url)}
                         alt={product.name}
                         width={300}
                         height={300}
@@ -3990,6 +4029,21 @@ export function ShopPage() {
               );
             })}
           </div>
+          {filteredProducts.length > visibleProducts.length && (
+            <div className="cr-load-more-wrap">
+              <span className="cr-load-more-info">
+                Mostrando {visibleProducts.length} de {filteredProducts.length} productos
+              </span>
+              <button
+                type="button"
+                className="cr-load-more-btn"
+                onClick={() => setVisibleProductCount(count => count + SHOP_PAGE_SIZE)}
+              >
+                Ver más productos
+              </button>
+            </div>
+          )}
+          </>
         )}
           </div>
         </div>
@@ -4299,7 +4353,8 @@ export function ShopPage() {
                       >
                         {item.product.image_url ? (
                           <img
-                            src={item.product.image_url}
+                            src={getProductThumbnailUrl(item.product.image_url, 160)}
+                            onError={e => handleProductImageError(e, item.product.image_url)}
                             alt={item.product.name}
                             width={54}
                             height={54}
@@ -4906,7 +4961,8 @@ export function ShopPage() {
               >
                 {quickViewProduct.image_url ? (
                   <img
-                    src={quickViewProduct.image_url}
+                    src={getProductThumbnailUrl(quickViewProduct.image_url, 320)}
+                    onError={e => handleProductImageError(e, quickViewProduct.image_url)}
                     alt={quickViewProduct.name}
                     width={110}
                     height={110}

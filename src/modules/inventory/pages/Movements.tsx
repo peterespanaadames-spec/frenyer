@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
 import {
   History,
   RefreshCw,
@@ -48,6 +47,7 @@ import {
 } from '../../../lib/currency';
 import { isDecimalUnit } from '../../../lib/inventory/units';
 import { createWorksheetWithBusinessHeader, getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import {
   fetchInventoryMovementsFromSupabase,
@@ -674,7 +674,7 @@ export function MovementsPage() {
   };
 
   // Exportar a Excel (.xlsx)
-  const handleExportXLS = () => {
+  const handleExportXLS = async () => {
     setIsExportMenuOpen(false);
     if (filteredMovements.length === 0) {
       showToast('No hay movimientos en la vista para exportar.', 'info');
@@ -682,6 +682,7 @@ export function MovementsPage() {
     }
 
     try {
+      const XLSX = await loadXlsx();
       const exportData = filteredMovements.map(m => {
         const dt = new Date(m.created_at);
         const fecha = isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString('es-VE');
@@ -710,7 +711,7 @@ export function MovementsPage() {
         };
       });
 
-      const worksheet = createWorksheetWithBusinessHeader('Kardex de Movimientos de Inventario', exportData);
+      const worksheet = await createWorksheetWithBusinessHeader('Kardex de Movimientos de Inventario', exportData);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Kardex Movimientos');
 

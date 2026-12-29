@@ -32,7 +32,7 @@ import {
 } from 'recharts';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
-import { supabase, isSupabaseConfigured } from '../../../lib/supabase/client';
+import { isSupabaseConfigured } from '../../../lib/supabase/client';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate, formatUSD, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';

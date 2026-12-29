@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import {
   Truck,
   Plus,
@@ -25,6 +24,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { getActiveExchangeRate, convertUSDtoVES, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 import {
   fetchSuppliersFromSupabase,
   updateSupplierInSupabase,
@@ -126,7 +126,8 @@ export function SuppliersPage() {
   };
 
   // Exportar a Excel (XLS)
-  const handleExportXLS = () => {
+  const handleExportXLS = async () => {
+    const XLSX = await loadXlsx();
     const exportData = filteredSuppliers.map((s) => ({
       Código: s.code || 'N/A',
       Proveedor: s.name,
@@ -141,7 +142,7 @@ export function SuppliersPage() {
       'Fecha Registro': s.created_at ? new Date(s.created_at).toLocaleDateString('es-VE') : '-'
     }));
 
-    const worksheet = createWorksheetWithBusinessHeader('Reporte General de Proveedores', exportData);
+    const worksheet = await createWorksheetWithBusinessHeader('Reporte General de Proveedores', exportData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Proveedores');
     XLSX.writeFile(workbook, `Reporte_Proveedores_${new Date().toISOString().slice(0, 10)}.xlsx`);

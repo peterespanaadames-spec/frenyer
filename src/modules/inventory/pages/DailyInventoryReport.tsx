@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
 import {
   FileText,
   RefreshCw,
@@ -38,6 +37,7 @@ import {
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { escapeHtml } from '../../../lib/escapeHtml';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 import {
   fetchInventoryMovementsFromSupabase,
   fetchProductsFromSupabase,
@@ -378,9 +378,10 @@ export function DailyInventoryReportPage() {
   };
 
   // Exportar Excel (.xlsx)
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     setIsExportMenuOpen(false);
     try {
+      const XLSX = await loadXlsx();
       if (filteredMovements.length === 0) {
         showToast('No hay datos para exportar en el periodo actual.', 'info');
         return;
@@ -407,7 +408,7 @@ export function DailyInventoryReportPage() {
         };
       });
 
-      const worksheet = createWorksheetWithBusinessHeader('Reporte Diario de Movimientos de Inventario', dataToExport);
+      const worksheet = await createWorksheetWithBusinessHeader('Reporte Diario de Movimientos de Inventario', dataToExport);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Reporte Diario Inventario');
       const filename = `Reporte_Diario_${periodFilter}_${new Date().toISOString().slice(0, 10)}.xlsx`;

@@ -21,6 +21,7 @@ import {
   Wallet
 } from 'lucide-react';
 import { getActiveExchangeRate } from '../../../lib/currency';
+import { getProductThumbnailUrl, handleProductImageError } from '../../../lib/productImages';
 import { saleSubtotalFor } from '../../../lib/sales/totals';
 import {
   MEASURE_UNITS,
@@ -1434,7 +1435,8 @@ export function Mobile2Sell() {
                   <span className="m2-prod__media">
                     {product.imageUrl ? (
                       <img
-                        src={product.imageUrl}
+                        src={getProductThumbnailUrl(product.imageUrl, 320)}
+                        onError={e => handleProductImageError(e, product.imageUrl)}
                         alt=""
                         width={160}
                         height={160}

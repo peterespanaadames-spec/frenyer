@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import { 
   RefreshCw,
   FileDown, 
@@ -21,6 +20,7 @@ import { authenticatedFetch } from '../../../lib/supabase/api';
 import { getActiveExchangeRate, formatUSD, formatVES } from '../../../lib/currency';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader, getReportHeaderHtml, getReportFooterHtml } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 
 interface SaleItemRecord {
   sku: string;
@@ -443,7 +443,8 @@ export const SalesReportPage = () => {
   const averageTicketVes = totalOrders > 0 ? totalIncomeVes / totalOrders : 0;
 
   // Exportar a Excel (.xlsx) adaptado a la vista activa
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXlsx();
     if (reportView === 'PRODUCTOS') {
       if (topProductsList.length === 0) return;
       const rows: Record<string, any>[] = topProductsList.map((p, index) => ({
@@ -472,7 +473,7 @@ export const SalesReportPage = () => {
         '% Participación': totalIncome > 0 ? `${((exportedUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
       });
 
-      const worksheet = createWorksheetWithBusinessHeader('Reporte de Productos Más Vendidos', rows);
+      const worksheet = await createWorksheetWithBusinessHeader('Reporte de Productos Más Vendidos', rows);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Productos Más Vendidos');
 
@@ -498,7 +499,7 @@ export const SalesReportPage = () => {
           'Total USD': productSalesTotals.totalUsd.toFixed(2),
           'Total VES': productSalesTotals.totalVes.toFixed(2)
         });
-        const detailSheet = createWorksheetWithBusinessHeader(
+        const detailSheet = await createWorksheetWithBusinessHeader(
           `Ventas del producto: ${selectedProduct.name}${selectedProduct.sku && selectedProduct.sku !== 'S/N' ? ` (${selectedProduct.sku})` : ''}`,
           detailRows
         );
@@ -519,7 +520,7 @@ export const SalesReportPage = () => {
         'Ticket Promedio USD': (m.transactionsCount > 0 ? (m.totalUsd / m.transactionsCount).toFixed(2) : '0.00'),
         '% Participación': totalIncome > 0 ? `${((m.totalUsd / totalIncome) * 100).toFixed(1)}%` : '0%'
       }));
-      const worksheet = createWorksheetWithBusinessHeader('Reporte de Métodos de Pago', rows);
+      const worksheet = await createWorksheetWithBusinessHeader('Reporte de Métodos de Pago', rows);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Metodos de Pago');
       XLSX.writeFile(workbook, `Reporte_Metodos_Pago_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -544,7 +545,7 @@ export const SalesReportPage = () => {
       'Estado': s.status
     }));
 
-    const worksheet = createWorksheetWithBusinessHeader('Reporte General de Ventas', rows);
+    const worksheet = await createWorksheetWithBusinessHeader('Reporte General de Ventas', rows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Reporte de Ventas');
     XLSX.writeFile(workbook, `Reporte_Ventas_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -552,7 +553,7 @@ export const SalesReportPage = () => {
 
   const handleExportXLS = () => {
     setIsExportMenuOpen(false);
-    handleExportExcel();
+    void handleExportExcel();
   };
 
   // Exportar a CSV (.csv) adaptado a la vista activa

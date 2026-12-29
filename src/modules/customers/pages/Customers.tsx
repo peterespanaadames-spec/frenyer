@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Plus,
   Search,
@@ -31,6 +30,7 @@ import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../../lib/
 import { isConsultaDocType, useCedulaAutofill } from '../../../lib/cedulaLookup';
 import { getBusinessProfile } from '../../../lib/businessProfile';
 import { createWorksheetWithBusinessHeader } from '../../../lib/reportUtils';
+import { loadXlsx } from '../../../lib/xlsxLoader';
 import {
   fetchCustomersFromSupabase,
   createCustomerInSupabase,
@@ -38,7 +38,6 @@ import {
   deleteCustomerFromSupabase,
   DbCustomer
 } from '../../../lib/supabase/db';
-import { supabase } from '../../../lib/supabase/client';
 import { authenticatedFetch } from '../../../lib/supabase/api';
 
 interface CustomerOrder {
@@ -332,7 +331,8 @@ export function Customers() {
   };
 
   // Export to Excel / CSV
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
+    const XLSX = await loadXlsx();
     const dataForExport = filteredCustomers.map(c => ({
       'ID / Código': c.code || c.id,
       'Documento': c.doc_number,
@@ -350,7 +350,7 @@ export function Customers() {
     }));
 
     const business = getBusinessProfile();
-    const ws = createWorksheetWithBusinessHeader('Directorio y Cartera de Clientes', dataForExport);
+    const ws = await createWorksheetWithBusinessHeader('Directorio y Cartera de Clientes', dataForExport);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Clientes');
     const safeName = business.businessName.replace(/[^a-zA-Z0-9]/g, '_');

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import {
   Search,
   ShoppingCart,
@@ -229,10 +229,14 @@ async function getNextDocumentNumber(type: 'FACTURA' | 'NOTA'): Promise<string> 
   return String(Number(digits[0]) + 1).padStart(8, '0');
 }
 
+const POS_CATALOG_PAGE_SIZE = 40;
+
 export function Sales() {
   const [catalog, setCatalog] = useState<PosProduct[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const [catalogVisibleLimit, setCatalogVisibleLimit] = useState(POS_CATALOG_PAGE_SIZE);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('Todas');
   const [activeRate, setActiveRate] = useState(() => getActiveExchangeRate());
@@ -1884,14 +1888,18 @@ export function Sales() {
     }
   };
 
-  // Filtered Catalog
-  const filteredProducts = catalog.filter(p => {
-    const matchesSearch =
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = selectedCategory === 'Todas' || p.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  // Filtered Catalog (búsqueda diferida y filtrado memoizado)
+  const filteredProducts = useMemo(() => {
+    const query = deferredSearchTerm.trim().toLowerCase();
+    return catalog.filter(p => {
+      const matchesSearch =
+        query === '' ||
+        p.sku.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query);
+      const matchesCategory = selectedCategory === 'Todas' || p.category === selectedCategory;
+      return matchesSearch && matchesCategory;
+    });
+  }, [catalog, deferredSearchTerm, selectedCategory]);
 
   /**
    * Coincidencias del buscador de clientes del POS.
@@ -1934,24 +1942,41 @@ export function Sales() {
     mediaQuery.addEventListener('change', handleViewportChange);
     return () => mediaQuery.removeEventListener('change', handleViewportChange);
   }, []);
-  const sortedByRotation = [...filteredProducts].sort(
-    (a, b) => (productRotation[b.sku] || 0) - (productRotation[a.sku] || 0)
+  const sortedByRotation = useMemo(
+    () =>
+      [...filteredProducts].sort(
+        (a, b) => (productRotation[b.sku] || 0) - (productRotation[a.sku] || 0)
+      ),
+    [filteredProducts, productRotation]
   );
   const hasRotationData = Object.keys(productRotation).length > 0;
-  const shuffle = (arr: PosProduct[]) => {
-    const copy = [...arr];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
+  const isDefaultCatalog = deferredSearchTerm.trim() === '' && selectedCategory === 'Todas';
+  useEffect(() => {
+    setCatalogVisibleLimit(POS_CATALOG_PAGE_SIZE);
+  }, [deferredSearchTerm, selectedCategory]);
+
+  const visibleCatalog = useMemo(() => {
+    if (isDefaultCatalog) {
+      if (isCompactViewport) return sortedByRotation.slice(0, 7);
+      if (hasRotationData) return sortedByRotation.slice(0, 20);
+      const copy = [...filteredProducts];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy.slice(0, 20);
     }
-    return copy;
-  };
-  const visibleCatalog =
-    isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
-      ? sortedByRotation.slice(0, 7)
-      : (!isCompactViewport && searchTerm.trim() === '' && selectedCategory === 'Todas'
-          ? (hasRotationData ? sortedByRotation.slice(0, 20) : shuffle(filteredProducts).slice(0, 20))
-          : filteredProducts);
+    return sortedByRotation.slice(0, catalogVisibleLimit);
+  }, [
+    isDefaultCatalog,
+    isCompactViewport,
+    hasRotationData,
+    filteredProducts,
+    sortedByRotation,
+    catalogVisibleLimit
+  ]);
+  const hasMoreCatalog =
+    !isDefaultCatalog && sortedByRotation.length > visibleCatalog.length;
 
   // Línea del carrito o producto del catálogo con la pantalla de captura abierta.
   const quantityModalItem = quantityModalSku
@@ -2385,6 +2410,20 @@ export function Sales() {
                   );
                 })}
               </div>
+              {hasMoreCatalog && (
+                <div className="pos-load-more">
+                  <span className="pos-load-more-info">
+                    Mostrando {visibleCatalog.length} de {sortedByRotation.length} productos
+                  </span>
+                  <button
+                    type="button"
+                    className="pos-load-more-btn"
+                    onClick={() => setCatalogVisibleLimit(limit => limit + POS_CATALOG_PAGE_SIZE)}
+                  >
+                    Ver más productos
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* RIGHT COLUMN: Cart Panel */}
