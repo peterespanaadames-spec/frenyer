@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { authenticatedFetch } from '../lib/supabase/api';
+import { invalidateClientCache } from '../lib/supabase/clientCache';
 import { Building2, Banknote, CheckCircle, ArrowRight, Loader2 } from 'lucide-react';
 
 export function OnboardingPage() {
@@ -33,6 +34,7 @@ export function OnboardingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: branchName, organization_id: activeOrg?.id })
       });
+      invalidateClientCache('branches');
       if (rate) {
         await authenticatedFetch('/api/bcv/rates/manual', {
           method: 'POST',

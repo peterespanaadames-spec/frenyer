@@ -26,7 +26,7 @@ export function DashboardLayout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
 
-  const { signOut, profile: authProfile, userOrganizations, activeOrganizationId } = useAuth();
+  const { signOut, profile: authProfile, userOrganizations, activeOrganizationId, isLoading: isAuthLoading } = useAuth();
 
   // Business Profile State (Nombre del negocio, RIF, etc.)
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(() => getBusinessProfile(activeOrganizationId));
@@ -50,11 +50,22 @@ export function DashboardLayout() {
 
   // Estado de la sesion activa: solo se usa para el guard de rol
   useEffect(() => {
+    // Mientras AuthContext resuelve el bootstrap no se duplica /api/auth/session.
+    if (isAuthLoading) return;
+
     const guardRole = async () => {
-      // Si el perfil de autenticación en contexto ya es un rol interno, conceder paso y sincronizar
-      if (authProfile?.role && isInternalRole(authProfile.role)) {
-        localStorage.setItem('frenyer_user_role', authProfile.role);
-        return;
+      // Si AuthContext ya trae el perfil, se usa directamente sin otra consulta HTTP.
+      if (authProfile) {
+        const profileRole = (authProfile.role || '').trim().toLowerCase();
+        if (isInternalRole(profileRole)) {
+          localStorage.setItem('frenyer_user_role', authProfile.role);
+          return;
+        }
+        if (profileRole === 'cliente' || profileRole === 'customer') {
+          localStorage.setItem('frenyer_user_role', 'cliente');
+          navigate('/', { replace: true });
+          return;
+        }
       }
 
       // La sesión vive en el servidor: se consulta por HTTP con credenciales
@@ -114,7 +125,7 @@ export function DashboardLayout() {
       }
     };
     guardRole();
-  }, [navigate, signOut, authProfile]);
+  }, [navigate, signOut, authProfile, isAuthLoading]);
 
   // Proposed Rate Notification Banner
   const [proposedRate, setProposedRate] = useState<{

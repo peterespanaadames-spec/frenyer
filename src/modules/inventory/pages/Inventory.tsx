@@ -1272,7 +1272,15 @@ export function Inventory() {
                       }}
                     >
                       {p.image ? (
-                        <img src={p.image} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          width={34}
+                          height={34}
+                          loading="lazy"
+                          decoding="async"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
                       ) : (
                         '📦'
                       )}
@@ -2159,7 +2167,14 @@ export function Inventory() {
                     }}
                   >
                     {(imagePreview || imageUrl) ? (
-                      <img src={imagePreview || imageUrl || ''} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img
+                        src={imagePreview || imageUrl || ''}
+                        alt="preview"
+                        width={64}
+                        height={64}
+                        decoding="async"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, color: '#94a3b8' }}>
                         <ImageIcon size={22} />

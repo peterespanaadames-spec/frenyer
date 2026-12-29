@@ -12324,66 +12324,82 @@ async function enforceSingleSessionOnLogin(
   const prevToken = readSessionToken(req);
   if (prevToken && prevToken !== accessToken) {
     purgeSessionMemoryByToken(prevToken);
-    if (!verifyLocalSessionToken(prevToken) && isSupabaseConfigured) {
-      await revokeTrackedAppSession(hashSessionToken(prevToken), prevToken);
-      try {
-        await supabaseAuthRequest('logout', {}, 'POST', prevToken);
-      } catch {
-        // Best effort al reemplazar una sesion previa en el mismo navegador.
-      }
-    }
   }
-
   if (userId) {
     purgeSessionMemoryByUser(userId);
-  }
-
-  // 1) Revocar todas las DEMAS sesiones del usuario en Supabase Auth.
-  if (isSupabaseConfigured) {
-    try {
-      await supabaseAuthRequest('logout?scope=others', {}, 'POST', accessToken);
-    } catch {
-      // Best effort: la tabla app_sessions y memoria local tambien invalidan.
-    }
   }
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const newTokenHash = hashSessionToken(accessToken);
 
-  // 2) Revocar en app_sessions todas las filas previas activas del usuario
-  // y registrar la sesion recien abierta (requiere migracion 0029 + 0030).
+  // Las revocaciones y el registro de la sesion son independientes entre si:
+  // se lanzan en paralelo y se espera a que todas terminen antes de responder
+  // el login, conservando la politica de sesion unica.
+  const revocationTasks: Promise<unknown>[] = [];
+
+  // 0) Cerrar la sesion previa de este mismo navegador si era otro token.
+  if (
+    prevToken &&
+    prevToken !== accessToken &&
+    !verifyLocalSessionToken(prevToken) &&
+    isSupabaseConfigured
+  ) {
+    revocationTasks.push(
+      revokeTrackedAppSession(hashSessionToken(prevToken), prevToken).catch(() => undefined),
+      supabaseAuthRequest('logout', {}, 'POST', prevToken).catch(() => undefined)
+    );
+  }
+
+  // 1) Revocar todas las DEMAS sesiones del usuario en Supabase Auth.
+  if (isSupabaseConfigured) {
+    revocationTasks.push(
+      supabaseAuthRequest('logout?scope=others', {}, 'POST', accessToken).catch(() => undefined)
+    );
+  }
+
+  // 2) Revocar en app_sessions las filas previas activas del usuario y
+  // registrar la sesion recien abierta (requiere migracion 0029 + 0030).
   if (userId && appSessionsTableReady !== false) {
-    try {
-      await supabaseRestRequest(
-        `app_sessions?user_id=eq.${encodeURIComponent(userId)}&revoked_at=is.null&token_hash=neq.${newTokenHash}`,
-        { method: 'PATCH', body: { revoked_at: nowIso } },
-        accessToken
-      );
-      const write = await supabaseRestRequest(
-        'app_sessions?on_conflict=token_hash',
-        {
-          method: 'POST',
-          body: {
-            user_id: userId,
-            token_hash: newTokenHash,
-            device_label: deviceLabelOf(req),
-            last_seen: nowIso,
-            revoked_at: null
-          },
-          headers: { Prefer: 'resolution=merge-duplicates' }
-        },
-        accessToken
-      );
-      if (write.status === 404) {
-        appSessionsTableReady = false;
-        appSessionsTableReadyAt = nowMs;
-      } else if (!write.error) {
-        appSessionsTableReady = true;
+    revocationTasks.push((async () => {
+      try {
+        const [revokeResult, write] = await Promise.all([
+          supabaseRestRequest(
+            `app_sessions?user_id=eq.${encodeURIComponent(userId)}&revoked_at=is.null&token_hash=neq.${newTokenHash}`,
+            { method: 'PATCH', body: { revoked_at: nowIso } },
+            accessToken
+          ),
+          supabaseRestRequest(
+            'app_sessions?on_conflict=token_hash',
+            {
+              method: 'POST',
+              body: {
+                user_id: userId,
+                token_hash: newTokenHash,
+                device_label: deviceLabelOf(req),
+                last_seen: nowIso,
+                revoked_at: null
+              },
+              headers: { Prefer: 'resolution=merge-duplicates' }
+            },
+            accessToken
+          )
+        ]);
+        void revokeResult;
+        if (write.status === 404) {
+          appSessionsTableReady = false;
+          appSessionsTableReadyAt = nowMs;
+        } else if (!write.error) {
+          appSessionsTableReady = true;
+        }
+      } catch {
+        // Degrada sin bloquear el inicio de sesion.
       }
-    } catch {
-      // Degrada sin bloquear el inicio de sesion.
-    }
+    })());
+  }
+
+  if (revocationTasks.length > 0) {
+    await Promise.allSettled(revocationTasks);
   }
 
   const tokenExpiry = readTokenExpiry(accessToken);

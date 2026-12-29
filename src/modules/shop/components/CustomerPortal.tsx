@@ -768,7 +768,14 @@ export function CustomerPortal({
                     <article key={item.product_id || item.id} className="cp-wishlist-card">
                       <div className="cp-wishlist-thumb">
                         {item.image_url ? (
-                          <img src={item.image_url} alt={item.name || ''} loading="lazy" />
+                          <img
+                            src={item.image_url}
+                            alt={item.name || ''}
+                            width={56}
+                            height={56}
+                            loading="lazy"
+                            decoding="async"
+                          />
                         ) : (
                           <Package size={24} />
                         )}

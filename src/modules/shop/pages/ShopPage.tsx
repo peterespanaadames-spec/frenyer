@@ -3678,7 +3678,15 @@ export function ShopPage() {
                         >
                           <div style={{ width: 38, height: 38, borderRadius: 8, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                             {prod.image_url ? (
-                              <img src={prod.image_url} alt={prod.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              <img
+                                src={prod.image_url}
+                                alt={prod.name}
+                                width={38}
+                                height={38}
+                                loading="lazy"
+                                decoding="async"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
                             ) : (
                               <Package size={18} color="#64748b" />
                             )}
@@ -3903,7 +3911,14 @@ export function ShopPage() {
                     style={{ cursor: 'pointer' }}
                   >
                     {product.image_url ? (
-                      <img src={product.image_url} alt={product.name} loading="lazy" />
+                      <img
+                        src={product.image_url}
+                        alt={product.name}
+                        width={300}
+                        height={300}
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       <Package size={40} style={{ color: '#cbd5e1' }} />
                     )}
@@ -4286,6 +4301,10 @@ export function ShopPage() {
                           <img
                             src={item.product.image_url}
                             alt={item.product.name}
+                            width={54}
+                            height={54}
+                            loading="lazy"
+                            decoding="async"
                             style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                           />
                         ) : (
@@ -4889,6 +4908,10 @@ export function ShopPage() {
                   <img
                     src={quickViewProduct.image_url}
                     alt={quickViewProduct.name}
+                    width={110}
+                    height={110}
+                    loading="lazy"
+                    decoding="async"
                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                   />
                 ) : (

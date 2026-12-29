@@ -4,7 +4,11 @@ export function CompactProductCard({ name, sku, price, stock, image, onClick, lo
   return (
     <button type="button" className="compact-product-card" onClick={onClick}>
       <div className="compact-product-card__img">
-        {image ? <img src={image} alt={name} /> : <Package size={16} />}
+        {image ? (
+          <img src={image} alt={name} width={160} height={160} loading="lazy" decoding="async" />
+        ) : (
+          <Package size={16} />
+        )}
       </div>
       <div className="compact-product-card__body">
         <div className="compact-product-card__name">{name}</div>

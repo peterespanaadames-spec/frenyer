@@ -1433,7 +1433,14 @@ export function Mobile2Sell() {
                 >
                   <span className="m2-prod__media">
                     {product.imageUrl ? (
-                      <img src={product.imageUrl} alt="" loading="lazy" />
+                      <img
+                        src={product.imageUrl}
+                        alt=""
+                        width={160}
+                        height={160}
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       <Package size={28} strokeWidth={1.8} aria-hidden="true" />
                     )}

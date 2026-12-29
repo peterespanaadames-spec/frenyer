@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, PackagePlus, Search } from 'lucide-react';
 import { authenticatedFetch } from '../../../lib/supabase/api';
+import { invalidateClientCache } from '../../../lib/supabase/clientCache';
 import { getActiveExchangeRate } from '../../../lib/currency';
 import { loadProducts, roundMoney, type M2Product } from '../data';
 import { Mobile2ProductEditor } from './ProductEditor';
@@ -122,6 +123,7 @@ export function Mobile2Stock() {
         show(json?.error || 'No se pudo actualizar la mercancía.');
         return;
       }
+      invalidateClientCache('products');
       setProducts((prev) =>
         prev.map((product) =>
           product.sku === selected.sku ? { ...product, stock: roundMoney(parsed) } : product

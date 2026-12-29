@@ -595,25 +595,36 @@ export function Sales() {
   } | null>(null);
 
   // Fetch real products, customers, bank accounts, BCV rate, and next correlative from Supabase
-  const loadSupabaseData = async () => {
+  const loadSupabaseData = async (options?: { skipCorrelative?: boolean }) => {
     // Rotación de ventas en segundo plano (no bloquea la apertura del POS)
     fetchPosProductRotation()
       .then(rotationMap => setProductRotation(rotationMap))
       .catch(() => {});
 
     const ts = Date.now();
-    const [dbProds, dbCusts, accountsRes, bcvRes, dbParked, advancesRes] = await Promise.all([
+
+    // La tasa se resuelve en segundo plano: si el servicio tarda o falla no bloquea el catálogo.
+    fetch(`/api/bcv/rates?t=${ts}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((bcvRes) => {
+        if (!bcvRes) return;
+        const rateVal = Number(bcvRes.appliedRate) || Number(bcvRes.usdRate) || Number(bcvRes.currentRate);
+        if (rateVal && rateVal > 0) {
+          setActiveRate(rateVal);
+          setActiveExchangeRate(rateVal);
+        }
+      })
+      .catch(() => {});
+
+    const [dbProds, dbCusts, accountsRes, dbParked, advancesRes] = await Promise.all([
       fetchProductsFromSupabase(),
       fetchCustomersFromSupabase(),
-      authenticatedFetch(`/api/bank-accounts?t=${ts}`).then(async (r) => { 
-        const json = await r.json(); 
-        console.log('accountsRes:', json); 
-        return json; 
-      }).catch(async (e) => { 
-        console.error('accountsRes error:', e); 
-        return await fetchBankAccountsFromSupabase(); 
+      authenticatedFetch(`/api/bank-accounts?t=${ts}`).then(async (r) => {
+        return r.json();
+      }).catch(async (e) => {
+        console.error('accountsRes error:', e);
+        return await fetchBankAccountsFromSupabase();
       }),
-      fetch(`/api/bcv/rates?t=${ts}`).then(r => r.json()).catch(() => null),
       fetchParkedInvoicesFromSupabase(),
       authenticatedFetch(`/api/customer-advances?t=${ts}`)
         .then(async (r) => {
@@ -622,14 +633,6 @@ export function Sales() {
         })
         .catch(() => null)
     ]);
-
-    if (bcvRes) {
-      const rateVal = Number(bcvRes.appliedRate) || Number(bcvRes.usdRate) || Number(bcvRes.currentRate);
-      if (rateVal && rateVal > 0) {
-        setActiveRate(rateVal);
-        setActiveExchangeRate(rateVal);
-      }
-    }
 
     setCatalog((dbProds || []).map(p => ({
         sku: p.sku,
@@ -701,6 +704,7 @@ export function Sales() {
       setCurrentPaymentMethod(prev => prev || activeAccs[0].id);
     }
 
+    if (options?.skipCorrelative) return;
     try {
       setInvoiceNumber(
         documentType === 'ESPERA' ? '' : await getNextDocumentNumber(documentType)
@@ -1868,8 +1872,13 @@ export function Sales() {
         saleAdjustmentErrors.length > 0 ? 'info' : undefined
       );
 
-      // Reload database data (updates stocks, bank balances, and next invoice number in real time)
-      await loadSupabaseData();
+      // El stock y las cuentas ya se actualizaron en memoria. El siguiente
+      // correlativo se refresca enseguida y el catálogo se recarga en segundo
+      // plano para no retener la pantalla de impresión.
+      void getNextDocumentNumber(documentType)
+        .then((nextNumber) => setInvoiceNumber(nextNumber))
+        .catch(() => {});
+      void loadSupabaseData({ skipCorrelative: true });
     } finally {
       setIsSubmittingSale(false);
     }

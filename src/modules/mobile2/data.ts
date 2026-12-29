@@ -7,7 +7,15 @@
  */
 
 import { authenticatedFetch } from '../../lib/supabase/api';
-import { createProductInSupabase, fetchProductsFromSupabase, recordExpensePaymentInSupabase, type DbProduct } from '../../lib/supabase/db';
+import { invalidateClientCache } from '../../lib/supabase/clientCache';
+import {
+  createProductInSupabase,
+  fetchBranchesFromSupabase,
+  fetchCustomersFromSupabase,
+  fetchProductsFromSupabase,
+  recordExpensePaymentInSupabase,
+  type DbProduct
+} from '../../lib/supabase/db';
 import { saleSubtotalFor } from '../../lib/sales/totals';
 import type { OperationReceiptRow } from '../../lib/operationReceiptPrint';
 import {
@@ -575,6 +583,9 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
       return { success: false, error: json?.error || 'No se pudo registrar la venta.' };
     }
 
+    // La venta cambió stock y métricas de cliente: invalida catálogos cacheados.
+    invalidateClientCache(['products', 'customers']);
+
     // Tesorería: un movimiento por cada forma de pago que entra a caja o banco.
     // Si el cliente paga en bolívares, la cuenta recibe bolívares, no dólares.
     const warnings: string[] = Array.isArray(json?.warnings) ? json.warnings.map(String) : [];
@@ -652,6 +663,7 @@ export async function createCustomer(input: CustomerInput): Promise<Result<M2Cus
     if (!res.ok || !json?.success || !json.data) {
       return { ok: false, error: json?.error || 'No se pudo guardar el cliente.' };
     }
+    invalidateClientCache('customers');
     const row = json.data;
     return {
       ok: true,
@@ -2003,10 +2015,15 @@ function mapBranch(row: any): M2Branch {
 }
 
 export async function loadBranches(): Promise<Result<M2Branch[]>> {
-  const result = await readJson('/api/branches');
-  if (!result.ok) return { ok: false, error: result.error };
-  const rows = Array.isArray(result.data) ? result.data : [];
-  return { ok: true, data: rows.map(mapBranch).filter((row) => row.id) };
+  try {
+    const rows = await fetchBranchesFromSupabase();
+    return {
+      ok: true,
+      data: (rows || []).map(mapBranch).filter((row) => row.id)
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo cargar las sedes.' };
+  }
 }
 
 async function saveBranchRequest(
@@ -2024,6 +2041,7 @@ async function saveBranchRequest(
     if (!res.ok || !json?.success) {
       return { ok: false, error: json?.error || 'No se pudo guardar la sede.' };
     }
+    invalidateClientCache('branches');
     return { ok: true, data: mapBranch(json.data || input) };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo guardar la sede.' };
@@ -2047,6 +2065,7 @@ export async function deleteBranch(id: string): Promise<Result<null>> {
     if (!res.ok || !json?.success) {
       return { ok: false, error: json?.error || 'No se pudo eliminar la sede.' };
     }
+    invalidateClientCache('branches');
     return { ok: true, data: null };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'No se pudo eliminar la sede.' };
@@ -2515,13 +2534,15 @@ export async function deletePaymentMethod(id: string): Promise<Result<null>> {
 }
 
 export async function loadCustomers(): Promise<Result<M2Customer[]>> {
-  const result = await readJson('/api/customers');
-  if (!result.ok) return { ok: false, error: result.error };
-  const rows = Array.isArray(result.data) ? result.data : [];
-  return {
-    ok: true,
-    data: rows
-      .map(mapCustomerRow)
-      .filter((c) => c.id && c.name)
-  };
+  try {
+    const rows = await fetchCustomersFromSupabase();
+    return {
+      ok: true,
+      data: (rows || [])
+        .map(mapCustomerRow)
+        .filter((c) => c.id && c.name)
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo cargar los clientes.' };
+  }
 }

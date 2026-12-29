@@ -1,7 +1,10 @@
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700;800&family=Varela+Round&display=swap');
+
 /* ==========================================================================
    Móvil 2 — «Mi Bodega»
    Estilos completamente aislados con prefijo .m2-.
    No modifican el escritorio ni la versión móvil actual (Móvil 1).
+   Las tipografías de Móvil 2 se cargan solo cuando entra este CSS lazy.
    ========================================================================== */
 
 .m2-app {
