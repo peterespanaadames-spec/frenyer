@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import {
   Calculator,
+  FileText,
   Package,
   Receipt,
   ShoppingCart,
@@ -71,16 +72,28 @@ export function Mobile2Home() {
         </button>
       </div>
 
-      <button
-        type="button"
-        className="m2-action"
-        onClick={() => navigate('/movil2/perfil')}
-      >
-        <span className="m2-action__icon">
-          <User size={26} strokeWidth={2.2} aria-hidden="true" />
-        </span>
-        <span>Perfil</span>
-      </button>
+      <div className="m2-actions-pair">
+        <button
+          type="button"
+          className="m2-action m2-action--white m2-action--report"
+          onClick={() => navigate('/movil2/ventas', { state: { from: '/movil2' } })}
+        >
+          <span className="m2-action__icon">
+            <FileText size={22} strokeWidth={2.2} aria-hidden="true" />
+          </span>
+          <span>Reporte de Venta</span>
+        </button>
+        <button
+          type="button"
+          className="m2-action"
+          onClick={() => navigate('/movil2/perfil')}
+        >
+          <span className="m2-action__icon">
+            <User size={22} strokeWidth={2.2} aria-hidden="true" />
+          </span>
+          <span>Perfil</span>
+        </button>
+      </div>
     </div>
   );
 }
