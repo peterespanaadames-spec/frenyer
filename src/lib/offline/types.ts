@@ -142,6 +142,16 @@ export interface SyncMetaEntry {
   updated_at: string;
 }
 
+export interface LocalStockReservationRow {
+  id: string;
+  command_id: string;
+  sku: string;
+  quantity_base: number;
+  quantity: number;
+  created_at: string;
+  status: 'pending' | 'applied' | 'released';
+}
+
 export interface OutboxStatusCounts {
   pending: number;
   processing: number;

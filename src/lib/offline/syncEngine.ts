@@ -363,7 +363,7 @@ async function applyPushSuccess(
   const key = outboxKey(entry);
 
   if (entry.operation === 'COMMAND' || entry.table_name === '__command__') {
-    await db.transaction('rw', db.sync_outbox, db.sync_meta, async () => {
+    await db.transaction('rw', db.sync_outbox, db.sync_meta, db.local_stock_reservations, db.products, async () => {
       await db.sync_outbox.delete(key);
       if (serverRecord) {
         await db.sync_meta.put({
@@ -371,6 +371,13 @@ async function applyPushSuccess(
           value: JSON.stringify(serverRecord),
           updated_at: new Date().toISOString()
         });
+      }
+      const reservations = await db.local_stock_reservations.where('command_id').equals(entry.id).toArray();
+      for (const reservation of reservations as any[]) {
+        if (reservation.status !== 'pending') continue;
+        await db.local_stock_reservations.update(reservation.id, { status: 'applied' });
+        // El servidor ya descontó stock; al marcar aplicado dejamos de reservar.
+        // La próxima sync pull traerá el stock real del servidor.
       }
     });
     return;
@@ -418,13 +425,26 @@ async function applyPushFailure(
     : null;
 
   if (entry.operation === 'COMMAND' || entry.table_name === '__command__') {
-    await db.transaction('rw', db.sync_outbox, async () => {
+    await db.transaction('rw', db.sync_outbox, db.local_stock_reservations, db.products, async () => {
       await db.sync_outbox.update(key, {
         status: retryable ? 'pending' : 'failed',
         retry_count: attempts,
         last_error: message,
         next_retry_at: nextRetryAt
       });
+      if (!retryable) {
+        const reservations = await db.local_stock_reservations.where('command_id').equals(entry.id).toArray();
+        for (const reservation of reservations as any[]) {
+          if (reservation.status !== 'pending') continue;
+          const product = await db.products.where('sku').equals(reservation.sku).first();
+          if (product) {
+            const restoredBase = Math.max(0, Number((product as any).stock_base || 0) + Number(reservation.quantity_base || 0));
+            const isUnit = String((product as any).measure_type || 'UNIDAD').toUpperCase() === 'UNIDAD';
+            await db.products.put({ ...(product as any), stock_base: restoredBase, stock: isUnit ? restoredBase : (product as any).stock, updated_at: new Date().toISOString(), sync_status: 'synced' } as any);
+          }
+          await db.local_stock_reservations.update(reservation.id, { status: 'released' });
+        }
+      }
     });
     return { retryable };
   }

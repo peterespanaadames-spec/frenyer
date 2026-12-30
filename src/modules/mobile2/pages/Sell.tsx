@@ -28,7 +28,7 @@ import {
   formatBaseQuantity,
   type MeasureType
 } from '../../../lib/inventory/measure';
-import { enqueueOfflineCommand } from '../../../lib/offline/catalog';
+import { enqueueOfflineCommand, getCommandResultByIdempotency } from '../../../lib/offline/catalog';
 import {
   applyCustomerAdvance,
   createQuickProduct,
@@ -134,6 +134,7 @@ interface DoneState {
   warning: string;
   /** Tasa con la que el servidor registró la venta. */
   rate: number;
+  offlineCommandId?: string;
 }
 
 interface MethodInfo {
@@ -291,6 +292,32 @@ export function Mobile2Sell() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [done, setDone] = useState<DoneState | null>(null);
+
+  useEffect(() => {
+    const commandId = done?.offlineCommandId;
+    if (!commandId || !done?.docNumber.startsWith('OFFLINE-')) return;
+    let active = true;
+    const check = async () => {
+      const result = await getCommandResultByIdempotency(commandId).catch(() => null);
+      if (!active || !result) return;
+      const docNumber = String((result as any).doc_number || '').trim();
+      const controlNumber = String((result as any).control_number || '').trim();
+      if (!docNumber) return;
+      setDone((prev) => {
+        if (!prev || prev.offlineCommandId !== commandId) return prev;
+        if (prev.docNumber === docNumber) return prev;
+        return {
+          ...prev,
+          docNumber,
+          saleId: String((result as any).sale_id || prev.saleId),
+          warning: `Venta sincronizada. Número definitivo: ${docNumber}${controlNumber ? ` (control ${controlNumber})` : ''}.`
+        };
+      });
+    };
+    void check();
+    const timer = window.setInterval(() => { void check(); }, 4000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [done?.offlineCommandId, done?.docNumber]);
 
   // Pantalla Cantidad
   const [qtyProduct, setQtyProduct] = useState<M2Product | null>(null);
@@ -1117,7 +1144,7 @@ export function Mobile2Sell() {
             bank_account_id: payment.bankAccountId || null
           }))
         };
-        await enqueueOfflineCommand('sale.create', commandPayload, localRef);
+        const queued = await enqueueOfflineCommand('sale.create', commandPayload, localRef);
 
         // Descontar stock local para evitar doble venta offline.
         setProducts((prev) =>
@@ -1141,8 +1168,9 @@ export function Mobile2Sell() {
           customerPhone: customer?.phone || '',
           changeUsd: roundMoney(changeUsd),
           warning: 'Venta guardada offline. Se sincronizará y se asignará número definitivo al volver internet.',
-          rate: safeRate
-        });
+          rate: safeRate,
+          offlineCommandId: queued.id
+        } as any);
         setDoneShare(null);
         setIsPreparingDone(false);
         setCart([]);

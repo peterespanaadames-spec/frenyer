@@ -144,21 +144,65 @@ export async function enqueueOfflineCommand(
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const ref = localReference || `OFFLINE-${Date.now().toString().slice(-6)}`;
-  await db.sync_outbox.add({
-    id,
-    idempotency_key: id,
-    table_name: '__command__',
-    record_id: id,
-    operation: 'COMMAND',
-    command_type: commandType,
-    local_reference: ref,
-    payload,
-    created_at: now,
-    retry_count: 0,
-    last_error: null,
-    status: 'pending',
-    next_retry_at: null
-  } as any);
+  await db.transaction('rw', db.sync_outbox, db.products, db.local_stock_reservations, async () => {
+    await db.sync_outbox.add({
+      id,
+      idempotency_key: id,
+      table_name: '__command__',
+      record_id: id,
+      operation: 'COMMAND',
+      command_type: commandType,
+      local_reference: ref,
+      payload,
+      created_at: now,
+      retry_count: 0,
+      last_error: null,
+      status: 'pending',
+      next_retry_at: null
+    } as any);
+
+    if (commandType === 'sale.create') {
+      const items = Array.isArray((payload as any)?.items) ? (payload as any).items : [];
+      for (const item of items) {
+        const sku = String(item?.sku || '').trim();
+        const quantityBase = Math.round(Number(item?.quantity_base || 0));
+        const quantity = Number(item?.quantity || 0);
+        if (!sku || !(quantityBase > 0)) continue;
+        await db.local_stock_reservations.put({
+          id: crypto.randomUUID(),
+          command_id: id,
+          sku,
+          quantity_base: quantityBase,
+          quantity,
+          created_at: now,
+          status: 'pending'
+        } as any);
+        const product = await db.products.where('sku').equals(sku).first();
+        if (product) {
+          const nextBase = Math.max(0, Number((product as any).stock_base || 0) - quantityBase);
+          const isUnit = String((product as any).measure_type || 'UNIDAD').toUpperCase() === 'UNIDAD';
+          await db.products.put({
+            ...(product as any),
+            stock_base: nextBase,
+            stock: isUnit ? nextBase : (product as any).stock,
+            updated_at: now,
+            sync_status: 'pending'
+          } as any);
+        }
+      }
+    }
+  });
   notifyOfflineChange();
   return { id, localReference: ref };
+}
+
+export async function getCommandResultByIdempotency(
+  idempotencyKey: string,
+  tenant: OfflineTenant | null = readStoredTenant()
+): Promise<Record<string, unknown> | null> {
+  if (!tenant) return null;
+  const db = await initOfflineDatabase(tenant);
+  const row = await db.sync_meta.get(`command_result:${idempotencyKey}`);
+  if (!row?.value) return null;
+  try { return JSON.parse(row.value) as Record<string, unknown>; } catch { return null; }
 }

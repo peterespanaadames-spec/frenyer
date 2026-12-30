@@ -5,6 +5,7 @@ import {
   type LocalCustomerRow,
   type LocalPaymentMethodRow,
   type LocalProductRow,
+  type LocalStockReservationRow,
   type LocalSupplierRow,
   type OfflineCatalogTable,
   type OfflineTableMap,
@@ -20,7 +21,7 @@ import {
  * locales. Se codifican los componentes para evitar colisiones por separadores.
  */
 export const OFFLINE_DATABASE_PREFIX = 'frenyer_offline_v1:';
-export const OFFLINE_DATABASE_VERSION = 1;
+export const OFFLINE_DATABASE_VERSION = 2;
 
 function normalizeTenant(tenant: OfflineTenant): OfflineTenant {
   const organizationId = String(tenant.organizationId ?? '').trim();
@@ -56,6 +57,7 @@ export class OfflineDatabase extends Dexie {
   branches!: Table<LocalBranchRow, string>;
   sync_outbox!: Table<SyncOutboxEntry, number>;
   sync_meta!: Table<SyncMetaEntry, string>;
+  local_stock_reservations!: Table<LocalStockReservationRow, string>;
 
   readonly tenant: OfflineTenant;
 
@@ -63,6 +65,23 @@ export class OfflineDatabase extends Dexie {
     const normalized = normalizeTenant(tenant);
     super(name ?? getOfflineDatabaseName(normalized));
     this.tenant = normalized;
+
+    this.version(1).stores({
+      products:
+        'id, organization_id, sku, barcode, category, brand, status, updated_at, deleted_at, sync_status',
+      customers:
+        'id, organization_id, code, doc_number, status, updated_at, deleted_at, sync_status',
+      suppliers:
+        'id, organization_id, code, doc_number, status, updated_at, deleted_at, sync_status',
+      bank_accounts:
+        'id, organization_id, currency, status, updated_at, deleted_at, sync_status',
+      payment_methods:
+        'id, organization_id, currency, bank_account_id, updated_at, deleted_at, sync_status',
+      branches:
+        'id, organization_id, code, status, is_active, updated_at, deleted_at, sync_status',
+      sync_outbox: '++seq, &id, table_name, record_id, status, created_at, next_retry_at',
+      sync_meta: 'key, updated_at'
+    });
 
     this.version(OFFLINE_DATABASE_VERSION).stores({
       products:
@@ -78,7 +97,8 @@ export class OfflineDatabase extends Dexie {
       branches:
         'id, organization_id, code, status, is_active, updated_at, deleted_at, sync_status',
       sync_outbox: '++seq, &id, table_name, record_id, status, created_at, next_retry_at',
-      sync_meta: 'key, updated_at'
+      sync_meta: 'key, updated_at',
+      local_stock_reservations: 'id, command_id, sku, status, created_at'
     });
   }
 
