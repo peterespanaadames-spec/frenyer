@@ -8,6 +8,7 @@
 
 import { authenticatedFetch } from '../../lib/supabase/api';
 import { invalidateClientCache } from '../../lib/supabase/clientCache';
+import { createCatalogOffline, deleteCatalogOffline, readCachedCatalog, updateCatalogOffline, upsertCatalogRows } from '../../lib/offline/catalog';
 import {
   createProductInSupabase,
   fetchBranchesFromSupabase,
@@ -221,6 +222,32 @@ async function readJson(url: string): Promise<Result<any>> {
   }
 }
 
+async function loadCatalogWithOfflineFallback<T>(
+  tableName: 'products' | 'customers' | 'suppliers' | 'bank_accounts' | 'payment_methods' | 'branches',
+  fetchRemote: () => Promise<T[]>,
+  mapRow: (row: any) => T
+): Promise<Result<T[]>> {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline) {
+    const cached = await readCachedCatalog<any>(tableName).catch(() => []);
+    if (cached.length > 0) return { ok: true, data: cached.map(mapRow) };
+    return { ok: false, error: 'Sin conexión y sin datos guardados en este dispositivo.' };
+  }
+
+  try {
+    const rows = await fetchRemote();
+    const list = Array.isArray(rows) ? rows : [];
+    void upsertCatalogRows(tableName, list).catch(() => {
+      // La caché local es best-effort; la respuesta remota sigue siendo válida.
+    });
+    return { ok: true, data: list.map(mapRow) };
+  } catch (err: any) {
+    const cached = await readCachedCatalog<any>(tableName).catch(() => []);
+    if (cached.length > 0) return { ok: true, data: cached.map(mapRow) };
+    return { ok: false, error: err?.message || 'No se pudo consultar el servidor.' };
+  }
+}
+
 function pick(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
@@ -320,16 +347,15 @@ export function productAvailable(product: M2Product): number {
 }
 
 export async function loadProducts(): Promise<Result<M2Product[]>> {
-  try {
-    const rows = await fetchProductsFromSupabase();
-    const list = (rows || [])
-      .filter((row) => String((row as any).status || 'Activo').trim().toLowerCase() !== 'inactivo')
-      .map(mapProduct)
-      .filter((p) => p.sku && p.name);
+  return loadCatalogWithOfflineFallback(
+    'products',
+    async () => (await fetchProductsFromSupabase()) as any[],
+    (row) => mapProduct(row as DbProduct)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    const list = result.data.filter((p) => p.sku && p.name && String(p.status || 'Activo').trim().toLowerCase() !== 'inactivo');
     return { ok: true, data: list };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo cargar el inventario.' };
-  }
+  });
 }
 
 /**
@@ -703,28 +729,44 @@ export async function createCustomer(input: CustomerInput): Promise<Result<M2Cus
   const name = String(input.name || '').trim();
   if (!name) return { ok: false, error: 'Escribe el nombre del cliente.' };
 
+  const payload = {
+    name,
+    doc_type: input.docType || 'Natural (V / E)',
+    doc_number: String(input.docNumber || '').trim() || 'S/N',
+    phone: String(input.phone || '').trim(),
+    email: String(input.email || '').trim(),
+    credit_limit: roundMoney(input.creditLimit),
+    address: String(input.address || '').trim(),
+    status: input.status || 'Activo',
+    orders_count: 0,
+    total_spent_usd: 0
+  };
+
+  const saveOffline = async () => {
+    const row = await createCatalogOffline<any>('customers', payload);
+    return { ok: true as const, data: mapCustomerRow(row) };
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      return await saveOffline();
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'No se pudo guardar el cliente offline.' };
+    }
+  }
+
   try {
     const res = await authenticatedFetch('/api/customers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        doc_type: input.docType || 'Natural (V / E)',
-        doc_number: String(input.docNumber || '').trim() || 'S/N',
-        phone: String(input.phone || '').trim(),
-        email: String(input.email || '').trim(),
-        credit_limit: roundMoney(input.creditLimit),
-        address: String(input.address || '').trim(),
-        status: input.status || 'Activo',
-        orders_count: 0,
-        total_spent_usd: 0
-      })
+      body: JSON.stringify(payload)
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success || !json.data) {
       return { ok: false, error: json?.error || 'No se pudo guardar el cliente.' };
     }
     invalidateClientCache('customers');
+    void upsertCatalogRows('customers', [json.data]).catch(() => {});
     const row = json.data;
     return {
       ok: true,
@@ -737,7 +779,11 @@ export async function createCustomer(input: CustomerInput): Promise<Result<M2Cus
       }
     };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo guardar el cliente.' };
+    try {
+      return await saveOffline();
+    } catch {
+      return { ok: false, error: err?.message || 'No se pudo guardar el cliente.' };
+    }
   }
 }
 
@@ -1654,15 +1700,18 @@ function mapSupplierRow(row: any): M2Supplier {
 }
 
 export async function loadSuppliers(): Promise<Result<M2Supplier[]>> {
-  const result = await readJson('/api/suppliers');
-  if (!result.ok) return { ok: false, error: result.error };
-  const rows = Array.isArray(result.data) ? result.data : [];
-  return {
-    ok: true,
-    data: rows
-      .map(mapSupplierRow)
-      .filter((s) => s.id && s.name)
-  };
+  return loadCatalogWithOfflineFallback(
+    'suppliers',
+    async () => {
+      const result = await readJson('/api/suppliers');
+      if (!result.ok) throw new Error(result.error || 'No se pudo cargar proveedores.');
+      return Array.isArray(result.data) ? result.data : [];
+    },
+    (row) => mapSupplierRow(row)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    return { ok: true, data: result.data.filter((s) => s.id && s.name) };
+  });
 }
 
 export async function createSupplier(input: SupplierInput): Promise<Result<M2Supplier>> {
@@ -1671,30 +1720,44 @@ export async function createSupplier(input: SupplierInput): Promise<Result<M2Sup
   if (!name) return { ok: false, error: 'Escribe la razón social o nombre del proveedor.' };
   if (!docNumber) return { ok: false, error: 'Escribe el RIF o documento del proveedor.' };
 
+  const payload = {
+    name,
+    doc_type: input.docType || 'RIF (J / G / V)',
+    doc_number: docNumber.toUpperCase(),
+    address: String(input.address || '').trim(),
+    status: input.status || 'Activo'
+  };
+
+  const saveOffline = async () => {
+    const row = await createCatalogOffline<any>('suppliers', payload);
+    return { ok: true as const, data: mapSupplierRow(row) };
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try { return await saveOffline(); } catch (err: any) { return { ok: false, error: err?.message || 'No se pudo guardar el proveedor offline.' }; }
+  }
+
   try {
     const res = await authenticatedFetch('/api/suppliers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name,
-        doc_type: input.docType || 'RIF (J / G / V)',
-        doc_number: docNumber.toUpperCase(),
+        ...payload,
         contact_person: String(input.contactPerson || '').trim(),
         phone: String(input.phone || '').trim(),
         email: String(input.email || '').trim().toLowerCase(),
-        address: String(input.address || '').trim(),
         category: String(input.category || '').trim() || 'General',
-        balance_usd: 0,
-        status: input.status || 'Activo'
+        balance_usd: 0
       })
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success || !json.data) {
       return { ok: false, error: json?.error || 'No se pudo guardar el proveedor.' };
     }
+    void upsertCatalogRows('suppliers', [json.data]).catch(() => {});
     return { ok: true, data: mapSupplierRow(json.data) };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo guardar el proveedor.' };
+    try { return await saveOffline(); } catch { return { ok: false, error: err?.message || 'No se pudo guardar el proveedor.' }; }
   }
 }
 
@@ -1902,14 +1965,19 @@ function mapBankAccount(a: any): M2Account {
 }
 
 export async function loadBankAccounts(includeInactive = false): Promise<Result<M2Account[]>> {
-  const result = await readJson('/api/bank-accounts');
-  if (!result.ok) return { ok: false, error: result.error };
-  const rows = Array.isArray(result.data) ? result.data : [];
-  return {
-    ok: true,
-    data: rows
-      // Igual que la web: solo se ocultan las cuentas realmente inactivas.
-      .filter((a: any) => {
+  return loadCatalogWithOfflineFallback(
+    'bank_accounts',
+    async () => {
+      const result = await readJson('/api/bank-accounts');
+      if (!result.ok) throw new Error(result.error || 'No se pudo cargar las cuentas.');
+      return Array.isArray(result.data) ? result.data : [];
+    },
+    (row) => mapBankAccount(row)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    return {
+      ok: true,
+      data: result.data.filter((a) => {
         if (includeInactive) return true;
         const status = String(a.status || '').trim().toLowerCase();
         return (
@@ -1920,8 +1988,8 @@ export async function loadBankAccounts(includeInactive = false): Promise<Result<
             status !== 'papelera')
         );
       })
-      .map(mapBankAccount)
-  };
+    };
+  });
 }
 
 /** Crea una cuenta bancaria desde Móvil 2. */
@@ -2076,15 +2144,14 @@ function mapBranch(row: any): M2Branch {
 }
 
 export async function loadBranches(): Promise<Result<M2Branch[]>> {
-  try {
-    const rows = await fetchBranchesFromSupabase();
-    return {
-      ok: true,
-      data: (rows || []).map(mapBranch).filter((row) => row.id)
-    };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo cargar las sedes.' };
-  }
+  return loadCatalogWithOfflineFallback(
+    'branches',
+    async () => (await fetchBranchesFromSupabase()) as any[],
+    (row) => mapBranch(row)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    return { ok: true, data: result.data.filter((row) => row.id) };
+  });
 }
 
 async function saveBranchRequest(
@@ -2520,10 +2587,18 @@ function mapPaymentMethod(pm: any): M2PaymentMethod {
 
 /** Métodos de pago configurados por el negocio. */
 export async function loadPaymentMethods(): Promise<Result<M2PaymentMethod[]>> {
-  const result = await readJson('/api/payment-methods');
-  if (!result.ok) return { ok: false, error: result.error };
-  const rows = Array.isArray(result.data) ? result.data : [];
-  return { ok: true, data: rows.map(mapPaymentMethod).filter((pm) => pm.id) };
+  return loadCatalogWithOfflineFallback(
+    'payment_methods',
+    async () => {
+      const result = await readJson('/api/payment-methods');
+      if (!result.ok) throw new Error(result.error || 'No se pudo cargar los métodos de pago.');
+      return Array.isArray(result.data) ? result.data : [];
+    },
+    (row) => mapPaymentMethod(row)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    return { ok: true, data: result.data.filter((pm) => pm.id) };
+  });
 }
 
 export async function createPaymentMethod(
@@ -2531,79 +2606,67 @@ export async function createPaymentMethod(
 ): Promise<Result<M2PaymentMethod>> {
   const name = String(input.name || '').trim();
   if (!name) return { ok: false, error: 'Escribe el nombre del método de pago.' };
+  const payload = { name, currency: input.currency, type: input.type, bank_account_id: input.bankAccountId || null };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try { const row = await createCatalogOffline<any>('payment_methods', payload); return { ok: true, data: mapPaymentMethod(row) }; }
+    catch (err: any) { return { ok: false, error: err?.message || 'No se pudo guardar el método de pago offline.' }; }
+  }
   try {
-    const res = await authenticatedFetch('/api/payment-methods', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        currency: input.currency,
-        type: input.type,
-        bank_account_id: input.bankAccountId || null
-      })
-    });
+    const res = await authenticatedFetch('/api/payment-methods', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.success) {
-      return { ok: false, error: json?.error || 'No se pudo guardar el método de pago.' };
-    }
+    if (!res.ok || !json?.success) return { ok: false, error: json?.error || 'No se pudo guardar el método de pago.' };
+    if (json.data) void upsertCatalogRows('payment_methods', [json.data]).catch(() => {});
     return { ok: true, data: mapPaymentMethod(json.data || input) };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo guardar el método de pago.' };
+    try { const row = await createCatalogOffline<any>('payment_methods', payload); return { ok: true, data: mapPaymentMethod(row) }; }
+    catch { return { ok: false, error: err?.message || 'No se pudo guardar el método de pago.' }; }
   }
 }
 
-export async function updatePaymentMethod(
-  id: string,
-  input: M2PaymentMethodInput
-): Promise<Result<M2PaymentMethod>> {
+export async function updatePaymentMethod(id: string, input: M2PaymentMethodInput): Promise<Result<M2PaymentMethod>> {
   const name = String(input.name || '').trim();
   if (!name) return { ok: false, error: 'Escribe el nombre del método de pago.' };
+  const payload = { name, currency: input.currency, type: input.type, bank_account_id: input.bankAccountId || null };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try { const row = await updateCatalogOffline<any>('payment_methods', id, payload); return { ok: true, data: mapPaymentMethod(row) }; }
+    catch (err: any) { return { ok: false, error: err?.message || 'No se pudo actualizar el método de pago offline.' }; }
+  }
   try {
-    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        currency: input.currency,
-        type: input.type,
-        bank_account_id: input.bankAccountId || null
-      })
-    });
+    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.success) {
-      return { ok: false, error: json?.error || 'No se pudo actualizar el método de pago.' };
-    }
-    return { ok: true, data: mapPaymentMethod({ id, ...input, ...(json.data || {}) }) };
+    if (!res.ok || !json?.success) return { ok: false, error: json?.error || 'No se pudo actualizar el método de pago.' };
+    const merged = { id, ...input, ...(json.data || {}) };
+    void upsertCatalogRows('payment_methods', [merged]).catch(() => {});
+    return { ok: true, data: mapPaymentMethod(merged) };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo actualizar el método de pago.' };
+    try { const row = await updateCatalogOffline<any>('payment_methods', id, payload); return { ok: true, data: mapPaymentMethod(row) }; }
+    catch { return { ok: false, error: err?.message || 'No se pudo actualizar el método de pago.' }; }
   }
 }
 
 export async function deletePaymentMethod(id: string): Promise<Result<null>> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try { await deleteCatalogOffline('payment_methods', id); return { ok: true, data: null }; }
+    catch (err: any) { return { ok: false, error: err?.message || 'No se pudo eliminar el método de pago offline.' }; }
+  }
   try {
-    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
+    const res = await authenticatedFetch(`/api/payment-methods/${encodeURIComponent(id)}`, { method: 'DELETE' });
     const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.success) {
-      return { ok: false, error: json?.error || 'No se pudo eliminar el método de pago.' };
-    }
+    if (!res.ok || !json?.success) return { ok: false, error: json?.error || 'No se pudo eliminar el método de pago.' };
     return { ok: true, data: null };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo eliminar el método de pago.' };
+    try { await deleteCatalogOffline('payment_methods', id); return { ok: true, data: null }; }
+    catch { return { ok: false, error: err?.message || 'No se pudo eliminar el método de pago.' }; }
   }
 }
 
 export async function loadCustomers(): Promise<Result<M2Customer[]>> {
-  try {
-    const rows = await fetchCustomersFromSupabase();
-    return {
-      ok: true,
-      data: (rows || [])
-        .map(mapCustomerRow)
-        .filter((c) => c.id && c.name)
-    };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo cargar los clientes.' };
-  }
+  return loadCatalogWithOfflineFallback(
+    'customers',
+    async () => (await fetchCustomersFromSupabase()) as any[],
+    (row) => mapCustomerRow(row)
+  ).then((result) => {
+    if (!result.ok || !result.data) return result;
+    return { ok: true, data: result.data.filter((c) => c.id && c.name) };
+  });
 }

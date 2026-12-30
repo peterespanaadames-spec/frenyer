@@ -83,6 +83,40 @@ function clearLocalIdentity(): void {
   window.dispatchEvent(new CustomEvent('frenyer:active-user-changed', { detail: null }));
 }
 
+function readStoredProfile(): UserProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('frenyer_active_user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserProfile> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const email = typeof parsed.email === 'string' ? parsed.email : '';
+    const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : (email.split('@')[0] || 'Usuario');
+    const role = typeof parsed.role === 'string' && parsed.role.trim() ? parsed.role : 'cliente';
+    const permissions = Array.isArray(parsed.permissions)
+      ? parsed.permissions.filter((value): value is string => typeof value === 'string')
+      : defaultPermissionsForRole(role);
+    return {
+      id: typeof parsed.id === 'string' ? parsed.id : undefined,
+      name,
+      email,
+      role,
+      initials: typeof parsed.initials === 'string' && parsed.initials.trim() ? parsed.initials : getInitials(name),
+      permissions: permissions.length > 0 ? permissions : defaultPermissionsForRole(role),
+      avatarUrl: typeof parsed.avatarUrl === 'string' ? parsed.avatarUrl : undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
+function shouldPreserveOfflineSession(error: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (error instanceof TypeError) return true;
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error || '').toLowerCase();
+  return message.includes('failed to fetch') || message.includes('network') || message.includes('load failed');
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [session, setSession] = useState<AuthSession | null>(null);
@@ -244,12 +278,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined' && localStorage.getItem('frenyer_active_user')) {
       clearLocalIdentity();
     }
+    // Limpieza de datos offline locales (multi-tenant / equipo compartido).
+    void import('../lib/offline')
+      .then((module) => module.deleteAllOfflineDatabases())
+      .catch(() => {
+        // No bloquear el cierre de sesión si IndexedDB no está disponible.
+      });
   }, []);
 
   const bootstrapSessionCallback = useCallback(async () => {
     const epoch = ++authEpochRef.current;
     if (!isMountedRef.current) return;
     void refreshSupabaseStatus();
+
+    const restoreOfflineSession = (): boolean => {
+      const stored = readStoredProfile();
+      if (!stored) return false;
+      const storedOrgId =
+        typeof window !== 'undefined' ? localStorage.getItem('frenyer_org_id') : null;
+      const offlineUser: AuthUser = {
+        id: stored.id || stored.email || 'usuario-offline',
+        email: stored.email,
+        name: stored.name,
+        user_metadata: { full_name: stored.name, role: stored.role }
+      };
+      setUser(offlineUser);
+      setSession({ user: offlineUser, mode: 'local' });
+      setProfile(stored);
+      setActiveOrganizationIdState(storedOrgId);
+      setIsLoading(false);
+      return true;
+    };
+
     try {
       const res = await fetch('/api/auth/session', withSessionInit());
       if (!isMountedRef.current || epoch !== authEpochRef.current) return;
@@ -265,9 +325,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } else if (res.status === 401) {
         setSessionHandle(null);
+      } else if (res.status >= 500 && restoreOfflineSession()) {
+        return;
       }
-    } catch {
-      // Sin sesion: se continua en modo publico.
+    } catch (error) {
+      if (shouldPreserveOfflineSession(error) && restoreOfflineSession()) {
+        return;
+      }
+      // Sin sesion verificable: se continua en modo publico.
     }
 
     if (!isMountedRef.current || epoch !== authEpochRef.current) return;
@@ -283,7 +348,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setActiveOrganizationIdState(null);
     setUserOrganizations([]);
     setIsLoading(false);
-  }, [applySession, clearLocalIdentity, withSessionInit]);
+  }, [applySession, clearLocalIdentity]);
 
   useEffect(() => {
     isMountedRef.current = true;

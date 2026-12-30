@@ -6,8 +6,8 @@ import { getMobileVersion, useIsPhoneViewport } from '../../lib/mobileExperience
 import { authenticatedFetch } from '../../lib/supabase/api';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
+import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
-import { applyAtmInput, formatAtmNumber, parseDecimalInput } from '../../lib/input/atmInput';
 import './mobile2.css';
 
 interface NavItem {
@@ -161,7 +161,8 @@ export function Mobile2Layout() {
             <p className="m2-topbar__value">{formatBs(rate)}</p>
             <span className="m2-topbar__date">{todayLabel}</span>
           </div>
-          <div className="m2-topbar__actions">
+          <div className="m2-topbar__actions" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <SyncStatusBadge compact />
             <button type="button" className="m2-btn m2-btn--yellow" onClick={openRateSheet}>
               Cambiar tasa
             </button>

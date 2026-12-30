@@ -5,6 +5,7 @@ import {
   invalidateClientCache,
   readThroughClientCache
 } from './clientCache';
+import { readCachedCatalog, upsertCatalogRows } from '../offline/catalog';
 import { getActiveExchangeRate } from '../currency';
 import {
   ALL_EXPENSE_CATEGORIES,
@@ -222,15 +223,20 @@ export async function fetchCustomersFromSupabase(): Promise<DbCustomer[]> {
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
+          void upsertCatalogRows('customers', json.data).catch(() => {});
           return { data: json.data as DbCustomer[], cacheable: true };
         }
       }
     } catch {
-      // Fall back to direct client
+      // Fall back to direct client/local cache
     }
 
     // Cero simulación: solo datos reales registrados en Supabase.
-    // Un fallo de red no se cachea.
+    // Un fallo de red no se cachea, pero sí se usa la copia local offline.
+    const cached = await readCachedCatalog<DbCustomer>('customers').catch(() => [] as DbCustomer[]);
+    if (cached.length > 0) {
+      return { data: cached, cacheable: false };
+    }
     return { data: [], cacheable: false };
   });
 }
@@ -247,11 +253,12 @@ export async function createCustomerInSupabase(customer: Omit<DbCustomer, 'id' |
       const json = await res.json();
       if (json.success && json.data) {
         invalidateClientCache('customers');
+        void upsertCatalogRows('customers', [json.data]).catch(() => {});
         return json.data;
       }
     }
   } catch {
-    // Fall back to direct client
+    // Fall back to direct client/local offline
   }
 
   // 2. Direct Supabase client
@@ -272,10 +279,19 @@ export async function createCustomerInSupabase(customer: Omit<DbCustomer, 'id' |
       return null;
     }
     invalidateClientCache('customers');
-    return Array.isArray(data) ? data[0] : (data || payload);
+    const row = Array.isArray(data) ? data[0] : (data || payload);
+    void upsertCatalogRows('customers', [row]).catch(() => {});
+    return row;
   } catch (err) {
     console.error('Network error creating customer in Supabase:', err);
-    return null;
+    try {
+      const { createCatalogOffline } = await import('../offline/catalog');
+      const row = await createCatalogOffline<Record<string, unknown>>('customers', customer as unknown as Record<string, unknown>);
+      invalidateClientCache('customers');
+      return row as unknown as DbCustomer;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -297,6 +313,7 @@ export async function updateCustomerInSupabase(id: string, updates: Partial<DbCu
     const json = await res.json().catch(() => null);
     if (res.ok && json?.success) {
       invalidateClientCache('customers');
+      if (json.data) void upsertCatalogRows('customers', [json.data]).catch(() => {});
       return { ok: true };
     }
     const error = json?.error || json?.message || `No se pudo guardar (HTTP ${res.status}).`;
@@ -304,7 +321,14 @@ export async function updateCustomerInSupabase(id: string, updates: Partial<DbCu
     return { ok: false, error };
   } catch (err) {
     console.error('Network error updating customer:', err);
-    return { ok: false, error: 'No se pudo conectar con el servidor.' };
+    try {
+      const { updateCatalogOffline } = await import('../offline/catalog');
+      await updateCatalogOffline('customers', id, updates as unknown as Record<string, unknown>);
+      invalidateClientCache('customers');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'No se pudo conectar con el servidor.' };
+    }
   }
 }
 
@@ -323,7 +347,14 @@ export async function deleteCustomerFromSupabase(id: string): Promise<CustomerWr
     return { ok: false, error };
   } catch (err) {
     console.error('Network error deleting customer:', err);
-    return { ok: false, error: 'No se pudo conectar con el servidor.' };
+    try {
+      const { deleteCatalogOffline } = await import('../offline/catalog');
+      await deleteCatalogOffline('customers', id);
+      invalidateClientCache('customers');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'No se pudo conectar con el servidor.' };
+    }
   }
 }
 
@@ -405,7 +436,14 @@ export async function fetchSuppliersFromSupabase(organizationId?: string): Promi
   }
 
   // Solo filas que existen en Supabase: nada del almacenamiento del navegador.
-  return Array.from(canonicalMap.values());
+  const merged = Array.from(canonicalMap.values());
+  if (merged.length > 0) {
+    void upsertCatalogRows('suppliers', merged as unknown as Record<string, unknown>[]).catch(() => {});
+    return merged;
+  }
+
+  const cached = await readCachedCatalog<DbSupplier>('suppliers').catch(() => [] as DbSupplier[]);
+  return cached;
 }
 
 export async function createSupplierInSupabase(
@@ -448,6 +486,17 @@ export async function createSupplierInSupabase(
     status: (supplier.status as 'Activo' | 'Inactivo') || 'Activo',
     created_at: new Date().toISOString()
   };
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      const { createCatalogOffline } = await import('../offline/catalog');
+      const row = await createCatalogOffline<Record<string, unknown>>('suppliers', supplierRecord as unknown as Record<string, unknown>);
+      invalidateClientCache('products');
+      return { ...supplierRecord, ...(row as unknown as DbSupplier) };
+    } catch {
+      // continuar con flujo normal
+    }
+  }
 
   // 1. Try server proxy
   try {
@@ -672,14 +721,18 @@ export async function fetchProductsFromSupabase(): Promise<DbProduct[]> {
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
-          return { data: dedupeProductsBySku(json.data), cacheable: true };
+          const products = dedupeProductsBySku(json.data);
+          void upsertCatalogRows('products', products).catch(() => {});
+          return { data: products, cacheable: true };
         }
       }
     } catch {
-      // Fall back to direct client
+      // Fall back to direct client/local cache
     }
 
     if (!isSupabaseConfigured) {
+      const cached = await readCachedCatalog<DbProduct>('products').catch(() => [] as DbProduct[]);
+      if (cached.length > 0) return { data: dedupeProductsBySku(cached), cacheable: false };
       return { data: [], cacheable: false };
     }
 
@@ -695,11 +748,17 @@ export async function fetchProductsFromSupabase(): Promise<DbProduct[]> {
 
       if (error) {
         console.warn('Error querying Supabase products:', error.message);
+        const cached = await readCachedCatalog<DbProduct>('products').catch(() => [] as DbProduct[]);
+        if (cached.length > 0) return { data: dedupeProductsBySku(cached), cacheable: false };
         return { data: [], cacheable: false };
       }
-      return { data: dedupeProductsBySku(data || []), cacheable: true };
+      const products = dedupeProductsBySku(data || []);
+      void upsertCatalogRows('products', products).catch(() => {});
+      return { data: products, cacheable: true };
     } catch (err) {
       console.error('Network error fetching products from Supabase:', err);
+      const cached = await readCachedCatalog<DbProduct>('products').catch(() => [] as DbProduct[]);
+      if (cached.length > 0) return { data: dedupeProductsBySku(cached), cacheable: false };
       return { data: [], cacheable: false };
     }
   });
@@ -1778,11 +1837,12 @@ export async function fetchBankAccountsFromSupabase(): Promise<{ success: boolea
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
+        void upsertCatalogRows('bank_accounts', json.data).catch(() => {});
         return { success: true, data: json.data };
       }
     }
   } catch {
-    // Fall back to direct client
+    // Fall back to direct client/local cache
   }
 
   // 2. Direct Supabase client
@@ -1796,10 +1856,16 @@ export async function fetchBankAccountsFromSupabase(): Promise<{ success: boolea
     const { data, error } = await baQuery;
 
     if (error) {
+      const cached = await readCachedCatalog('bank_accounts').catch(() => [] as any[]);
+      if (cached.length > 0) return { success: true, data: cached };
       return { success: false, data: [], error: error.message };
     }
-    return { success: true, data: data || [] };
+    const rows = data || [];
+    void upsertCatalogRows('bank_accounts', rows).catch(() => {});
+    return { success: true, data: rows };
   } catch (err: any) {
+    const cached = await readCachedCatalog('bank_accounts').catch(() => [] as any[]);
+    if (cached.length > 0) return { success: true, data: cached };
     return { success: false, data: [], error: err?.message };
   }
 }
@@ -2496,11 +2562,12 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
           if (typeof window !== 'undefined') {
             writeOrgCache('frenyer_local_branches', cleanData);
           }
+          void upsertCatalogRows('branches', cleanData as unknown as Record<string, unknown>[]).catch(() => {});
           return { data: cleanData, cacheable: true };
         }
       }
     } catch {
-      // Fall back to direct client
+      // Fall back to direct client/local cache
     }
 
     // 3. Consultar cliente directo Supabase si está configurado
@@ -2515,6 +2582,7 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
           if (typeof window !== 'undefined') {
             writeOrgCache('frenyer_local_branches', cleanData);
           }
+          void upsertCatalogRows('branches', cleanData as unknown as Record<string, unknown>[]).catch(() => {});
           return { data: cleanData, cacheable: true };
         }
       } catch {
@@ -2522,7 +2590,12 @@ export async function fetchBranchesFromSupabase(): Promise<DbBranch[]> {
       }
     }
 
-    // 4. Si la red no responde, retornar únicamente sedes creadas localmente por el usuario (cero mocks predeterminados)
+    // 4. Si la red no responde, usar caché local / Dexie offline.
+    const cached = await readCachedCatalog<DbBranch>('branches').catch(() => [] as DbBranch[]);
+    if (cached.length > 0) {
+      const cleanData = filterOutLegacyMockBranches(cached);
+      return { data: cleanData, cacheable: false };
+    }
     if (typeof window !== 'undefined') {
       return {
         data: filterOutLegacyMockBranches(readOrgCache('frenyer_local_branches') as DbBranch[]),
@@ -2550,6 +2623,17 @@ export async function createBranchInSupabase(branch: Partial<DbBranch>): Promise
     updated_at: new Date().toISOString()
   };
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      const { createCatalogOffline } = await import('../offline/catalog');
+      const row = await createCatalogOffline<Record<string, unknown>>('branches', payload);
+      invalidateClientCache('branches');
+      return { success: true, data: { ...payload, ...(row as unknown as DbBranch) } as DbBranch };
+    } catch {
+      // continue
+    }
+  }
+
   // 1. Intentar creación vía API backend (proxy a Supabase)
   try {
     const res = await authenticatedFetch('/api/branches', {
@@ -2562,6 +2646,7 @@ export async function createBranchInSupabase(branch: Partial<DbBranch>): Promise
       if (json.success && json.data) {
         syncBranchToLocalStorage(json.data);
         invalidateClientCache('branches');
+        void upsertCatalogRows('branches', [json.data]).catch(() => {});
         return { success: true, data: json.data };
       }
     }
@@ -2589,13 +2674,32 @@ export async function createBranchInSupabase(branch: Partial<DbBranch>): Promise
     }
   }
 
-  // Persistir registro para disponibilidad inmediata
-  syncBranchToLocalStorage(payload);
-  invalidateClientCache('branches');
-  return { success: true, data: payload };
+  // Persistir registro para disponibilidad inmediata / offline
+  try {
+    const { createCatalogOffline } = await import('../offline/catalog');
+    const row = await createCatalogOffline<Record<string, unknown>>('branches', payload);
+    syncBranchToLocalStorage({ ...payload, ...(row as unknown as DbBranch) } as DbBranch);
+    invalidateClientCache('branches');
+    return { success: true, data: { ...payload, ...(row as unknown as DbBranch) } as DbBranch };
+  } catch {
+    syncBranchToLocalStorage(payload);
+    invalidateClientCache('branches');
+    return { success: true, data: payload };
+  }
 }
 
 export async function updateBranchInSupabase(id: string, updates: Partial<DbBranch>): Promise<{ success: boolean; error?: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      const { updateCatalogOffline } = await import('../offline/catalog');
+      await updateCatalogOffline('branches', id, updates as unknown as Record<string, unknown>);
+      updateBranchInLocalStorage(id, updates);
+      invalidateClientCache('branches');
+      return { success: true };
+    } catch {
+      // continue
+    }
+  }
   try {
     const res = await authenticatedFetch(`/api/branches/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -2607,6 +2711,7 @@ export async function updateBranchInSupabase(id: string, updates: Partial<DbBran
       if (json.success) {
         updateBranchInLocalStorage(id, updates);
         invalidateClientCache('branches');
+        if (json.data) void upsertCatalogRows('branches', [json.data]).catch(() => {});
         return { success: true };
       }
     }
@@ -2630,12 +2735,31 @@ export async function updateBranchInSupabase(id: string, updates: Partial<DbBran
     }
   }
 
-  updateBranchInLocalStorage(id, updates);
-  invalidateClientCache('branches');
-  return { success: true };
+  try {
+    const { updateCatalogOffline } = await import('../offline/catalog');
+    await updateCatalogOffline('branches', id, updates as unknown as Record<string, unknown>);
+    updateBranchInLocalStorage(id, updates);
+    invalidateClientCache('branches');
+    return { success: true };
+  } catch {
+    updateBranchInLocalStorage(id, updates);
+    invalidateClientCache('branches');
+    return { success: true };
+  }
 }
 
 export async function deleteBranchFromSupabase(id: string): Promise<{ success: boolean; error?: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      const { deleteCatalogOffline } = await import('../offline/catalog');
+      await deleteCatalogOffline('branches', id);
+      deleteBranchFromLocalStorage(id);
+      invalidateClientCache('branches');
+      return { success: true };
+    } catch {
+      // continue
+    }
+  }
   try {
     const res = await authenticatedFetch(`/api/branches/${encodeURIComponent(id)}`, {
       method: 'DELETE'
@@ -2668,9 +2792,17 @@ export async function deleteBranchFromSupabase(id: string): Promise<{ success: b
     }
   }
 
-  deleteBranchFromLocalStorage(id);
-  invalidateClientCache('branches');
-  return { success: true };
+  try {
+    const { deleteCatalogOffline } = await import('../offline/catalog');
+    await deleteCatalogOffline('branches', id);
+    deleteBranchFromLocalStorage(id);
+    invalidateClientCache('branches');
+    return { success: true };
+  } catch {
+    deleteBranchFromLocalStorage(id);
+    invalidateClientCache('branches');
+    return { success: true };
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -25,6 +25,22 @@ import {
   selectOrgAppliedRate,
   type ManualRateOverride
 } from './rates.js';
+import {
+  MAX_SYNC_PUSH_BATCH,
+  buildSyncPullEndpoint,
+  decodeSyncCursor,
+  encodeSyncCursor,
+  extractSyncPushOperations,
+  isMissingSyncSchemaError,
+  isSyncPullTable,
+  isUuid,
+  parseSyncPullLimit,
+  validateSyncCommandOperation,
+  validateSyncPushOperation,
+  type SyncCommandOperation,
+  type SyncCursor,
+  type SyncPushOperation
+} from './sync.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -645,7 +661,8 @@ const authRequiredPrefixes = [
   '/api/inventory',
   '/api/parked-invoices',
   '/api/print-settings',
-  '/api/product-images'
+  '/api/product-images',
+  '/api/sync'
 ];
 
 /**
@@ -14784,6 +14801,624 @@ ${sheets.join('\n')}
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'No se pudo generar el respaldo.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// SINCRONIZACIÓN OFFLINE (IndexedDB/Dexie <-> Supabase vía backend)
+// ---------------------------------------------------------------------------
+const SYNC_MIGRATION_REQUIRED_MESSAGE =
+  'La base de datos aún no está preparada para la sincronización offline. Aplica la migración 0053_offline_sync_preparation.sql.';
+
+type SyncPushApplyOutcome =
+  | { ok: true; record: any }
+  | { ok: false; status: number; code: string; error: string };
+
+function mapSyncDbFailure(result: { status?: number; error?: string }): SyncPushApplyOutcome {
+  const message = result.error || `HTTP ${result.status || 500}`;
+  if (isMissingSyncSchemaError(message)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'SYNC_MIGRATION_REQUIRED',
+      error: SYNC_MIGRATION_REQUIRED_MESSAGE
+    };
+  }
+  const status = result.status && result.status >= 400 ? result.status : 502;
+  return {
+    ok: false,
+    status,
+    code: 'SYNC_OPERATION_FAILED',
+    error: message
+  };
+}
+
+async function resolveTransactionRateForCapturedAt(
+  orgId: string,
+  capturedAt: string
+): Promise<{ rate: number; source: 'MANUAL' | 'CERTIFICADA' }> {
+  const capturedMs = Date.parse(capturedAt);
+  if (!Number.isFinite(capturedMs)) {
+    return resolveTransactionRate(null, orgId);
+  }
+  const capturedIso = new Date(capturedMs).toISOString();
+  const dayKey = caracasDateKey(capturedIso);
+  try {
+    const result = await supabaseServiceRestRequest(
+      `exchange_rates?organization_id=eq.${encodeURIComponent(orgId)}&select=rate,is_future_rate,source,observed_at,created_at&created_at=lte.${encodeURIComponent(capturedIso)}&order=created_at.desc,observed_at.desc&limit=20`
+    );
+    const rows = Array.isArray(result.data) ? result.data : [];
+    const manual = rows.find((row: any) => {
+      if (String(row?.source || '').toUpperCase() !== 'MANUAL') return false;
+      return caracasDateKey(row?.created_at || row?.observed_at || '') === dayKey && isUsableRate(row?.rate);
+    });
+    if (manual) return { rate: roundRate(manual.rate), source: 'MANUAL' };
+    const bcv = rows.find((row: any) => {
+      const source = String(row?.source || '').toUpperCase();
+      return source !== 'MANUAL' && isUsableRate(row?.rate);
+    });
+    if (bcv) return { rate: roundRate(bcv.rate), source: 'CERTIFICADA' };
+  } catch {
+    // fallback a tasa vigente
+  }
+  await ensureRatesReadyForOrg(orgId);
+  return resolveTransactionRate(null, orgId);
+}
+
+async function executeOfflineSaleCreateCommand(
+  res: AuthenticatedResponse,
+  organizationId: string,
+  operation: SyncCommandOperation
+): Promise<SyncPushApplyOutcome> {
+  const payload = operation.payload || {};
+  const saleInput = (payload.sale && typeof payload.sale === 'object' ? payload.sale : payload) as Record<string, any>;
+  const itemInputs = Array.isArray((payload as any).items) ? (payload as any).items as any[] : [];
+  const paymentInputs = Array.isArray((payload as any).payments) ? (payload as any).payments as any[] : [];
+  const capturedAt = typeof (payload as any).captured_at === 'string' ? (payload as any).captured_at : new Date().toISOString();
+  const paymentType = String(saleInput.payment_type || 'CONTADO').toUpperCase();
+  const docType = String(saleInput.doc_type || 'FACTURA').toUpperCase() === 'NOTA' ? 'NOTA' : 'FACTURA';
+
+  if (itemInputs.length === 0) {
+    return { ok: false, status: 400, code: 'SYNC_SALE_ITEMS_REQUIRED', error: 'La venta offline debe tener al menos un producto.' };
+  }
+  if (paymentType !== 'CONTADO') {
+    return { ok: false, status: 422, code: 'SYNC_SALE_ONLY_CONTADO', error: 'Por ahora solo se sincronizan ventas de contado.' };
+  }
+  if (paymentInputs.length === 0) {
+    return { ok: false, status: 400, code: 'SYNC_SALE_PAYMENT_REQUIRED', error: 'La venta offline de contado requiere un pago.' };
+  }
+
+  const exchange = await resolveTransactionRateForCapturedAt(organizationId, capturedAt);
+  const exchangeRate = exchange.rate;
+
+  const normalizedItems = itemInputs.map((item: any) => {
+    const quantity = roundMoney(item?.quantity);
+    const unitPrice = roundMoney(item?.unit_price_usd ?? item?.unitPriceUsd);
+    const totalUsd = roundMoney(quantity * unitPrice);
+    return {
+      sku: String(item?.sku || '').trim(),
+      name: String(item?.name || item?.sku || 'Producto').trim(),
+      quantity,
+      unit_price_usd: unitPrice,
+      total_usd: totalUsd,
+      total_ves: roundMoney(totalUsd * exchangeRate),
+      quantity_base: Number.isFinite(Number(item?.quantity_base)) ? Number(item.quantity_base) : undefined
+    };
+  }).filter((item) => item.sku && item.quantity > 0 && item.unit_price_usd >= 0);
+
+  if (normalizedItems.length === 0) {
+    return { ok: false, status: 400, code: 'SYNC_SALE_ITEMS_INVALID', error: 'Los productos de la venta offline no son válidos.' };
+  }
+
+  const subtotalUsd = roundMoney(normalizedItems.reduce((sum, item) => sum + item.total_usd, 0));
+  const discountPercent = Math.min(100, Math.max(0, roundMoney(saleInput.discount_percent ?? 0)));
+  const discountUsd = roundMoney(subtotalUsd * (discountPercent / 100));
+  const totalUsd = roundMoney(subtotalUsd - discountUsd);
+  const totalVes = roundMoney(totalUsd * exchangeRate);
+  if (!(totalUsd > 0)) {
+    return { ok: false, status: 400, code: 'SYNC_SALE_TOTAL_INVALID', error: 'El total de la venta debe ser mayor que cero.' };
+  }
+
+  // Validar stock actual
+  for (const item of normalizedItems) {
+    const prodRes = await authenticatedSupabaseRestRequest(res, `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&sku=eq.${encodeURIComponent(item.sku)}&limit=1`);
+    if (prodRes.error) return mapSyncDbFailure(prodRes);
+    const product = Array.isArray(prodRes.data) ? prodRes.data[0] : null;
+    if (!product) {
+      return { ok: false, status: 409, code: 'SYNC_SALE_PRODUCT_NOT_FOUND', error: `Producto no encontrado: ${item.sku}.` };
+    }
+    const available = Number(product.stock) || 0;
+    if (available < item.quantity) {
+      return { ok: false, status: 409, code: 'SYNC_SALE_STOCK_INSUFFICIENT', error: `Stock insuficiente para ${item.sku}. Disponible: ${available}.` };
+    }
+    (item as any)._product = product;
+  }
+
+  const doc = await getNextSalesDocNumber(res, organizationId, docType);
+  if (!doc.ok || !doc.value) return { ok: false, status: 500, code: 'SYNC_SALE_DOC_NUMBER_FAILED', error: doc.error || 'No se pudo asignar correlativo.' };
+  const control = docType === 'FACTURA' ? await getNextSaleControlNumber(res, organizationId) : { ok: true, value: null as string | null, error: undefined };
+  if (!control.ok) return { ok: false, status: 500, code: 'SYNC_SALE_CONTROL_NUMBER_FAILED', error: control.error || 'No se pudo asignar control.' };
+
+  const saleId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const saleRow: Record<string, any> = {
+    id: saleId,
+    organization_id: organizationId,
+    customer_id: isValidUuid(saleInput.customer_id) ? saleInput.customer_id : null,
+    doc_type: docType,
+    doc_number: doc.value,
+    status: 'COMPLETADA',
+    payment_type: 'CONTADO',
+    exchange_rate: exchangeRate,
+    subtotal_usd: subtotalUsd,
+    discount_percent: discountPercent,
+    discount_usd: discountUsd,
+    surcharge_usd: 0,
+    tax_usd: 0,
+    igtf_usd: 0,
+    total_usd: totalUsd,
+    total_ves: totalVes,
+    notes: String(saleInput.notes || `Venta offline sincronizada (${operation.localReference || operation.idempotencyKey})`).slice(0, 500),
+    created_at: capturedAt
+  };
+  if (control.value) saleRow.control_number = control.value;
+
+  const saleIns = await supabaseRestRequest('sales', { method: 'POST', headers: { Prefer: 'return=representation' }, body: [saleRow] });
+  if (saleIns.error || saleIns.status >= 400) return mapSyncDbFailure(saleIns);
+  const createdSale = Array.isArray(saleIns.data) ? saleIns.data[0] : saleIns.data;
+
+  const itemsPayload = normalizedItems.map((item: any) => ({
+    sale_id: saleId,
+    organization_id: organizationId,
+    sku: item.sku,
+    name: item.name,
+    quantity: item.quantity,
+    unit_price_usd: item.unit_price_usd,
+    total_usd: item.total_usd,
+    total_ves: item.total_ves
+  }));
+  const itemsIns = await supabaseRestRequest('sale_items', { method: 'POST', body: itemsPayload });
+  if (itemsIns.error || itemsIns.status >= 400) return mapSyncDbFailure(itemsIns);
+
+  for (const item of normalizedItems as any[]) {
+    const product = item._product;
+    const prevStock = Number(product.stock) || 0;
+    const nextStock = Math.max(0, prevStock - item.quantity);
+    const stockUpd = await supabaseRestRequest(`products?id=eq.${encodeURIComponent(product.id)}`, {
+      method: 'PATCH',
+      body: { stock: nextStock, updated_at: nowIso }
+    });
+    if (stockUpd.error || stockUpd.status >= 400) return mapSyncDbFailure(stockUpd);
+
+    await supabaseRestRequest('inventory_movements', {
+      method: 'POST',
+      body: [{
+        organization_id: organizationId,
+        branch_id: isValidUuid(product.branch_id) ? product.branch_id : null,
+        product_id: product.id || null,
+        sku: item.sku,
+        product_name: item.name || product.name,
+        movement_type: 'VENTA',
+        doc_type: docType,
+        doc_number: doc.value,
+        entity_type: 'CLIENTE',
+        entity_name: 'Cliente Mostrador',
+        quantity: -Math.abs(item.quantity),
+        unit_cost_usd: roundMoney(product.cost_usd),
+        unit_price_usd: roundMoney(item.unit_price_usd),
+        exchange_rate: exchangeRate,
+        total_usd: item.total_usd,
+        total_ves: item.total_ves,
+        previous_stock: prevStock,
+        new_stock: nextStock,
+        reason: `Venta offline sincronizada (${operation.localReference || 'Móvil 2'})`,
+        created_at: capturedAt
+      }]
+    });
+  }
+
+  const normalizedPayments = paymentInputs.map((payment: any) => ({
+    method: String(payment?.method || 'Efectivo').slice(0, 120),
+    amount_usd: roundMoney(payment?.amount_usd ?? payment?.amountUsd),
+    amount_ves: roundMoney((Number(payment?.amount_usd ?? payment?.amountUsd) || 0) * exchangeRate),
+    exchange_rate: exchangeRate,
+    bank_account_id: isValidUuid(payment?.bank_account_id || payment?.bankAccountId) ? (payment?.bank_account_id || payment?.bankAccountId) : null,
+    currency: String(payment?.currency || 'USD').toUpperCase() === 'VES' ? 'VES' : 'USD'
+  })).filter((payment) => payment.amount_usd > 0);
+
+  const paidUsd = roundMoney(normalizedPayments.reduce((sum, payment) => sum + payment.amount_usd, 0));
+  if (Math.abs(paidUsd - totalUsd) > 0.05) {
+    return { ok: false, status: 400, code: 'SYNC_SALE_PAYMENT_MISMATCH', error: 'El pago de la venta offline no coincide con el total.' };
+  }
+
+  for (const payment of normalizedPayments) {
+    const payIns = await supabaseRestRequest('payments', {
+      method: 'POST',
+      body: [{
+        sale_id: saleId,
+        bank_account_id: payment.bank_account_id,
+        method: payment.method,
+        amount_usd: payment.amount_usd,
+        amount_ves: payment.amount_ves,
+        exchange_rate: payment.exchange_rate,
+        reference_number: doc.value
+      }]
+    });
+    if (payIns.error || payIns.status >= 400) return mapSyncDbFailure(payIns);
+
+    if (payment.bank_account_id) {
+      const depositAmount = payment.currency === 'VES' ? payment.amount_ves : payment.amount_usd;
+      await callAtomicBankRpc(
+        res,
+        'rpc/record_bank_movement_v2',
+        {
+          p_bank_account_id: payment.bank_account_id,
+          p_type: 'ENTRADA',
+          p_amount: depositAmount,
+          p_rate: exchangeRate,
+          p_concept: `Venta offline ${docType} ${doc.value}`,
+          p_reference: doc.value,
+          p_commission: 0,
+          p_commission_type: 'Fija'
+        },
+        'rpc/record_bank_movement',
+        {
+          p_bank_account_id: payment.bank_account_id,
+          p_type: 'ENTRADA',
+          p_amount: depositAmount,
+          p_rate: exchangeRate,
+          p_concept: `Venta offline ${docType} ${doc.value}`,
+          p_reference: doc.value,
+          p_commission: 0,
+          p_commission_type: 'Fija'
+        }
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    record: {
+      sale_id: saleId,
+      doc_number: doc.value,
+      control_number: control.value,
+      total_usd: totalUsd,
+      total_ves: totalVes,
+      exchange_rate: exchangeRate,
+      captured_at: capturedAt,
+      local_reference: operation.localReference || null
+    }
+  };
+}
+
+async function applySyncPushOperation(
+  res: AuthenticatedResponse,
+  organizationId: string,
+  operation: SyncPushOperation
+): Promise<SyncPushApplyOutcome> {
+  if (operation.operation === 'INSERT') {
+    // Verifica el id con service_role para no pisar una fila de otro inquilino
+    // ni duplicar un INSERT cuyo recibo no llegó a guardarse.
+    const existing = await supabaseRestRequest(
+      `${operation.tableName}?select=*&id=eq.${encodeURIComponent(operation.recordId)}&limit=1`
+    );
+    if (existing.error) return mapSyncDbFailure(existing);
+    const existingRow = Array.isArray(existing.data) ? existing.data[0] : null;
+    if (existingRow) {
+      if (String(existingRow.organization_id || '') !== organizationId) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'SYNC_ORGANIZATION_MISMATCH',
+          error: 'No se puede sincronizar un registro de otra organización.'
+        };
+      }
+      return { ok: true, record: existingRow };
+    }
+
+    const inserted = await authenticatedSupabaseRestRequest(res, operation.tableName, {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: operation.payload
+    });
+    if (inserted.error || inserted.status >= 400) return mapSyncDbFailure(inserted);
+    const row = Array.isArray(inserted.data) ? inserted.data[0] : inserted.data;
+    return { ok: true, record: row ?? null };
+  }
+
+  const endpoint = `${operation.tableName}?id=eq.${encodeURIComponent(operation.recordId)}`;
+  const patched = await authenticatedSupabaseRestRequest(res, endpoint, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: operation.payload
+  });
+  if (patched.error || patched.status >= 400) return mapSyncDbFailure(patched);
+  const row = Array.isArray(patched.data) ? patched.data[0] : patched.data;
+  if (!row) {
+    return {
+      ok: false,
+      status: 404,
+      code: 'SYNC_RECORD_NOT_FOUND',
+      error: 'El registro ya no existe en tu organización.'
+    };
+  }
+  return { ok: true, record: row };
+}
+
+app.get('/api/sync/pull', async (req, res: AuthenticatedResponse) => {
+  try {
+    const context = res.locals.supabaseContext;
+    const organizationId = context?.organizationId;
+    if (!organizationId) {
+      return res.status(401).json({
+        success: false,
+        code: 'SYNC_ORGANIZATION_REQUIRED',
+        error: 'La sesión no tiene una organización activa.'
+      });
+    }
+
+    const tableRaw = typeof req.query.table === 'string' ? req.query.table.trim() : '';
+    if (!isSyncPullTable(tableRaw)) {
+      return res.status(400).json({
+        success: false,
+        code: 'SYNC_TABLE_NOT_ALLOWED',
+        error: 'La tabla no pertenece al catálogo sincronizable.'
+      });
+    }
+
+    const rawCursor = req.query.cursor;
+    const cursorRaw = typeof rawCursor === 'string' ? rawCursor.trim() : '';
+    let cursor: SyncCursor | null = null;
+    if (rawCursor !== undefined && rawCursor !== '' && typeof rawCursor !== 'string') {
+      return res.status(400).json({
+        success: false,
+        code: 'SYNC_INVALID_CURSOR',
+        error: 'El cursor de sincronización no es válido.'
+      });
+    }
+    if (cursorRaw) {
+      if (cursorRaw.length > 512) {
+        return res.status(400).json({
+          success: false,
+          code: 'SYNC_INVALID_CURSOR',
+          error: 'El cursor de sincronización no es válido.'
+        });
+      }
+      cursor = decodeSyncCursor(cursorRaw);
+      if (!cursor) {
+        return res.status(400).json({
+          success: false,
+          code: 'SYNC_INVALID_CURSOR',
+          error: 'El cursor de sincronización no es válido.'
+        });
+      }
+    }
+
+    const limit = parseSyncPullLimit(req.query.limit);
+    const endpoint = buildSyncPullEndpoint({
+      table: tableRaw,
+      organizationId,
+      cursor,
+      limit
+    });
+    const result = await authenticatedSupabaseRestRequest(res, endpoint);
+    if (result.error || result.status >= 400) {
+      const mapped = mapSyncDbFailure(result);
+      const body = mapped.ok
+        ? { success: false, code: 'SYNC_PULL_FAILED', error: 'No se pudo leer el catálogo.' }
+        : { success: false, code: mapped.code, error: mapped.error };
+      return res.status(mapped.ok ? 502 : mapped.status).json(body);
+    }
+    if (!Array.isArray(result.data)) {
+      return res.status(502).json({
+        success: false,
+        code: 'SYNC_PULL_FAILED',
+        error: 'La respuesta del servidor de datos no es válida.'
+      });
+    }
+
+    const rows = result.data as Array<Record<string, any>>;
+    if (rows.some((row) => !row || row.organization_id !== organizationId)) {
+      return res.status(502).json({
+        success: false,
+        code: 'SYNC_TENANT_MISMATCH',
+        error: 'La respuesta del servidor de datos no corresponde a la organización activa.'
+      });
+    }
+
+    let nextCursor: string | null = cursorRaw || null;
+    const last = rows.length > 0 ? rows[rows.length - 1] : null;
+    if (last) {
+      const updatedAt = typeof last.updated_at === 'string' ? last.updated_at.trim() : '';
+      const lastId = typeof last.id === 'string' ? last.id.trim() : '';
+      if (!updatedAt || !Number.isFinite(Date.parse(updatedAt)) || !isUuid(lastId)) {
+        return res.status(409).json({
+          success: false,
+          code: 'SYNC_MIGRATION_REQUIRED',
+          error: SYNC_MIGRATION_REQUIRED_MESSAGE
+        });
+      }
+      nextCursor = encodeSyncCursor({ updatedAt, id: lastId });
+    }
+
+    return res.json({
+      success: true,
+      table: tableRaw,
+      rows,
+      nextCursor,
+      hasMore: rows.length === limit,
+      serverTime: new Date().toISOString()
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      code: 'SYNC_PULL_FAILED',
+      error: err?.message || 'No se pudo leer el catálogo para sincronizar.'
+    });
+  }
+});
+
+app.post('/api/sync/push', async (req, res: AuthenticatedResponse) => {
+  try {
+    const context = res.locals.supabaseContext;
+    const organizationId = context?.organizationId;
+    if (!organizationId) {
+      return res.status(401).json({
+        success: false,
+        code: 'SYNC_ORGANIZATION_REQUIRED',
+        error: 'La sesión no tiene una organización activa.'
+      });
+    }
+
+    const rawOperations = extractSyncPushOperations(req.body);
+    if (!rawOperations) {
+      return res.status(400).json({
+        success: false,
+        code: 'SYNC_INVALID_BATCH',
+        error: 'El lote de sincronización no es válido.'
+      });
+    }
+    if (rawOperations.length > MAX_SYNC_PUSH_BATCH) {
+      return res.status(413).json({
+        success: false,
+        code: 'SYNC_BATCH_TOO_LARGE',
+        error: `El lote no puede superar ${MAX_SYNC_PUSH_BATCH} operaciones.`
+      });
+    }
+    if (rawOperations.length === 0) {
+      return res.json({ success: true, results: [] });
+    }
+
+    const results: Array<Record<string, any>> = [];
+
+    for (let index = 0; index < rawOperations.length; index += 1) {
+      const raw = rawOperations[index];
+      const eventId =
+        raw && typeof raw === 'object' && typeof (raw as any).id === 'string'
+          ? (raw as any).id.trim()
+          : null;
+
+      const isCommand = Boolean(raw && typeof raw === 'object' && typeof (raw as any).command_type === 'string');
+      if (isCommand) {
+        const commandValidation = validateSyncCommandOperation(raw, organizationId);
+        if (!commandValidation.ok) {
+          results.push({ index, id: eventId, ok: false, status: commandValidation.status, code: commandValidation.code, error: commandValidation.error });
+          continue;
+        }
+        const command = commandValidation.value;
+        const receiptResult = await supabaseRestRequest(
+          `sync_command_receipts?select=idempotency_key,result&organization_id=eq.${encodeURIComponent(organizationId)}&idempotency_key=eq.${encodeURIComponent(command.idempotencyKey)}&limit=1`
+        );
+        if (receiptResult.error) {
+          results.push({
+            index,
+            id: command.id,
+            ok: false,
+            status: isMissingSyncSchemaError(receiptResult.error) ? 409 : 503,
+            code: isMissingSyncSchemaError(receiptResult.error) ? 'SYNC_MIGRATION_REQUIRED' : 'SYNC_RECEIPT_FAILED',
+            error: isMissingSyncSchemaError(receiptResult.error) ? SYNC_MIGRATION_REQUIRED_MESSAGE : 'No se pudo verificar la idempotencia del comando.'
+          });
+          continue;
+        }
+        const existingReceipt = Array.isArray(receiptResult.data) ? receiptResult.data[0] : null;
+        if (existingReceipt) {
+          const stored = existingReceipt.result && typeof existingReceipt.result === 'object' ? existingReceipt.result : {};
+          results.push({ index, id: command.id, ok: true, duplicate: true, record: (stored as { record?: unknown }).record ?? null });
+          continue;
+        }
+
+        const outcome = command.commandType === 'sale.create'
+          ? await executeOfflineSaleCreateCommand(res, organizationId, command)
+          : { ok: false as const, status: 400, code: 'SYNC_COMMAND_NOT_ALLOWED', error: 'Comando no soportado.' };
+        if (!outcome.ok) {
+          results.push({ index, id: command.id, ok: false, status: outcome.status, code: outcome.code, error: outcome.error });
+          continue;
+        }
+        const receiptSave = await supabaseRestRequest('sync_command_receipts', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: {
+            organization_id: organizationId,
+            idempotency_key: command.idempotencyKey,
+            command_type: command.commandType,
+            local_reference: command.localReference || null,
+            result: { record: outcome.record ?? null }
+          }
+        });
+        if (receiptSave.error && receiptSave.status !== 409) {
+          console.warn('Aviso guardando recibo de comando:', receiptSave.status, receiptSave.error);
+        }
+        results.push({ index, id: command.id, ok: true, duplicate: false, record: outcome.record ?? null });
+        continue;
+      }
+
+      const validation = validateSyncPushOperation(raw, organizationId);
+      if (!validation.ok) {
+        results.push({
+          index,
+          id: eventId,
+          ok: false,
+          status: validation.status,
+          code: validation.code,
+          error: validation.error
+        });
+        continue;
+      }
+
+      const operation = validation.value;
+      const receiptQuery =
+        `sync_push_receipts?select=idempotency_key,result` +
+        `&organization_id=eq.${encodeURIComponent(organizationId)}` +
+        `&idempotency_key=eq.${encodeURIComponent(operation.idempotencyKey)}&limit=1`;
+      const receiptResult = await supabaseRestRequest(receiptQuery);
+      if (receiptResult.error) {
+        if (isMissingSyncSchemaError(receiptResult.error)) {
+          results.push({ index, id: operation.id, ok: false, status: 409, code: 'SYNC_MIGRATION_REQUIRED', error: SYNC_MIGRATION_REQUIRED_MESSAGE });
+        } else {
+          results.push({ index, id: operation.id, ok: false, status: 503, code: 'SYNC_RECEIPT_FAILED', error: 'No se pudo verificar la idempotencia de la operación.' });
+        }
+        continue;
+      }
+
+      const existingReceipt = Array.isArray(receiptResult.data) ? receiptResult.data[0] : null;
+      if (existingReceipt) {
+        const stored = existingReceipt.result && typeof existingReceipt.result === 'object' ? existingReceipt.result : {};
+        results.push({ index, id: operation.id, ok: true, duplicate: true, record: (stored as { record?: unknown }).record ?? null });
+        continue;
+      }
+
+      const outcome = await applySyncPushOperation(res, organizationId, operation);
+      if (!outcome.ok) {
+        results.push({ index, id: operation.id, ok: false, status: outcome.status, code: outcome.code, error: outcome.error });
+        continue;
+      }
+
+      const receiptSave = await supabaseRestRequest('sync_push_receipts', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: {
+          organization_id: organizationId,
+          idempotency_key: operation.idempotencyKey,
+          operation_id: operation.id,
+          table_name: operation.tableName,
+          record_id: operation.recordId,
+          result: { record: outcome.record ?? null }
+        }
+      });
+      if (receiptSave.error && receiptSave.status !== 409) {
+        console.warn('Aviso guardando recibo de sincronización:', receiptSave.status, receiptSave.error);
+      }
+
+      results.push({ index, id: operation.id, ok: true, duplicate: false, record: outcome.record ?? null });
+    }
+
+    return res.json({ success: true, results });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      code: 'SYNC_PUSH_FAILED',
+      error: err?.message || 'No se pudo enviar la cola de sincronización.'
+    });
   }
 });
 

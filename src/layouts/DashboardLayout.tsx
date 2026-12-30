@@ -7,6 +7,7 @@ import { MobileBottomNav } from '../components/mobile/MobileBottomNav';
 import { MobileMoreSheet } from '../components/mobile/MobileMoreSheet';
 import { ManualBcvRateModal } from '../components/modals/ManualBcvRateModal';
 import { OrganizationSelector } from '../components/ui/OrganizationSelector';
+import { SyncStatusBadge } from '../components/ui/SyncStatusBadge';
 import { getActiveExchangeRate, setActiveExchangeRate, isFutureExchangeRate } from '../lib/currency';
 import { getBusinessProfile, BusinessProfile, refreshBusinessProfileFromServer, getStoreSlug } from '../lib/businessProfile';
 import { useAuth } from '../context/AuthContext';
@@ -347,6 +348,8 @@ export function DashboardLayout() {
               <Store size={14} color="#111827" strokeWidth={2.4} />{' '}
               <span className="topbar-store-label">Tienda Online</span>
             </button>
+
+            <SyncStatusBadge />
 
             {/* Selector de organización activa (solo usuarios con acceso a varias organizaciones) */}
             <OrganizationSelector />
