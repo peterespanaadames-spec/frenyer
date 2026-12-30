@@ -1109,81 +1109,87 @@ export function Mobile2Sell() {
 
     setIsSubmitting(true);
 
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (offline) {
-      if (needsCredit || advancePayments.length > 0) {
+    const offlineEligible = !needsCredit && advancePayments.length === 0;
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    const enqueueLocalSale = async () => {
+      const localRef = `OFFLINE-${Date.now().toString().slice(-8)}`;
+      const commandPayload = {
+        command_type: 'sale.create',
+        captured_at: new Date().toISOString(),
+        local_reference: localRef,
+        sale: {
+          doc_type: docType,
+          doc_number: docNumber.trim() || localRef,
+          payment_type: 'CONTADO',
+          customer_id: customer?.id || null,
+          discount_percent: discountPercent,
+          notes: 'Venta offline (Móvil 2)'
+        },
+        items: cart.map((line) => ({
+          sku: line.sku,
+          name: line.name,
+          quantity: line.quantity,
+          quantity_base: line.quantityBase,
+          unit_price_usd: line.unitPriceUsd
+        })),
+        payments: normalPayments.map((payment) => ({
+          method: payment.method,
+          amount_usd: payment.amountUsd,
+          currency: payment.currency,
+          bank_account_id: payment.bankAccountId || null
+        }))
+      };
+      const queued = await enqueueOfflineCommand('sale.create', commandPayload, localRef);
+
+      // Descontar stock local para evitar doble venta offline.
+      setProducts((prev) =>
+        prev.map((product) => {
+          const sold = cart.find((line) => line.sku === product.sku);
+          if (!sold) return product;
+          const nextBase = Math.max(0, (product.stockBase || 0) - Math.round(sold.quantityBase || 0));
+          return { ...product, stockBase: nextBase, stock: product.allowDecimal ? product.stock : Math.max(0, Math.round(nextBase)) };
+        })
+      );
+
+      setIsSubmitting(false);
+      setDone({
+        saleId: localRef,
+        docType,
+        docNumber: localRef,
+        totalUsd,
+        customerId: customer?.id || '',
+        customerName: customer?.name || '',
+        customerDoc: customer?.docNumber || '',
+        customerPhone: customer?.phone || '',
+        changeUsd: roundMoney(changeUsd),
+        warning: 'Venta guardada offline. Se sincronizará y se asignará número definitivo al volver internet.',
+        rate: safeRate,
+        offlineCommandId: queued.id
+      } as any);
+      setDoneShare(null);
+      setIsPreparingDone(false);
+      setCart([]);
+      setCartDiscount(null);
+      setPayments([]);
+      setCustomer(null);
+      setCreditMode(false);
+      setActiveMethod('');
+      setReceivedText('');
+      setReceivedAccountId('');
+      setQtyProduct(null);
+      setScreen('done');
+      show('Venta guardada offline. Se sincronizará al volver internet.');
+    };
+
+    if (isOfflineNow) {
+      if (!offlineEligible) {
         setIsSubmitting(false);
         show('Las ventas a crédito/anticipo requieren conexión para sincronizar correctamente.');
         return;
       }
       try {
-        const localRef = `OFFLINE-${Date.now().toString().slice(-8)}`;
-        const commandPayload = {
-          command_type: 'sale.create',
-          captured_at: new Date().toISOString(),
-          local_reference: localRef,
-          sale: {
-            doc_type: docType,
-            doc_number: docNumber.trim() || localRef,
-            payment_type: 'CONTADO',
-            customer_id: customer?.id || null,
-            discount_percent: discountPercent,
-            notes: 'Venta offline (Móvil 2)'
-          },
-          items: cart.map((line) => ({
-            sku: line.sku,
-            name: line.name,
-            quantity: line.quantity,
-            quantity_base: line.quantityBase,
-            unit_price_usd: line.unitPriceUsd
-          })),
-          payments: normalPayments.map((payment) => ({
-            method: payment.method,
-            amount_usd: payment.amountUsd,
-            currency: payment.currency,
-            bank_account_id: payment.bankAccountId || null
-          }))
-        };
-        const queued = await enqueueOfflineCommand('sale.create', commandPayload, localRef);
-
-        // Descontar stock local para evitar doble venta offline.
-        setProducts((prev) =>
-          prev.map((product) => {
-            const sold = cart.find((line) => line.sku === product.sku);
-            if (!sold) return product;
-            const nextBase = Math.max(0, (product.stockBase || 0) - Math.round(sold.quantityBase || 0));
-            return { ...product, stockBase: nextBase, stock: product.allowDecimal ? product.stock : Math.max(0, Math.round(nextBase)) };
-          })
-        );
-
-        setIsSubmitting(false);
-        setDone({
-          saleId: localRef,
-          docType,
-          docNumber: localRef,
-          totalUsd,
-          customerId: customer?.id || '',
-          customerName: customer?.name || '',
-          customerDoc: customer?.docNumber || '',
-          customerPhone: customer?.phone || '',
-          changeUsd: roundMoney(changeUsd),
-          warning: 'Venta guardada offline. Se sincronizará y se asignará número definitivo al volver internet.',
-          rate: safeRate,
-          offlineCommandId: queued.id
-        } as any);
-        setDoneShare(null);
-        setIsPreparingDone(false);
-        setCart([]);
-        setCartDiscount(null);
-        setPayments([]);
-        setCustomer(null);
-        setCreditMode(false);
-        setActiveMethod('');
-        setReceivedText('');
-        setReceivedAccountId('');
-        setQtyProduct(null);
-        setScreen('done');
-        show('Venta guardada offline. Se sincronizará al volver internet.');
+        await enqueueLocalSale();
         return;
       } catch (err: any) {
         setIsSubmitting(false);
@@ -1215,6 +1221,25 @@ export function Mobile2Sell() {
       docNumber: docNumber.trim() || undefined
     });
     if (!result.success) {
+      const msg = String(result.error || '').toLowerCase();
+      const looksNetwork =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        msg.includes('failed to fetch') ||
+        msg.includes('networkerror') ||
+        msg.includes('load failed') ||
+        msg.includes('network request failed') ||
+        msg.includes('fetch') ||
+        msg.includes('conex');
+      if (offlineEligible && looksNetwork) {
+        try {
+          await enqueueLocalSale();
+          return;
+        } catch (err: any) {
+          setIsSubmitting(false);
+          show(err?.message || 'No se pudo guardar la venta offline.');
+          return;
+        }
+      }
       setIsSubmitting(false);
       show(result.error || 'No se pudo registrar la venta.');
       return;
