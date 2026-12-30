@@ -1021,11 +1021,35 @@ export async function updateProductStockInSupabase(sku: string, newStock: number
 // SALES & POS EMISSION
 // ---------------------------------------------------------------------------
 
+export interface SaleServerPayment {
+  method: string;
+  amount_usd: number;
+  amount_ves: number;
+  exchange_rate: number;
+  bank_account_id?: string | null;
+}
+
+export interface SaleServerResult {
+  success: boolean;
+  saleId?: string;
+  controlNumber?: string | null;
+  integrityHash?: string | null;
+  previousHash?: string | null;
+  chainSeq?: number | null;
+  /** Tasa realmente aplicada por el servidor. */
+  rate?: number;
+  total_usd?: number;
+  total_ves?: number;
+  /** Pagos canónicos en el mismo orden en que se enviaron. */
+  payments?: SaleServerPayment[];
+  error?: string;
+}
+
 export async function recordSaleInSupabase(
   sale: DbSale,
   items: DbSaleItem[],
   payments: Array<{ method: string; amount_usd: number; amount_ves: number; exchange_rate: number; bank_account_id?: string | null; reference?: string | null }>
-): Promise<{ success: boolean; saleId?: string; controlNumber?: string | null; integrityHash?: string | null; previousHash?: string | null; chainSeq?: number | null; error?: string }> {
+): Promise<SaleServerResult> {
   try {
     const organizationId = sale.organization_id || await getActiveOrgId();
     if (!organizationId) {
@@ -1063,7 +1087,11 @@ export async function recordSaleInSupabase(
       controlNumber: json.controlNumber ?? null,
       integrityHash: json.integrityHash ?? null,
       previousHash: json.previousHash ?? null,
-      chainSeq: json.chainSeq ?? null
+      chainSeq: json.chainSeq ?? null,
+      rate: Number(json.rate ?? json.exchange_rate) || undefined,
+      total_usd: Number(json.total_usd) || undefined,
+      total_ves: Number(json.total_ves) || undefined,
+      payments: Array.isArray(json.payments) ? json.payments : undefined
     };
   } catch (err: any) {
     console.error('Error de red emitiendo la venta:', err);

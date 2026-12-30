@@ -12,7 +12,7 @@ import { getBusinessProfile, BusinessProfile, refreshBusinessProfileFromServer, 
 import { useAuth } from '../context/AuthContext';
 import { InactivityLock } from '../components/auth/InactivityLock';
 import { isInternalRole, defaultPermissionsForRole } from '../lib/auth/roles';
-import { withSessionInit } from '../lib/supabase/api';
+import { authenticatedFetch, withSessionInit } from '../lib/supabase/api';
 
 export function DashboardLayout() {
   const navigate = useNavigate();
@@ -138,48 +138,50 @@ export function DashboardLayout() {
     source: string;
   } | null>(null);
 
-  // Fetch certified rate from backend server on load
+  // Fetch certified rate from backend server on load (con sesión para conocer
+  // la tasa manual de la organización y la tasa BCV vigente).
   const fetchBackendRate = async (forceRefresh = false) => {
     setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/bcv/rates${forceRefresh ? '?refresh=true' : ''}`);
+      const res = await authenticatedFetch(`/api/bcv/rates${forceRefresh ? '?refresh=true' : ''}`);
       if (!res.ok) {
         throw new Error(`No se pudo consultar la tasa BCV (HTTP ${res.status}).`);
       }
       const data = await res.json();
-      const chosenRate = data.isFutureApplied && data.futureRate
-        ? Number(data.futureRate)
-        : Number(data.appliedRate ?? data.usdRate);
+      const chosenRate = Number(data.appliedRate ?? data.usdRate ?? data.currentRate);
       if (!Number.isFinite(chosenRate) || chosenRate <= 0) {
         throw new Error('El servicio BCV no devolvió una tasa válida.');
       }
+      const isManual = data.isManual === true || data.source === 'MANUAL';
+      const bcvRate = Number(data.bcvRate ?? (isManual ? 0 : chosenRate));
+      const source = isManual ? 'MANUAL' : String(data.source || 'BCV_DIRECT');
 
-      const activeCurrent = getActiveExchangeRate();
+      setBcvRate(chosenRate);
+      setIsFuture(Boolean(data.isFutureApplied));
+      setRateSource(source);
+      localStorage.setItem('frenyer_bcv_is_future', data.isFutureApplied ? 'true' : 'false');
+      localStorage.setItem('frenyer_bcv_rate_source', source);
+      if (data.valueDate) {
+        localStorage.setItem('frenyer_bcv_rate_date', data.valueDate);
+      }
+      setActiveExchangeRate(chosenRate);
 
-      if (Math.abs(chosenRate - activeCurrent) > 0.0001 && rateSourceRef.current === 'MANUAL' && !forceRefresh) {
-        const diff = chosenRate - activeCurrent;
-        const pct = activeCurrent > 0 ? (diff / activeCurrent) * 100 : 0;
+      // Si hay tasa manual vigente y difiere de la tasa BCV, se avisa para
+      // que el administrador pueda quitarla y volver a la tasa oficial.
+      if (isManual && bcvRate > 0 && Math.abs(bcvRate - chosenRate) > 0.0001) {
+        const diff = bcvRate - chosenRate;
+        const pct = chosenRate > 0 ? (diff / chosenRate) * 100 : 0;
         setProposedRate({
-          newRate: chosenRate,
-          currentRate: activeCurrent,
+          newRate: bcvRate,
+          currentRate: chosenRate,
           difference: diff,
           percentDiff: pct,
-          isFuture: Boolean(data.isFutureApplied),
-          valueDate: data.valueDate || '',
-          source: data.source
+          isFuture: Boolean(data.bcvIsFutureApplied),
+          valueDate: data.bcvValueDate || data.valueDate || '',
+          source: String(data.bcvSource || 'BCV_DIRECT')
         });
       } else {
-        setBcvRate(chosenRate);
-        setIsFuture(Boolean(data.isFutureApplied));
-        setRateSource(data.source);
-
-        localStorage.setItem('frenyer_bcv_is_future', data.isFutureApplied ? 'true' : 'false');
-        localStorage.setItem('frenyer_bcv_rate_source', data.source);
-        if (data.valueDate) {
-          localStorage.setItem('frenyer_bcv_rate_date', data.valueDate);
-        }
-
-        setActiveExchangeRate(chosenRate);
+        setProposedRate(null);
       }
     } catch (error) {
       console.error('No se pudo actualizar la tasa BCV:', error);
@@ -188,19 +190,35 @@ export function DashboardLayout() {
     }
   };
 
-  const handleApplyProposedRate = () => {
+  const handleApplyProposedRate = async () => {
     if (!proposedRate) return;
-    const { newRate, isFuture: isFut, source, valueDate } = proposedRate;
-    setBcvRate(newRate);
-    setIsFuture(isFut);
-    setRateSource(source);
-
-    localStorage.setItem('frenyer_bcv_is_future', isFut ? 'true' : 'false');
-    localStorage.setItem('frenyer_bcv_rate_source', source);
-    if (valueDate) localStorage.setItem('frenyer_bcv_rate_date', valueDate);
-
-    setActiveExchangeRate(newRate);
-    setProposedRate(null);
+    try {
+      const res = await authenticatedFetch('/api/bcv/rates/manual', { method: 'DELETE' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'No se pudo quitar la tasa manual.');
+      }
+      const applied = Number(data.appliedRate ?? data.certifiedRate ?? data.rate);
+      if (!(applied > 0)) {
+        setProposedRate(null);
+        await fetchBackendRate(true);
+        return;
+      }
+      const source = String(data.source || 'BCV_DIRECT');
+      const isFut = Boolean(proposedRate.isFuture);
+      setBcvRate(applied);
+      setIsFuture(isFut);
+      setRateSource(source);
+      localStorage.setItem('frenyer_bcv_is_future', isFut ? 'true' : 'false');
+      localStorage.setItem('frenyer_bcv_rate_source', source);
+      if (proposedRate.valueDate) {
+        localStorage.setItem('frenyer_bcv_rate_date', proposedRate.valueDate);
+      }
+      setActiveExchangeRate(applied);
+      setProposedRate(null);
+    } catch (error) {
+      console.error('No se pudo quitar la tasa manual:', error);
+    }
   };
 
   const handleKeepCurrentRate = () => {
@@ -408,7 +426,7 @@ export function DashboardLayout() {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <b style={{ fontSize: 13, color: '#1e3a8a' }}>
-                    Nueva tasa oficial detectada en Banco Central de Venezuela
+                    La tasa manual vigente difiere de la tasa BCV
                   </b>
                   {proposedRate.isFuture && (
                     <span
@@ -511,6 +529,7 @@ export function DashboardLayout() {
         isOpen={isManualModalOpen}
         onClose={() => setIsManualModalOpen(false)}
         currentRate={bcvRate}
+        isManual={rateSource === 'MANUAL'}
         onRateUpdated={(newRate, future, src) => {
           setBcvRate(newRate);
           setIsFuture(future);

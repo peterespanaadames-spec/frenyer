@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { House, LogOut, Package, Receipt, ShoppingCart, Wallet } from 'lucide-react';
 import { getActiveExchangeRate, setActiveExchangeRate } from '../../lib/currency';
 import { getMobileVersion, useIsPhoneViewport } from '../../lib/mobileExperience';
+import { authenticatedFetch } from '../../lib/supabase/api';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { M2Sheet, M2Toast, formatBs, useToast } from './ui';
@@ -52,6 +53,7 @@ export function Mobile2Layout() {
   const [rate, setRate] = useState<number>(() => getActiveExchangeRate());
   const [isRateOpen, setIsRateOpen] = useState(false);
   const [rateDraft, setRateDraft] = useState('');
+  const [isSavingRate, setIsSavingRate] = useState(false);
 
   const todayLabel = new Date().toLocaleDateString('es-VE', {
     weekday: 'short',
@@ -60,15 +62,19 @@ export function Mobile2Layout() {
     year: 'numeric'
   });
 
-  // La tasa se refresca al abrir, igual que hace el POS actual.
+  // La tasa efectiva de la organización la determina el servidor (manual del
+  // día o BCV). Se consulta con la sesión para respetar el override manual.
   useEffect(() => {
     let active = true;
-    fetch('/api/bcv/rates')
-      .then((res) => res.json())
+    authenticatedFetch('/api/bcv/rates')
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
       .then((json) => {
-        if (!active) return;
+        if (!active || !json || json.success === false) return;
         const value =
-          Number(json?.appliedRate) || Number(json?.usdRate) || Number(json?.currentRate) || 0;
+          Number(json.appliedRate) || Number(json.usdRate) || Number(json.currentRate) || 0;
         if (value > 0) {
           setActiveExchangeRate(value);
           setRate(value);
@@ -93,16 +99,43 @@ export function Mobile2Layout() {
     setIsRateOpen(true);
   }, [rate]);
 
-  const saveRate = () => {
+  const saveRate = async () => {
     const parsed = parseFloat(rateDraft.replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       show('Escribe una tasa mayor que cero.');
       return;
     }
-    setActiveExchangeRate(parsed);
-    setRate(parsed);
-    setIsRateOpen(false);
-    show(`Tasa actualizada a ${formatBs(parsed)} por dólar.`);
+    if (isSavingRate) return;
+    setIsSavingRate(true);
+    try {
+      // La tasa manual se guarda en el servidor (aislada por organización);
+      // nunca se aplica solo en el navegador.
+      const response = await authenticatedFetch('/api/bcv/rates/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rate: parsed })
+      });
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.success) {
+        show(json?.error || 'No se pudo guardar la tasa manual.');
+        return;
+      }
+      const certified = json.certifiedRate || {};
+      const applied =
+        Number(json.appliedRate) ||
+        Number(certified.appliedRate) ||
+        Number(certified.usdRate) ||
+        parsed;
+      setActiveExchangeRate(applied);
+      setRate(applied);
+      localStorage.setItem('frenyer_bcv_rate_source', 'MANUAL');
+      setIsRateOpen(false);
+      show(json.message || `Tasa actualizada a ${formatBs(applied)} por dólar.`);
+    } catch {
+      show('No se pudo comunicar con el servidor para guardar la tasa.');
+    } finally {
+      setIsSavingRate(false);
+    }
   };
 
   const exitSession = async () => {
@@ -187,8 +220,13 @@ export function Mobile2Layout() {
           <p className="m2-meta">
             La tasa se aplica a los cobros y a los precios en bolívares de esta bodega.
           </p>
-          <button type="button" className="m2-btn m2-btn--primary m2-btn--block m2-btn--cta" onClick={saveRate}>
-            Guardar tasa
+          <button
+            type="button"
+            className="m2-btn m2-btn--primary m2-btn--block m2-btn--cta"
+            onClick={() => void saveRate()}
+            disabled={isSavingRate}
+          >
+            {isSavingRate ? 'Guardando…' : 'Guardar tasa'}
           </button>
         </M2Sheet>
       ) : null}

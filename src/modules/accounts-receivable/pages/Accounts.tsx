@@ -209,7 +209,12 @@ export function Accounts() {
   // Consulta de cédula: coloca nombres, RIF y ubicación en los campos (editables).
   const applyNewCustomerCedula = useCedulaAutofill((m) => showToast(m, 'info'));
 
-  const activeRate = getActiveExchangeRate();
+  const [activeRate, setActiveRate] = useState(() => getActiveExchangeRate());
+  useEffect(() => {
+    const syncRate = () => setActiveRate(getActiveExchangeRate());
+    window.addEventListener('frenyer:rate-changed', syncRate);
+    return () => window.removeEventListener('frenyer:rate-changed', syncRate);
+  }, []);
 
   // Modals
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -805,45 +810,13 @@ export function Accounts() {
       const targetBank = bankAccounts.find(b => b.id === payBankId);
       const bankName = targetBank ? `${targetBank.bank_name} (${targetBank.currency})` : 'Banco del Sistema';
 
-      // 1. Post bank movement deposit to update bank account balance in real time
-      const movementPayload = {
-        bank_account_id: payBankId,
-        type: 'ENTRADA',
-        concept: `Cobro de CxC - ${selectedAccount.customer_name} (${selectedAccount.doc_number})`,
-        reference: payReference.trim() || 'COBRO-CXT',
-        user_name: 'Gerente / Cobranzas',
-        rate: activeRate,
-        commission: 0,
-        amount: targetBank?.currency === 'VES' ? amt * activeRate : amt
-      };
-
-      try {
-        const movRes = await authenticatedFetch('/api/bank-movements', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(movementPayload)
-        });
-        const movJson = await movRes.json().catch(() => null);
-        if (movRes.ok && movJson?.success) {
-          if (typeof movJson.new_balance === 'number') {
-            setBankAccounts(prev => prev.map(b => b.id === payBankId ? { ...b, balance: movJson.new_balance } : b));
-          }
-        } else {
-          console.warn('Aviso: el movimiento bancario del cobro no fue registrado.', movJson?.error);
-        }
-        // Nada en localStorage: los movimientos se leen de Supabase.
-        window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
-      } catch (movErr) {
-        console.warn('Aviso registrando movimiento bancario:', movErr);
-      }
-
-      // 2. Post payment via backend proxy endpoint
+      // El backend registra el pago y el ingreso bancario en una sola operación
+      // con la tasa vigente del servidor (no se envía un movimiento duplicado).
       const payPayload = {
         amount_usd: amt,
-        amount_ves: targetBank?.currency === 'VES' ? amt * activeRate : amt,
-        exchange_rate: activeRate,
         bank_account_id: payBankId,
         payment_method: bankName,
+        currency: targetBank?.currency || 'VES',
         reference: payReference.trim() || 'COBRO-CXT'
       };
 
@@ -892,6 +865,8 @@ export function Accounts() {
         payments_history: updatedHistory
       });
 
+      // Nada en localStorage: el estado bancario se refresca desde el servidor.
+      window.dispatchEvent(new CustomEvent('frenyer:bank-updated'));
       showToast(`Pago de $${amt.toFixed(2)} registrado e ingresado a ${bankName}.`);
       setIsPayModalOpen(false);
       setPayAmount('');

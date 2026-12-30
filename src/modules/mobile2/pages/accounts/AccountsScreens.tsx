@@ -736,7 +736,6 @@ function TransferSheet({
 }) {
   const [targetId, setTargetId] = useState('');
   const [amount, setAmount] = useState('');
-  const [rateText, setRateText] = useState(rate > 0 ? String(rate) : '');
   const [commission, setCommission] = useState('');
   const [commissionType, setCommissionType] = useState<'Fija' | 'Porcentual'>('Fija');
   const [concept, setConcept] = useState('');
@@ -746,20 +745,15 @@ function TransferSheet({
 
   const target = accounts.find((row) => row.id === targetId) || null;
   const parsedAmount = parseFloat(amount.replace(',', '.')) || 0;
-  const parsedRate = parseFloat(rateText.replace(',', '.')) || 0;
   const parsedCommission = parseFloat(commission.replace(',', '.')) || 0;
   const effectiveCommission =
     commissionType === 'Porcentual'
       ? roundMoney(parsedAmount * (parsedCommission / 100))
       : roundMoney(parsedCommission);
   const isCrossCurrency = Boolean(target && target.currency !== account.currency);
+  // La conversión la valida el servidor con la tasa vigente de la organización.
   const targetAmount = target
-    ? convertAmount(
-        parsedAmount,
-        account.currency,
-        target.currency,
-        parsedRate > 0 ? parsedRate : rate
-      )
+    ? convertAmount(parsedAmount, account.currency, target.currency, rate)
     : 0;
   const balance = account.balance || 0;
   const money = (value: number, currency: 'USD' | 'VES') =>
@@ -776,8 +770,8 @@ function TransferSheet({
       setError('Escribe un monto mayor que cero.');
       return;
     }
-    if (isCrossCurrency && !(parsedRate > 0)) {
-      setError('Escribe la tasa de cambio entre las cuentas.');
+    if (isCrossCurrency && !(rate > 0)) {
+      setError('No hay una tasa de cambio vigente. Intenta de nuevo en unos momentos.');
       return;
     }
     if (roundMoney(parsedAmount + effectiveCommission) > balance + 0.009) {
@@ -797,7 +791,7 @@ function TransferSheet({
       targetAccountId: target.id,
       sourceAmount: parsedAmount,
       targetAmount,
-      rate: parsedRate > 0 ? parsedRate : rate,
+      rate,
       commission: parsedCommission,
       commissionType,
       concept: concept.trim() || undefined,
@@ -848,7 +842,7 @@ function TransferSheet({
           ) : null}
         </label>
 
-        <div className="m2-grid-2">
+        <div className={isCrossCurrency ? 'm2-grid-2' : undefined}>
           <label className="m2-field">
             <span className="m2-field__label">Monto a enviar ({account.currency})</span>
             <input
@@ -860,17 +854,14 @@ function TransferSheet({
               disabled={isSaving}
             />
           </label>
-          <label className="m2-field">
-            <span className="m2-field__label">Tasa de cambio</span>
-            <input
-              className="m2-input"
-              inputMode="decimal"
-              value={rateText}
-              onChange={(event) => setRateText(event.target.value)}
-              placeholder="0,00"
-              disabled={isSaving || !isCrossCurrency}
-            />
-          </label>
+          {isCrossCurrency ? (
+            <div className="m2-field">
+              <span className="m2-field__label">Tasa vigente</span>
+              <span className="m2-amount m2-amount--sm">
+                {rate > 0 ? formatBs(rate) : 'No disponible'}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         {target ? (
@@ -881,7 +872,7 @@ function TransferSheet({
             </span>
             {isCrossCurrency ? (
               <span className="m2-meta">
-                Se convierte con la tasa {parsedRate > 0 ? parsedRate : rate}.
+                Se convierte con la tasa vigente{rate > 0 ? ` (${formatBs(rate)})` : ''}.
               </span>
             ) : null}
           </div>
@@ -1364,7 +1355,6 @@ function AdvanceDetailSheet({
   const [receivableId, setReceivableId] = useState('');
   const [amount, setAmount] = useState('');
   const [bankId, setBankId] = useState('');
-  const [rateText, setRateText] = useState(String(advance.exchangeRate || rate || ''));
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -1395,7 +1385,6 @@ function AdvanceDetailSheet({
     setReference('');
     setNotes(kind === 'void' ? 'Anulación de anticipo sin uso' : '');
     setAmount(kind === 'apply' ? '' : String(roundMoney(advance.balanceUsd)));
-    setRateText(String(advance.exchangeRate || rate || ''));
     setIsLoadingOptions(true);
     if (kind === 'apply') {
       const result = await loadReceivables();
@@ -1428,7 +1417,6 @@ function AdvanceDetailSheet({
   const selectedReceivable = receivables.find((row) => row.id === receivableId) || null;
   const selectedBank = bankAccounts.find((row) => row.id === bankId) || null;
   const parsedAmount = parseFloat(amount.replace(',', '.')) || 0;
-  const parsedRate = parseFloat(rateText.replace(',', '.')) || 0;
 
   const submit = async () => {
     if (isSaving || !action) return;
@@ -1475,12 +1463,16 @@ function AdvanceDetailSheet({
     }
 
     if (action === 'refund') {
+      if (!(rate > 0)) {
+        setFormError('No hay una tasa de cambio vigente. Intenta de nuevo en unos momentos.');
+        return;
+      }
       const check = validateAdvanceRefund({
         amountUsd: parsedAmount,
         availableUsd: advance.balanceUsd,
         bankBalance: selectedBank.balance || 0,
         bankCurrency: selectedBank.currency,
-        rate: parsedRate
+        rate
       });
       if (!check.ok) {
         setFormError(check.error || 'Revisa el monto a devolver.');
@@ -1490,7 +1482,7 @@ function AdvanceDetailSheet({
       const result = await refundCustomerAdvance(advance.id, {
         bankAccountId: selectedBank.id,
         amountUsd: parsedAmount,
-        exchangeRate: parsedRate,
+        exchangeRate: rate,
         reference: reference.trim() || undefined,
         notes: notes.trim() || undefined
       });
@@ -1515,7 +1507,7 @@ function AdvanceDetailSheet({
     const result = await voidCustomerAdvance(advance.id, {
       bankAccountId: selectedBank.id,
       amountUsd: advance.balanceUsd,
-      exchangeRate: parsedRate,
+      exchangeRate: rate,
       reference: reference.trim() || undefined,
       notes: notes.trim() || undefined
     });
@@ -1786,17 +1778,12 @@ function AdvanceDetailSheet({
                       disabled={isSaving}
                     />
                   </label>
-                  <label className="m2-field">
-                    <span className="m2-field__label">Tasa de la devolución</span>
-                    <input
-                      className="m2-input"
-                      inputMode="decimal"
-                      value={rateText}
-                      onChange={(event) => setRateText(event.target.value)}
-                      placeholder="0,00"
-                      disabled={isSaving}
-                    />
-                  </label>
+                  <div className="m2-field">
+                    <span className="m2-field__label">Tasa vigente</span>
+                    <span className="m2-amount m2-amount--sm">
+                      {rate > 0 ? formatBs(rate) : 'No disponible'}
+                    </span>
+                  </div>
                 </div>
               ) : (
                 <p className="m2-meta">
@@ -1854,7 +1841,7 @@ function AdvanceDetailSheet({
                 <span className="m2-meta">
                   Salida de la cuenta:{' '}
                   {selectedBank.currency === 'VES'
-                    ? formatBs(roundMoney(parsedAmount * (parsedRate || 1)))
+                    ? formatBs(roundMoney(parsedAmount * (rate || 1)))
                     : formatUsd(parsedAmount)}
                 </span>
               ) : null}

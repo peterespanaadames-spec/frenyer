@@ -501,6 +501,14 @@ export interface QuickSaleInput {
   docNumber?: string;
 }
 
+export interface QuickSaleServerPayment {
+  method?: string;
+  amount_usd: number;
+  amount_ves: number;
+  exchange_rate: number;
+  bank_account_id?: string | null;
+}
+
 export interface QuickSaleResult {
   success: boolean;
   docNumber?: string;
@@ -509,6 +517,12 @@ export interface QuickSaleResult {
   error?: string;
   warning?: string;
   warnings?: string[];
+  /** Tasa realmente aplicada por el servidor. */
+  rate?: number;
+  totalUsd?: number;
+  totalVes?: number;
+  /** Pagos canónicos en el mismo orden en que se enviaron. */
+  payments?: QuickSaleServerPayment[];
 }
 
 /** Convierte un descuento en monto a porcentaje con 3 decimales (tope 100 %). */
@@ -610,14 +624,33 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
     // La venta cambió stock y métricas de cliente: invalida catálogos cacheados.
     invalidateClientCache(['products', 'customers']);
 
+    // Tasa y pagos canónicos devueltos por el servidor: tesorería y comprobantes
+    // deben usar exactamente esos importes, no recalculados en el cliente.
+    const appliedRate = Number(json?.rate ?? json?.exchange_rate) > 0
+      ? Number(json?.rate ?? json?.exchange_rate)
+      : rate;
+    const serverPayments: QuickSaleServerPayment[] = Array.isArray(json?.payments)
+      ? json.payments.map((p: any) => ({
+          method: p?.method,
+          amount_usd: roundMoney(p?.amount_usd),
+          amount_ves: roundMoney(p?.amount_ves),
+          exchange_rate: Number(p?.exchange_rate) || appliedRate,
+          bank_account_id: p?.bank_account_id ?? null
+        }))
+      : [];
+
     // Tesorería: un movimiento por cada forma de pago que entra a caja o banco.
     // Si el cliente paga en bolívares, la cuenta recibe bolívares, no dólares.
     const warnings: string[] = Array.isArray(json?.warnings) ? json.warnings.map(String) : [];
-    for (const payment of paymentInputs) {
+    for (let index = 0; index < paymentInputs.length; index++) {
+      const payment = paymentInputs[index];
       if (payment.affectsTreasury === false) continue;
+      const serverPayment = serverPayments[index];
       const paymentCurrency: 'USD' | 'VES' = payment.currency === 'VES' ? 'VES' : 'USD';
-      const paidUsd = roundMoney(payment.amountUsd);
-      const treasuryAmount = paymentCurrency === 'VES' ? roundMoney(paidUsd * rate) : paidUsd;
+      const paidUsd = serverPayment ? serverPayment.amount_usd : roundMoney(payment.amountUsd);
+      const treasuryAmount = paymentCurrency === 'VES'
+        ? (serverPayment ? serverPayment.amount_ves : roundMoney(paidUsd * appliedRate))
+        : paidUsd;
       try {
         const movement = await authenticatedFetch('/api/bank-movements', {
           method: 'POST',
@@ -628,7 +661,7 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
             concept: `Venta Móvil 2 - ${docNumber}`,
             reference: docNumber,
             user_name: 'Móvil 2',
-            rate,
+            rate: appliedRate,
             commission: 0,
             currency: paymentCurrency,
             amount: treasuryAmount
@@ -651,7 +684,11 @@ export async function createQuickSale(input: QuickSaleInput): Promise<QuickSaleR
       saleId: json?.saleId || json?.data?.id,
       controlNumber: json?.controlNumber || null,
       warnings,
-      warning: warnings.length > 0 ? warnings.join(' ') : undefined
+      warning: warnings.length > 0 ? warnings.join(' ') : undefined,
+      rate: appliedRate,
+      totalUsd: Number(json?.total_usd) > 0 ? roundMoney(json.total_usd) : totalUsd,
+      totalVes: Number(json?.total_ves) > 0 ? roundMoney(json.total_ves) : roundMoney(totalUsd * appliedRate),
+      payments: serverPayments
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'No se pudo registrar la venta.' };

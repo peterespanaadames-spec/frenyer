@@ -988,38 +988,52 @@ export function ConfigPage() {
   const handleConsultBcv = async () => {
     setIsConsultingBcv(true);
     try {
-      const res = await fetch('/api/bcv/rates?refresh=true');
-      if (res.ok) {
-        const data = await res.json();
-        // Si existe tasa futura, esa es la que se graba; de lo contrario se queda con la actual
-        const chosenRate = data.isFutureApplied && data.futureRate
-          ? data.futureRate
-          : (data.appliedRate || data.usdRate);
-        if (!Number.isFinite(chosenRate) || chosenRate <= 0) {
-          showNotification('El servicio BCV no devolvió una tasa válida.', 'info');
-          return;
-        }
-
-        setRateInput(chosenRate.toString());
-        setActiveExchangeRate(chosenRate);
-        setCurrentRate(chosenRate.toFixed(2).replace('.', ','));
-        setRateSource(data.isFutureApplied ? 'BCV Oficial (Tasa Futura)' : 'BCV Oficial');
-        setIsFutureRateActive(Boolean(data.isFutureApplied));
-        if (data.valueDate) setRateDate(data.valueDate);
-
-        localStorage.setItem('frenyer_bcv_is_future', data.isFutureApplied ? 'true' : 'false');
-        localStorage.setItem('frenyer_bcv_rate_source', data.source);
-        if (data.valueDate) localStorage.setItem('frenyer_bcv_rate_date', data.valueDate);
-
-        await loadRateHistory();
+      const res = await authenticatedFetch('/api/bcv/rates?refresh=true');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.success === false) {
         showNotification(
-          data.isFutureApplied
+          data?.error || 'No se pudo consultar el portal BCV en este momento.',
+          'info'
+        );
+        return;
+      }
+      // La tasa efectiva puede ser la manual del día o la BCV certificada.
+      const chosenRate = Number(data.appliedRate) || Number(data.usdRate) || 0;
+      if (!Number.isFinite(chosenRate) || chosenRate <= 0) {
+        showNotification('El servicio BCV no devolvió una tasa válida.', 'info');
+        return;
+      }
+      const isManual = Boolean(data.isManual) || data.source === 'MANUAL';
+      const isFuture = Boolean(data.bcvIsFutureApplied ?? data.isFutureApplied);
+      const sourceLabel = isManual
+        ? 'Tasa Manual Vigente'
+        : isFuture
+          ? 'BCV Oficial (Tasa Futura)'
+          : 'BCV Oficial';
+
+      setRateInput(chosenRate.toString());
+      setActiveExchangeRate(chosenRate);
+      setCurrentRate(chosenRate.toFixed(2).replace('.', ','));
+      setRateSource(sourceLabel);
+      setIsFutureRateActive(isManual ? Boolean(data.isFutureApplied) : isFuture);
+      if (data.valueDate) setRateDate(data.valueDate);
+
+      localStorage.setItem('frenyer_bcv_is_future', isFuture ? 'true' : 'false');
+      localStorage.setItem('frenyer_bcv_rate_source', data.source || 'BCV');
+      if (data.valueDate) localStorage.setItem('frenyer_bcv_rate_date', data.valueDate);
+
+      window.dispatchEvent(new CustomEvent('frenyer:rate-changed', {
+        detail: { rate: chosenRate, isFutureRate: isFuture, source: data.source || 'BCV' }
+      }));
+
+      await loadRateHistory();
+      showNotification(
+        isManual
+          ? `Tasa manual vigente de la organización: Bs. ${chosenRate.toFixed(4)}${Number(data.bcvRate) > 0 ? ` (BCV: Bs. ${Number(data.bcvRate).toFixed(4)})` : ''}`
+          : isFuture
             ? `Tasa futura detectada y grabada: Bs. ${chosenRate.toFixed(4)} (Fecha valor: ${data.valueDate})`
             : `Consulta realizada con éxito. Tasa oficial BCV: Bs. ${chosenRate.toFixed(4)}`
-        );
-      } else {
-        showNotification('No se pudo consultar el portal BCV en este momento.', 'info');
-      }
+      );
     } catch {
       showNotification('Error de conexión al consultar el portal BCV.', 'info');
     } finally {
@@ -1028,7 +1042,7 @@ export function ConfigPage() {
   };
 
   const handleSaveRate = async () => {
-    const numericRate = parseFloat(rateInput);
+    const numericRate = parseFloat(rateInput.replace(',', '.'));
     if (!isNaN(numericRate) && numericRate > 0) {
       try {
         const res = await authenticatedFetch('/api/bcv/rates/manual', {
@@ -1037,21 +1051,25 @@ export function ConfigPage() {
           body: JSON.stringify({
             rate: numericRate,
             valueDate: rateDate,
-            userRole: 'admin',
             notes: `Registro desde panel de Configuración (${rateSource})`
           })
         });
 
-        if (!res.ok) {
-          throw new Error('No se pudo guardar la tasa en Supabase.');
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.error || 'No se pudo guardar la tasa en Supabase.');
         }
-        const data = await res.json();
-        const effective = Number(data.certifiedRate?.usdRate);
+        const effective =
+          Number(data.appliedRate) ||
+          Number(data.certifiedRate?.appliedRate) ||
+          Number(data.certifiedRate?.usdRate);
         if (!Number.isFinite(effective) || effective <= 0) {
           throw new Error('Supabase no devolvió una tasa certificada válida.');
         }
         setActiveExchangeRate(effective);
         setCurrentRate(effective.toFixed(2).replace('.', ','));
+        setRateInput(effective.toString());
+        setRateSource('Tasa Manual / Interna');
         localStorage.setItem('frenyer_bcv_rate', effective.toString());
         localStorage.setItem('frenyer_bcv_rate_date', rateDate);
         localStorage.setItem('frenyer_bcv_rate_source', 'MANUAL');

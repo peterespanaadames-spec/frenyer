@@ -243,8 +243,13 @@ export function AccountsPayable() {
   const [receiptVoucher, setReceiptVoucher] = useState<OperationReceiptRow | null>(null);
   const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
 
-  // Exchange rate
-  const activeRate = getActiveExchangeRate();
+  // Exchange rate (reactiva a los cambios notificados por el servidor)
+  const [activeRate, setActiveRate] = useState(() => getActiveExchangeRate());
+  useEffect(() => {
+    const syncRate = () => setActiveRate(getActiveExchangeRate());
+    window.addEventListener('frenyer:rate-changed', syncRate);
+    return () => window.removeEventListener('frenyer:rate-changed', syncRate);
+  }, []);
 
   // Modals
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
@@ -752,10 +757,9 @@ export function AccountsPayable() {
 
     setIsSubmittingPayment(true);
     try {
+      // El servidor ignora importes/tasa del cliente y calcula los canónicos.
       const payload = {
         amount_usd: amt,
-        amount_ves: Math.round(amt * activeRate * 100) / 100,
-        exchange_rate: activeRate,
         bank_account_id: payBankId || null,
         payment_method: payMethod,
         reference: payReference.trim() || `PAGO-${Date.now().toString().slice(-6)}`
@@ -779,7 +783,8 @@ export function AccountsPayable() {
         setReceiptWarning(String(json.receiptWarning));
       }
 
-      showToast(`Abono de $ ${amt.toFixed(2)} registrado correctamente.`, 'success');
+      const paidUsd = Number(json?.payment?.amount_usd) > 0 ? Number(json.payment.amount_usd) : amt;
+      showToast(`Abono de $ ${paidUsd.toFixed(2)} registrado correctamente.`, 'success');
       setIsPayModalOpen(false);
       setPayAmount('');
       setPayReference('');

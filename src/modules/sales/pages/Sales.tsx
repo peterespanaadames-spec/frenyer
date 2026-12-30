@@ -1686,10 +1686,18 @@ export function Sales() {
         return;
       }
 
+      // Tasa, total en Bs y pagos canónicos devueltos por el servidor.
+      const appliedRate = saleResult.rate && saleResult.rate > 0 ? saleResult.rate : activeRate;
+      const appliedTotalVES =
+        saleResult.total_ves != null ? saleResult.total_ves : convertUSDtoVES(grandTotalUSD, appliedRate);
+      const serverPayments = saleResult.payments || [];
+
       // 2. Adjust Bank Accounts and log Bank Movements for payments (CONTADO or CREDITO initial capital abono)
       const bankMovementErrors: string[] = [];
       if (paymentsPayload.length > 0) {
-        for (const p of paymentsPayload) {
+        for (let paymentIndex = 0; paymentIndex < paymentsPayload.length; paymentIndex++) {
+          const p = paymentsPayload[paymentIndex];
+          const serverPayment = serverPayments[paymentIndex];
           let bankId = p.bank_account_id;
           // Si no tiene bank_account_id o es un placeholder genérico, resolver a la cuenta de efectivo o primera cuenta activa
           if (!bankId || bankId === 'ACC-CASH-DEFAULT') {
@@ -1699,8 +1707,10 @@ export function Sales() {
 
           if (bankId) {
             const acc = dbAccounts.find(a => a.id === bankId);
-            // If VES account, take original VES amount, else take USD amount
-            const originalAmount = acc && acc.currency === 'VES' ? p.amount_ves : p.amount_usd;
+            // If VES account, take canonical VES amount, else canonical USD amount
+            const originalAmount = acc && acc.currency === 'VES'
+              ? (serverPayment?.amount_ves ?? p.amount_ves)
+              : (serverPayment?.amount_usd ?? p.amount_usd);
             const concept = paymentType === 'CREDITO'
               ? `Abono de Capital inicial - Venta a Crédito ${docCorrelative} (${clientName})`
               : `Abono de Venta POS - ${docCorrelative} (${clientName})`;
@@ -1716,7 +1726,7 @@ export function Sales() {
                   concept,
                   reference: movementRef,
                   user_name: 'Cajero POS',
-                  rate: activeRate,
+                  rate: serverPayment?.exchange_rate ?? appliedRate,
                   commission: 0,
                   amount: originalAmount
                 })
@@ -1801,12 +1811,33 @@ export function Sales() {
       );
 
       // 3. Set Print Document view
+      let serverPaymentCursor = 0;
+      const receiptPayments = paymentType === 'CONTADO'
+        ? payments.map(p => {
+            if (p.isCustomerAdvance) {
+              return { method: p.method, amountUSD: p.amountUSD, amountVES: p.amountVES };
+            }
+            const sp = serverPayments[serverPaymentCursor++];
+            return {
+              method: p.method,
+              amountUSD: sp?.amount_usd ?? p.amountUSD,
+              amountVES: sp?.amount_ves ?? p.amountVES
+            };
+          })
+        : paymentsPayload.map((p, idx) => {
+            const sp = serverPayments[idx];
+            return {
+              method: p.method,
+              amountUSD: sp?.amount_usd ?? p.amount_usd,
+              amountVES: sp?.amount_ves ?? p.amount_ves
+            };
+          });
       const remainingCredUSD = Math.max(0, Math.round((grandTotalUSD - creditInitialAbonoUSD) * 100) / 100);
       const paymentMethodLabel = paymentType === 'CREDITO'
         ? (creditInitialAbonoUSD > 0
             ? `Crédito (CxC) con Abono Inicial de Capital: $${creditInitialAbonoUSD.toFixed(2)} (${targetBankForCredit?.bank_name || 'Cuenta Bancaria'}) · Saldo Restante CxC: $${remainingCredUSD.toFixed(2)}`
             : 'Cuenta por Cobrar (Crédito)')
-        : payments.map(p => `${p.method} [$${p.amountUSD.toFixed(2)} / Bs.${p.amountVES.toFixed(2)}]`).join(' | ');
+        : receiptPayments.map(p => `${p.method} [$${p.amountUSD.toFixed(2)} / Bs.${p.amountVES.toFixed(2)}]`).join(' | ');
 
       setPrintDocument({
         docType: documentType,
@@ -1820,10 +1851,10 @@ export function Sales() {
         },
         items: [...cart],
         subtotalUSD: rawSubtotalUSD,
-        subtotalVES: convertUSDtoVES(rawSubtotalUSD, activeRate),
+        subtotalVES: convertUSDtoVES(rawSubtotalUSD, appliedRate),
         totalUSD: grandTotalUSD,
-        totalVES: grandTotalVES,
-        rate: activeRate,
+        totalVES: appliedTotalVES,
+        rate: appliedRate,
         paymentMethod: paymentMethodLabel,
         discountPercent,
         discountUSD: discountAmountUSD,
@@ -1840,17 +1871,7 @@ export function Sales() {
         integrityHash: saleResult.integrityHash ?? undefined,
         previousHash: saleResult.previousHash ?? undefined,
         chainSeq: saleResult.chainSeq ?? null,
-        payments: paymentType === 'CONTADO'
-          ? payments.map(p => ({
-              method: p.method,
-              amountUSD: p.amountUSD,
-              amountVES: p.amountVES
-            }))
-          : paymentsPayload.map(p => ({
-              method: p.method,
-              amountUSD: p.amount_usd,
-              amountVES: p.amount_ves
-            }))
+        payments: receiptPayments
       });
 
 // Reset cart and checkout

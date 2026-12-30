@@ -9,6 +9,8 @@ interface ManualBcvRateModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentRate: number;
+  /** Indica si la tasa vigente de la organización es un override manual. */
+  isManual?: boolean;
   onRateUpdated: (newRate: number, isFuture: boolean, source: string) => void;
 }
 
@@ -16,6 +18,7 @@ export function ManualBcvRateModal({
   isOpen,
   onClose,
   currentRate,
+  isManual = false,
   onRateUpdated
 }: ManualBcvRateModalProps) {
   const [rateInput, setRateInput] = useState(currentRate.toString());
@@ -26,6 +29,7 @@ export function ManualBcvRateModal({
   const [userRole, setUserRole] = useState('');
   const [isCheckingRole, setIsCheckingRole] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -106,30 +110,71 @@ export function ManualBcvRateModal({
       }
 
       const resData = await response.json();
-      const certified = resData.certifiedRate;
-      const effectiveSavedRate = certified.usdRate || (numFuture && numFuture > 0 ? numFuture : num);
+      if (!resData?.success) {
+        throw new Error(resData?.error || 'Error al registrar tasa manual');
+      }
+      const certified = resData.certifiedRate || {};
+      const effectiveSavedRate =
+        Number(resData.appliedRate) ||
+        Number(certified.appliedRate) ||
+        Number(certified.usdRate) ||
+        (numFuture && numFuture > 0 ? numFuture : num);
+      const savedIsFuture = Boolean(certified.isFutureRate ?? certified.isFutureApplied);
+      const savedValueDate = certified.valueDate || valueDate;
 
       // 2. Persist in local storage
       setActiveExchangeRate(effectiveSavedRate);
-      localStorage.setItem('frenyer_bcv_rate_date', valueDate);
+      localStorage.setItem('frenyer_bcv_rate_date', savedValueDate);
       localStorage.setItem('frenyer_bcv_rate_source', 'MANUAL');
-      localStorage.setItem('frenyer_bcv_is_future', certified.isFutureRate ? 'true' : 'false');
+      localStorage.setItem('frenyer_bcv_is_future', savedIsFuture ? 'true' : 'false');
 
       // Notifica a la interfaz después de guardar el registro de auditoría.
       window.dispatchEvent(new CustomEvent('frenyer:rate-changed', {
         detail: {
           rate: effectiveSavedRate,
-          isFutureRate: certified.isFutureRate,
+          isFutureRate: savedIsFuture,
           source: 'MANUAL'
         }
       }));
 
-      onRateUpdated(effectiveSavedRate, certified.isFutureRate, 'MANUAL');
+      onRateUpdated(effectiveSavedRate, savedIsFuture, 'MANUAL');
       onClose();
     } catch (err: any) {
       setErrorMsg(err.message || 'No se pudo comunicar con el servidor.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRemoveManual = async () => {
+    if (!canManageRate) {
+      setErrorMsg('Quitar la tasa manual está restringido a usuarios con rol de Administrador.');
+      return;
+    }
+    setIsRemoving(true);
+    setErrorMsg(null);
+    try {
+      const response = await authenticatedFetch('/api/bcv/rates/manual', { method: 'DELETE' });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || 'No se pudo quitar la tasa manual.');
+      }
+      const applied = Number(data.appliedRate ?? data.certifiedRate ?? data.rate);
+      if (applied > 0) {
+        const source = String(data.source || 'BCV_DIRECT');
+        setActiveExchangeRate(applied);
+        localStorage.setItem('frenyer_bcv_rate_source', source);
+        localStorage.setItem('frenyer_bcv_is_future', 'false');
+        window.dispatchEvent(new CustomEvent('frenyer:rate-changed', {
+          detail: { rate: applied, isFutureRate: false, source }
+        }));
+        onRateUpdated(applied, false, source);
+      }
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'No se pudo comunicar con el servidor.');
+    } finally {
+      setIsRemoving(false);
     }
   };
 
@@ -292,6 +337,28 @@ export function ManualBcvRateModal({
             />
           </div>
 
+          {/* Quitar tasa manual vigente */}
+          {isManual && (
+            <button
+              type="button"
+              onClick={handleRemoveManual}
+              disabled={isRemoving || isSubmitting || isCheckingRole || !canManageRate}
+              style={{
+                padding: '10px 16px',
+                borderRadius: 8,
+                border: '1px solid #fca5a5',
+                background: '#fef2f2',
+                color: '#b91c1c',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: isRemoving || isSubmitting || !canManageRate ? 'not-allowed' : 'pointer',
+                opacity: isRemoving || isSubmitting || !canManageRate ? 0.6 : 1
+              }}
+            >
+              {isRemoving ? 'Quitando tasa manual…' : 'Quitar tasa manual y usar BCV'}
+            </button>
+          )}
+
           {/* Buttons */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, borderTop: '1px solid var(--border)', paddingTop: 14, marginTop: 4 }}>
             <button
@@ -313,7 +380,7 @@ export function ManualBcvRateModal({
             <Button
               type="submit"
               variant="primary"
-              disabled={isSubmitting || isCheckingRole || !canManageRate}
+              disabled={isSubmitting || isRemoving || isCheckingRole || !canManageRate}
               style={{ fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
             >
               <CheckCircle size={16} /> {isSubmitting ? 'Guardando...' : 'Aplicar Tasa Manual'}

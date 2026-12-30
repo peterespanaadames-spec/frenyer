@@ -13,6 +13,18 @@ import { createClient } from '@supabase/supabase-js';
 // Extensión explícita: en Vercel el builder compila cada .ts a .js sin
 // reescribir los specifiers relativos y Node ESM exige la extensión real.
 import { bcvTrustedCas } from './bcvCa.js';
+import {
+  caracasDateKey,
+  computeBankAmountForCurrency,
+  computeBankTransferTargetAmount,
+  computePaymentAmounts,
+  isManualRateActiveToday,
+  isUsableRate,
+  roundMoney,
+  roundRate,
+  selectOrgAppliedRate,
+  type ManualRateOverride
+} from './rates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1017,6 +1029,10 @@ async function authenticateSupabaseRequest(
     });
     return;
   }
+  // Antes de atender la petición, la tasa vigente de la organización debe
+  // estar lista (override manual del día o tasa BCV). Si el BCV no responde
+  // no se bloquea la petición: la ruta decidirá si hay tasa utilizable.
+  await ensureRatesReadyForOrg(res.locals.supabaseContext.organizationId);
   next();
 }
 
@@ -1051,10 +1067,9 @@ const bcvHttpsAgent = new https.Agent({
   ca: bcvTrustedCas()
 });
 
-// State in memory for current rate & manual override.
-// Arranca en null: no existe una tasa certificada hasta consultar el BCV o
-// guardarla a mano. Antes arrancaba en 877.90, una tasa vieja que terminaba
-// registrándose como si fuera la del momento de la transacción.
+// Estado en memoria de la tasa BCV externa. Arranca en null: no existe una
+// tasa certificada hasta consultar el BCV. Antes arrancaba en 877.90, una
+// tasa vieja que terminaba registrándose como la del momento de la transacción.
 let lastCertifiedRate: {
   usdRate: number;
   currentRate: number;
@@ -1065,19 +1080,30 @@ let lastCertifiedRate: {
   isFutureRate: boolean;
   isFutureApplied: boolean;
   futureRateHigher: boolean;
-  source: 'BCV_DIRECT' | 'DOLAR_API_FALLBACK' | 'MANUAL';
+  source: 'BCV_DIRECT' | 'DOLAR_API_FALLBACK';
   checkedAt: string;
   sourceDetails?: string;
-  isManual?: boolean;
 } | null = null;
 
-// Tasa por defecto heredada de versiones anteriores. Si un cliente aún la
-// envía y el servidor tiene una tasa certificada distinta, se ignora.
-const LEGACY_DEFAULT_RATE = 877.90;
-// Variación máxima tolerada entre la tasa del cliente y la certificada.
-const RATE_MAX_DEVIATION = 0.20;
+// La tasa manual es por organización y solo rige el día calendario de Caracas
+// en que se fijó. Se guarda aparte de la tasa BCV para que nunca la pise.
+const manualCertifiedRatesByOrg = new Map<string, ManualRateOverride>();
+// Marca diaria para que un borrado de tasa manual no se reactive al hidratar.
+const manualClearedDayByOrg = new Map<string, string>();
+const orgManualLoadedAt = new Map<string, number>();
+const manualHydrateInflight = new Map<string, Promise<void>>();
+const MANUAL_HYDRATE_TTL_MS = 60_000;
 
-const roundRate = (value: number): number => Math.round(value * 10000) / 10000;
+// Roles autorizados para fijar o quitar la tasa manual de la organización.
+const manualRateRoles = new Set([...adminFamilyRoles, 'gerente general', 'manager', 'owner']);
+
+// Caché breve para evitar scraping externo al BCV en cada cambio de pantalla.
+const BCV_CACHE_TTL_MS = 10 * 60_000;
+const BCV_FAILURE_THROTTLE_MS = 60_000;
+let bcvExternalCache: any = null;
+let bcvExternalCachedAt = 0;
+let bcvExternalInflight: Promise<{ status: number; payload: any; fresh: boolean }> | null = null;
+let bcvLastFailureAt = 0;
 
 class RateUnavailableError extends Error {
   constructor(message = 'No hay una tasa BCV certificada disponible. Actualiza la tasa e inténtalo de nuevo.') {
@@ -1086,55 +1112,61 @@ class RateUnavailableError extends Error {
   }
 }
 
-function getCertifiedRate(): number | null {
+function getBcvCertifiedRate(): number | null {
   const rate = Number(lastCertifiedRate?.appliedRate);
-  return Number.isFinite(rate) && rate > 1 ? rate : null;
+  return isUsableRate(rate) ? roundRate(rate) : null;
+}
+
+/** Tasa y metadatos vigentes de la organización (manual del día o BCV). */
+function getOrgRateMeta(orgId?: string | null): {
+  rate: number | null;
+  source: 'MANUAL' | 'CERTIFICADA' | null;
+  isFutureApplied: boolean;
+  valueDate: string;
+} {
+  const todayKey = caracasDateKey();
+  const manual = orgId ? manualCertifiedRatesByOrg.get(orgId) : undefined;
+  if (isManualRateActiveToday(manual, todayKey) && manual) {
+    return {
+      rate: roundRate(manual.rate),
+      source: 'MANUAL',
+      isFutureApplied: Boolean(manual.isFutureApplied),
+      valueDate: manual.valueDate || lastCertifiedRate?.valueDate || ''
+    };
+  }
+  const rate = getBcvCertifiedRate();
+  return {
+    rate,
+    source: rate ? 'CERTIFICADA' : null,
+    isFutureApplied: Boolean(lastCertifiedRate?.isFutureApplied),
+    valueDate: lastCertifiedRate?.valueDate || ''
+  };
+}
+
+/** Tasa vigente de la organización según su override manual del día o el BCV. */
+function getOrgRateState(orgId?: string | null): { rate: number | null; source: 'MANUAL' | 'CERTIFICADA' | null } {
+  const meta = getOrgRateMeta(orgId);
+  return { rate: meta.rate, source: meta.source };
+}
+
+function isFutureRateAppliedForOrg(orgId?: string | null): boolean {
+  return getOrgRateMeta(orgId).isFutureApplied;
 }
 
 /**
- * Resuelve la tasa con la que se registra una transacción.
- * - Tasa del cliente válida y coherente con la certificada: se usa la suya
- *   (permite tasas manuales o futuras grabadas por el negocio).
- * - Tasa ausente o inválida: se usa la certificada por el servidor.
- * - Sin ninguna tasa disponible: se rechaza la operación (409) en vez de
- *   guardar 1 o una tasa vieja como si fuera la del momento.
+ * Resuelve la tasa con la que se registra una transacción en el servidor.
+ * La tasa enviada por el cliente se ignora: solo cuenta la tasa vigente de la
+ * organización (manual del día o BCV certificada). Sin tasa disponible se
+ * lanza RateUnavailableError para responder 409 en vez de guardar 1 o una tasa
+ * vieja.
  */
-function resolveTransactionRate(providedRate?: any): { rate: number; source: 'CLIENTE' | 'CERTIFICADA'; warning?: string } {
-  const provided = Number(providedRate);
-  const certified = getCertifiedRate();
-
-  if (Number.isFinite(provided) && provided > 1) {
-    // Ignorar la tasa por defecto heredada si ya hay una certificada distinta.
-    if (
-      certified &&
-      Math.abs(provided - LEGACY_DEFAULT_RATE) < 0.0001 &&
-      Math.abs(certified - LEGACY_DEFAULT_RATE) > 0.0001
-    ) {
-      return {
-        rate: certified,
-        source: 'CERTIFICADA',
-        warning: `La tasa informada era la tasa por defecto antigua (${LEGACY_DEFAULT_RATE}); se registró la certificada (${roundRate(certified)}).`
-      };
-    }
-    if (certified && Math.abs(provided - certified) / certified > RATE_MAX_DEVIATION) {
-      return {
-        rate: certified,
-        source: 'CERTIFICADA',
-        warning: `La tasa informada (${roundRate(provided)}) difiere más de un 20 % de la certificada (${roundRate(certified)}); se registró la certificada.`
-      };
-    }
-    return { rate: roundRate(provided), source: 'CLIENTE' };
-  }
-
-  if (certified) {
-    return {
-      rate: certified,
-      source: 'CERTIFICADA',
-      warning: 'La transacción no informó una tasa válida; se registró la tasa BCV certificada.'
-    };
-  }
-
-  throw new RateUnavailableError();
+function resolveTransactionRate(
+  _providedRate: any,
+  orgId?: string | null
+): { rate: number; source: 'MANUAL' | 'CERTIFICADA' } {
+  const state = getOrgRateState(orgId);
+  if (!state.rate || !state.source) throw new RateUnavailableError();
+  return { rate: state.rate, source: state.source };
 }
 
 /** Responde 409 cuando no hay tasa disponible. Devuelve true si ya respondió. */
@@ -1146,29 +1178,118 @@ function sendRateUnavailable(res: any, error: unknown): boolean {
   return false;
 }
 
-function calculateTransactionVES(usdAmount: number, providedRate?: number): { vesAmount: number; rate: number } {
-  const { rate } = resolveTransactionRate(providedRate);
-  const vesAmount = Math.round((usdAmount * rate) * 100) / 100;
-  return { vesAmount, rate };
+function calculateTransactionVES(
+  usdAmount: number,
+  appliedRate: number
+): { vesAmount: number; rate: number } {
+  const rate = roundRate(appliedRate);
+  return { vesAmount: roundMoney(usdAmount * rate), rate };
 }
 
 /**
- * Tasa para la tienda pública: la certificada en memoria o, si el servidor
- * acaba de arrancar, la última guardada en exchange_rates. Nunca inventa una.
+ * Hidrata la tasa manual vigente de la organización desde exchange_rates.
+ * Solo cuenta como activa la última fila si es MANUAL y se creó hoy (Caracas);
+ * una fila posterior de BCV o el tombstone del día la desactivan.
+ */
+async function hydrateManualRateForOrg(orgId: string, force = false): Promise<void> {
+  if (!orgId) return;
+  const now = Date.now();
+  const loadedAt = orgManualLoadedAt.get(orgId) || 0;
+  if (!force && now - loadedAt < MANUAL_HYDRATE_TTL_MS) return;
+  const inflight = manualHydrateInflight.get(orgId);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const todayKey = caracasDateKey();
+      if (manualClearedDayByOrg.get(orgId) === todayKey) {
+        manualCertifiedRatesByOrg.delete(orgId);
+        orgManualLoadedAt.set(orgId, Date.now());
+        return;
+      }
+      const result = await supabaseServiceRestRequest(
+        `exchange_rates?organization_id=eq.${encodeURIComponent(orgId)}&select=rate,is_future_rate,source,observed_at,created_at&order=created_at.desc,observed_at.desc&limit=1`
+      );
+      const row = Array.isArray(result.data) ? result.data[0] : null;
+      const isManualRow = !result.error && row && String(row.source || '').toUpperCase() === 'MANUAL';
+      if (isManualRow) {
+        const rowDay = caracasDateKey(row.created_at || row.observed_at || '');
+        if (rowDay === todayKey && isUsableRate(row.rate)) {
+          const rate = roundRate(row.rate);
+          const isFuture = Boolean(row.is_future_rate);
+          manualCertifiedRatesByOrg.set(orgId, {
+            rate,
+            dayKey: todayKey,
+            currentRate: isFuture ? undefined : rate,
+            futureRate: isFuture ? rate : null,
+            isFutureApplied: isFuture
+          });
+        } else {
+          manualCertifiedRatesByOrg.delete(orgId);
+        }
+      } else if (!result.error) {
+        manualCertifiedRatesByOrg.delete(orgId);
+      }
+      orgManualLoadedAt.set(orgId, Date.now());
+    } catch {
+      orgManualLoadedAt.set(orgId, Date.now());
+    } finally {
+      manualHydrateInflight.delete(orgId);
+    }
+  })();
+  manualHydrateInflight.set(orgId, task);
+  await task;
+}
+
+/**
+ * Deja lista la tasa de la organización antes de atender una petición:
+ * hidrata la tasa manual del día y refresca el BCV si falta o venció la caché.
+ * Nunca bloquea por fallos del BCV.
+ */
+async function ensureRatesReadyForOrg(orgId: string): Promise<void> {
+  if (!orgId) return;
+  try {
+    await hydrateManualRateForOrg(orgId);
+    const bcvAvailable = getBcvCertifiedRate() !== null;
+    const stale = !bcvExternalCachedAt || Date.now() - bcvExternalCachedAt >= BCV_CACHE_TTL_MS;
+    const throttled = bcvLastFailureAt > 0 && Date.now() - bcvLastFailureAt < BCV_FAILURE_THROTTLE_MS;
+    if (!bcvAvailable) {
+      if (!throttled) await fetchCertifiedBcvRate(false);
+    } else if (stale && !throttled) {
+      // Refresco en segundo plano: la petición no espera el portal del BCV.
+      void fetchCertifiedBcvRate(false).catch(() => undefined);
+    }
+  } catch (err) {
+    console.warn('No se pudo preparar la tasa vigente:', err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Tasa vigente de la organización (manual del día o BCV). Úsala en reportes,
+ * reparaciones y pantallas que solo necesitan mostrar la tasa aplicable.
+ */
+async function getOrgCertifiedRate(orgId?: string | null): Promise<number | null> {
+  if (!orgId) return getBcvCertifiedRate();
+  try {
+    await hydrateManualRateForOrg(orgId);
+    const state = getOrgRateState(orgId);
+    if (state.rate) return state.rate;
+    const outcome = await fetchCertifiedBcvRate(false);
+    if (outcome.status === 200 && isUsableRate(outcome.payload?.appliedRate)) {
+      return roundRate(outcome.payload.appliedRate);
+    }
+  } catch {
+    // Sin tasa disponible: el llamador decide cómo mostrarlo.
+  }
+  return getOrgRateState(orgId).rate;
+}
+
+/**
+ * Tasa para la tienda pública (catálogo/checkout sin sesión): manual del día
+ * si existe, o la certificada BCV. Nunca inventa una tasa.
  */
 async function resolvePublicRate(orgId?: string | null): Promise<number | null> {
-  const certified = getCertifiedRate();
-  if (certified) return certified;
-  if (!orgId) return null;
-  try {
-    const result = await supabaseServiceRestRequest(
-      `exchange_rates?organization_id=eq.${encodeURIComponent(orgId)}&select=rate&order=created_at.desc&limit=1`
-    );
-    const persisted = Array.isArray(result.data) && result.data[0] ? Number(result.data[0].rate) : 0;
-    return Number.isFinite(persisted) && persisted > 1 ? persisted : null;
-  } catch {
-    return null;
-  }
+  return getOrgCertifiedRate(orgId);
 }
 
 // Helper to get Caracas date and hour (UTC-4)
@@ -1240,35 +1361,44 @@ function fetchBcvDirectText(url: string, timeoutMs = 7000): Promise<string> {
   });
 }
 
-// Caché breve para evitar scraping externo al BCV en cada cambio de pantalla o carga de layout.
-const BCV_CACHE_TTL_MS = 10 * 60_000;
-let bcvExternalCache: any = null;
-let bcvExternalCachedAt = 0;
-let bcvExternalInflight: Promise<any> | null = null;
-
 // ---------------------------------------------------------------------------
-// 1. ENDPOINT: /api/bcv/rates
+// 1. TASA BCV CERTIFICADA (fetch con caché y single-flight)
 // ---------------------------------------------------------------------------
-app.get('/api/bcv/rates', async (req, res) => {
-  const forceRefresh = req.query.refresh === 'true';
-
-  if (!forceRefresh && bcvExternalCache && (Date.now() - bcvExternalCachedAt < BCV_CACHE_TTL_MS)) {
-    return res.json(bcvExternalCache);
+async function fetchCertifiedBcvRate(
+  forceRefresh = false
+): Promise<{ status: number; payload: any; fresh: boolean }> {
+  if (!forceRefresh && bcvExternalCache && Date.now() - bcvExternalCachedAt < BCV_CACHE_TTL_MS) {
+    return { status: 200, payload: { ...bcvExternalCache }, fresh: true };
   }
+  if (
+    !forceRefresh &&
+    bcvLastFailureAt > 0 &&
+    Date.now() - bcvLastFailureAt < BCV_FAILURE_THROTTLE_MS &&
+    lastCertifiedRate
+  ) {
+    return {
+      status: 200,
+      payload: {
+        ...lastCertifiedRate,
+        sourceDetails: 'Última tasa externa certificada disponible en caché',
+        checkedAt: new Date().toISOString()
+      },
+      fresh: false
+    };
+  }
+  if (bcvExternalInflight) return bcvExternalInflight;
 
-  const fetchRatePayload = async () => {
+  const task = (async (): Promise<{ status: number; payload: any; fresh: boolean }> => {
     const timeInfo = getCaracasTimeInfo();
-
     let usdRate = 0;
     let eurRate = 0;
     let valueDate = timeInfo.todayCaracasStr;
-    let source: 'BCV_DIRECT' | 'DOLAR_API_FALLBACK' | 'MANUAL' = 'BCV_DIRECT';
+    let source: 'BCV_DIRECT' | 'DOLAR_API_FALLBACK' = 'BCV_DIRECT';
     let sourceDetails = 'Extracción directa portal oficial BCV';
-
     let bcvSuccess = false;
+
     try {
       const html = await fetchBcvDirectText('https://www.bcv.org.ve/glosario/cambio-oficial', 4500);
-
       const dolarMatch = html.match(/id=["']dolar["'][\s\S]*?<strong[^>]*>\s*([\d.,]+)\s*<\/strong>/i) ||
                          html.match(/id=["']dolar["'][\s\S]*?<strong>\s*([\d.,]+)\s*<\/strong>/i);
       const euroMatch = html.match(/id=["']euro["'][\s\S]*?<strong[^>]*>\s*([\d.,]+)\s*<\/strong>/i) ||
@@ -1280,17 +1410,14 @@ app.get('/api/bcv/rates', async (req, res) => {
       if (dolarMatch && dolarMatch[1]) {
         const cleanDolar = dolarMatch[1].replace(/\./g, '').replace(',', '.').trim();
         usdRate = parseFloat(cleanDolar);
-
         if (euroMatch && euroMatch[1]) {
           const cleanEuro = euroMatch[1].replace(/\./g, '').replace(',', '.').trim();
           eurRate = parseFloat(cleanEuro);
         }
-
         if (dateMatch && dateMatch[1]) {
           valueDate = dateMatch[1].trim();
         }
-
-        if (usdRate > 0) {
+        if (isUsableRate(usdRate)) {
           bcvSuccess = true;
           source = 'BCV_DIRECT';
           sourceDetails = 'Portal oficial BCV (https://www.bcv.org.ve/glosario/cambio-oficial)';
@@ -1305,17 +1432,13 @@ app.get('/api/bcv/rates', async (req, res) => {
       try {
         source = 'DOLAR_API_FALLBACK';
         sourceDetails = 'Fallback automático ve.dolarapi.com/v1/dolares/oficial';
-
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 3500);
-
         const [dolarRes, euroRes] = await Promise.all([
           fetch('https://ve.dolarapi.com/v1/dolares/oficial', { signal: controller.signal }),
           fetch('https://ve.dolarapi.com/v1/euros/oficial', { signal: controller.signal }).catch(() => null)
         ]);
-
         clearTimeout(timeoutId);
-
         if (dolarRes.ok) {
           const dolarJson: any = await dolarRes.json();
           usdRate = Number(dolarJson.promedio || dolarJson.precio) || 0;
@@ -1323,21 +1446,22 @@ app.get('/api/bcv/rates', async (req, res) => {
             valueDate = new Date(dolarJson.fechaActualizacion).toLocaleDateString('es-VE');
           }
         }
-
         if (euroRes && euroRes.ok) {
           const euroJson: any = await euroRes.json();
           eurRate = Number(euroJson.promedio || euroJson.precio) || 0;
         }
       } catch (error) {
         console.warn('No se pudo consultar el servicio alternativo de tasas:', error);
-        if (lastCertifiedRate && lastCertifiedRate.source !== 'MANUAL') {
+        bcvLastFailureAt = Date.now();
+        if (lastCertifiedRate) {
           return {
             status: 200,
             payload: {
               ...lastCertifiedRate,
               sourceDetails: 'Última tasa externa certificada disponible en caché',
               checkedAt: new Date().toISOString()
-            }
+            },
+            fresh: false
           };
         }
         return {
@@ -1345,88 +1469,169 @@ app.get('/api/bcv/rates', async (req, res) => {
           payload: {
             success: false,
             error: 'No hay una tasa BCV disponible. Intenta de nuevo cuando el servicio esté accesible.'
-          }
+          },
+          fresh: false
         };
       }
     }
 
-    if (!Number.isFinite(usdRate) || usdRate <= 0) {
-      if (lastCertifiedRate && lastCertifiedRate.source !== 'MANUAL') {
+    if (!isUsableRate(usdRate)) {
+      bcvLastFailureAt = Date.now();
+      if (lastCertifiedRate) {
         return {
           status: 200,
           payload: {
             ...lastCertifiedRate,
             sourceDetails: 'Última tasa externa certificada disponible en caché',
             checkedAt: new Date().toISOString()
-          }
+          },
+          fresh: false
         };
       }
       return {
         status: 503,
-        payload: {
-          success: false,
-          error: 'El servicio de tasas no devolvió un valor válido.'
-        }
+        payload: { success: false, error: 'El servicio de tasas no devolvió un valor válido.' },
+        fresh: false
       };
     }
 
     const isDateFuture = valueDate > timeInfo.todayCaracasStr || valueDate > timeInfo.todayCaracasIso;
     const isFutureTime = isDateFuture || timeInfo.isAfter4PM;
-
     let currentRate = usdRate;
     let futureRate: number | null = null;
-
     if (isFutureTime) {
       futureRate = usdRate;
-      currentRate = lastCertifiedRate?.currentRate || (usdRate > 10 ? Math.round((usdRate * 0.998) * 10000) / 10000 : usdRate);
+      currentRate = lastCertifiedRate?.currentRate || (usdRate > 10 ? roundRate(usdRate * 0.998) : usdRate);
     } else {
       currentRate = usdRate;
       futureRate = null;
     }
-
-    let appliedRate = currentRate;
-    let isFutureApplied = false;
-
-    if (futureRate !== null && futureRate > 0) {
-      appliedRate = futureRate;
-      isFutureApplied = true;
-    } else {
-      appliedRate = currentRate;
-      isFutureApplied = false;
-    }
+    const appliedRate = futureRate !== null && futureRate > 0 ? futureRate : currentRate;
+    const isFutureApplied = futureRate !== null && futureRate > 0;
 
     const result = {
-      usdRate: Math.round(appliedRate * 10000) / 10000,
-      currentRate: Math.round(currentRate * 10000) / 10000,
-      futureRate: futureRate ? Math.round(futureRate * 10000) / 10000 : null,
-      appliedRate: Math.round(appliedRate * 10000) / 10000,
-      eurRate: Math.round(eurRate * 10000) / 10000,
+      success: true,
+      usdRate: roundRate(appliedRate),
+      currentRate: roundRate(currentRate),
+      futureRate: futureRate ? roundRate(futureRate) : null,
+      appliedRate: roundRate(appliedRate),
+      eurRate: roundRate(eurRate),
       valueDate,
       isFutureRate: isFutureApplied,
       isFutureApplied,
       futureRateHigher: futureRate !== null && futureRate > currentRate,
       source,
       sourceDetails: isFutureApplied
-        ? `Tasa futura BCV grabada y aplicada (${appliedRate} con fecha valor ${valueDate})`
-        : `Tasa actual BCV grabada y aplicada (${appliedRate})`,
+        ? `Tasa futura BCV grabada y aplicada (${roundRate(appliedRate)} con fecha valor ${valueDate})`
+        : `Tasa actual BCV grabada y aplicada (${roundRate(appliedRate)})`,
       checkedAt: new Date().toISOString()
     };
 
     lastCertifiedRate = result;
     bcvExternalCache = result;
     bcvExternalCachedAt = Date.now();
+    bcvLastFailureAt = 0;
+    return { status: 200, payload: { ...result }, fresh: true };
+  })();
 
-    return { status: 200, payload: result };
-  };
+  bcvExternalInflight = task;
+  try {
+    return await task;
+  } finally {
+    if (bcvExternalInflight === task) bcvExternalInflight = null;
+  }
+}
 
-  if (!bcvExternalInflight || forceRefresh) {
-    bcvExternalInflight = fetchRatePayload().finally(() => {
-      bcvExternalInflight = null;
+// ---------------------------------------------------------------------------
+// ENDPOINT: /api/bcv/rates
+// Devuelve la tasa efectiva de la organización (manual del día o BCV) y, por
+// separado, los datos puros del BCV para que la UI pueda avisar diferencias.
+// ---------------------------------------------------------------------------
+app.get('/api/bcv/rates', async (req: Request, res: AuthenticatedResponse) => {
+  const forceRefresh = req.query.refresh === 'true';
+  let orgId = '';
+  try {
+    const session = await resolveRequestSession(req, res, { updateActivity: false });
+    orgId = session?.local?.organizationId || session?.remote?.organizationId || '';
+  } catch {
+    orgId = '';
+  }
+  if (orgId) {
+    try {
+      await hydrateManualRateForOrg(orgId);
+    } catch {
+      // Sin hidratación se responde con lo que haya en memoria.
+    }
+  }
+
+  const bcvOutcome = await fetchCertifiedBcvRate(forceRefresh);
+  const todayKey = caracasDateKey();
+  const manual = orgId ? manualCertifiedRatesByOrg.get(orgId) : undefined;
+  const manualActive = isManualRateActiveToday(manual, todayKey);
+  const bcvPayload = bcvOutcome.status === 200 ? bcvOutcome.payload : null;
+  const bcvRate =
+    bcvPayload && isUsableRate(bcvPayload.appliedRate) ? roundRate(bcvPayload.appliedRate) : null;
+
+  if (manualActive && manual) {
+    const manualRate = roundRate(manual.rate);
+    const currentRate = roundRate(manual.currentRate ?? manual.rate);
+    const futureRate =
+      manual.futureRate != null && isUsableRate(manual.futureRate)
+        ? roundRate(manual.futureRate)
+        : null;
+    return res.status(200).json({
+      success: true,
+      usdRate: manualRate,
+      currentRate,
+      futureRate,
+      appliedRate: manualRate,
+      eurRate:
+        bcvPayload && isUsableRate(bcvPayload.eurRate)
+          ? roundRate(bcvPayload.eurRate)
+          : roundRate(manualRate * 1.08),
+      valueDate: manual.valueDate || bcvPayload?.valueDate || getCaracasTimeInfo().todayCaracasStr,
+      isFutureRate: Boolean(manual.isFutureApplied),
+      isFutureApplied: Boolean(manual.isFutureApplied),
+      futureRateHigher: futureRate !== null && futureRate > currentRate,
+      source: 'MANUAL',
+      sourceDetails: `Tasa manual vigente de la organización (${manualRate})`,
+      checkedAt: new Date().toISOString(),
+      isManual: true,
+      manualRate,
+      bcvRate,
+      bcvSource: bcvPayload?.source || null,
+      bcvValueDate: bcvPayload?.valueDate || null,
+      bcvIsFutureApplied: Boolean(bcvPayload?.isFutureApplied),
+      bcvCheckedAt: bcvPayload?.checkedAt || null,
+      bcvError: bcvPayload ? undefined : bcvOutcome.payload?.error
     });
   }
 
-  const outcome = await bcvExternalInflight;
-  return res.status(outcome.status).json(outcome.payload);
+  if (bcvOutcome.status !== 200 || !bcvRate) {
+    return res.status(bcvOutcome.status === 200 ? 503 : bcvOutcome.status).json({
+      success: false,
+      error:
+        bcvOutcome.payload?.error ||
+        'No hay una tasa BCV disponible. Intenta de nuevo cuando el servicio esté accesible.',
+      isManual: false,
+      manualRate: null,
+      bcvRate: null
+    });
+  }
+
+  return res.status(200).json({
+    ...bcvOutcome.payload,
+    success: true,
+    appliedRate: bcvRate,
+    usdRate: bcvRate,
+    isManual: false,
+    manualRate: null,
+    bcvRate,
+    bcvSource: bcvPayload.source || null,
+    bcvValueDate: bcvPayload.valueDate || null,
+    bcvIsFutureApplied: Boolean(bcvPayload.isFutureApplied),
+    bcvCheckedAt: bcvPayload.checkedAt || null
+  });
 });
 
 // Endpoint historial de tasas de cambio
@@ -1452,42 +1657,78 @@ app.get('/api/exchange-rates/history', async (_req, res: AuthenticatedResponse) 
 // 2. ENDPOINT: /api/bcv/rates/manual
 // ---------------------------------------------------------------------------
 app.post('/api/bcv/rates/manual', async (req, res: AuthenticatedResponse) => {
-  const { rate, futureRate: manualFutureRate, valueDate, notes } = req.body;
-  const role = res.locals.supabaseContext?.role.toLowerCase();
-
-  if (!role || !['admin', 'superadmin', 'gerente', 'gerente general', 'manager', 'owner'].includes(role)) {
+  const { rate, futureRate: manualFutureRate, valueDate, notes } = req.body || {};
+  const role = String(res.locals.supabaseContext?.role || '').trim().toLowerCase();
+  if (!role || !manualRateRoles.has(role)) {
     return res.status(403).json({
+      success: false,
       error: 'Acción restringida: La intervención manual de tasas requiere privilegios de Administrador.'
     });
   }
+  const orgId = res.locals.supabaseContext!.organizationId;
 
-  const numCurrent = parseFloat(rate);
-  if (!numCurrent || numCurrent <= 0) {
-    return res.status(400).json({ error: 'La tasa manual ingresada debe ser un número positivo válido.' });
+  if (!isUsableRate(rate)) {
+    return res.status(400).json({
+      success: false,
+      error: 'La tasa manual ingresada debe ser un número positivo válido mayor que 1.'
+    });
+  }
+  const numCurrent = roundRate(rate);
+  let numFuture: number | null = null;
+  if (manualFutureRate !== undefined && manualFutureRate !== null && String(manualFutureRate).trim() !== '') {
+    if (!isUsableRate(manualFutureRate)) {
+      return res.status(400).json({
+        success: false,
+        error: 'La tasa futura manual debe ser un número positivo válido mayor que 1.'
+      });
+    }
+    numFuture = roundRate(manualFutureRate);
   }
 
-  const numFuture = manualFutureRate ? parseFloat(manualFutureRate) : null;
   const timeInfo = getCaracasTimeInfo();
+  const todayKey = caracasDateKey();
+  const isFutureApplied = numFuture !== null;
+  const appliedRate = isFutureApplied ? numFuture! : numCurrent;
+  const valueDateResolved = valueDate || timeInfo.todayCaracasStr;
 
-  // Rule: Si existe una tasa futura es la que se grabará, de lo contrario se queda con la tasa actual
-  let appliedRate = numCurrent;
-  let isFutureApplied = false;
-
-  if (numFuture && numFuture > 0) {
-    appliedRate = numFuture;
-    isFutureApplied = true;
-  } else {
-    appliedRate = numCurrent;
-    isFutureApplied = false;
+  const persistResult = await authenticatedSupabaseRestRequest(res, 'exchange_rates', {
+    method: 'POST',
+    body: {
+      organization_id: orgId,
+      base_currency: 'USD',
+      quote_currency: 'VES',
+      rate: appliedRate,
+      is_future_rate: isFutureApplied,
+      source: 'MANUAL',
+      observed_at: new Date().toISOString()
+    }
+  });
+  if (persistResult.error) {
+    return res.status(persistResult.status || 500).json({
+      success: false,
+      error: `No se pudo guardar el historial de la tasa: ${persistResult.error}`
+    });
   }
+
+  // La tasa manual solo vive en el mapa de la organización: no toca la tasa BCV.
+  manualCertifiedRatesByOrg.set(orgId, {
+    rate: appliedRate,
+    dayKey: todayKey,
+    currentRate: numCurrent,
+    futureRate: numFuture,
+    isFutureApplied,
+    valueDate: valueDateResolved
+  });
+  manualClearedDayByOrg.delete(orgId);
+  orgManualLoadedAt.set(orgId, Date.now());
 
   const certifiedRate = {
-    usdRate: Math.round(appliedRate * 10000) / 10000,
-    currentRate: Math.round(numCurrent * 10000) / 10000,
-    futureRate: numFuture ? Math.round(numFuture * 10000) / 10000 : null,
-    appliedRate: Math.round(appliedRate * 10000) / 10000,
-    eurRate: Math.round((appliedRate * 1.08) * 10000) / 10000,
-    valueDate: valueDate || timeInfo.todayCaracasStr,
+    usdRate: appliedRate,
+    currentRate: numCurrent,
+    futureRate: numFuture,
+    appliedRate,
+    eurRate: roundRate(appliedRate * 1.08),
+    valueDate: valueDateResolved,
     isFutureRate: isFutureApplied,
     isFutureApplied,
     futureRateHigher: numFuture !== null && numFuture > numCurrent,
@@ -1499,35 +1740,72 @@ app.post('/api/bcv/rates/manual', async (req, res: AuthenticatedResponse) => {
     checkedAt: new Date().toISOString()
   };
 
+  return res.json({
+    success: true,
+    certifiedRate,
+    appliedRate,
+    isManual: true,
+    message: isFutureApplied
+      ? 'Tasa futura manual grabada y aplicada exitosamente.'
+      : 'Tasa actual manual registrada exitosamente.'
+  });
+});
+
+app.delete('/api/bcv/rates/manual', async (_req: Request, res: AuthenticatedResponse) => {
+  const role = String(res.locals.supabaseContext?.role || '').trim().toLowerCase();
+  if (!role || !manualRateRoles.has(role)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Acción restringida: La intervención manual de tasas requiere privilegios de Administrador.'
+    });
+  }
+  const orgId = res.locals.supabaseContext!.organizationId;
+  const todayKey = caracasDateKey();
+  manualCertifiedRatesByOrg.delete(orgId);
+  manualClearedDayByOrg.set(orgId, todayKey);
+  orgManualLoadedAt.set(orgId, Date.now());
+
+  let bcvOutcome = await fetchCertifiedBcvRate(false);
+  let bcvRate =
+    bcvOutcome.status === 200 && isUsableRate(bcvOutcome.payload?.appliedRate)
+      ? roundRate(bcvOutcome.payload.appliedRate)
+      : null;
+  if (!bcvRate) {
+    bcvOutcome = await fetchCertifiedBcvRate(true);
+    bcvRate =
+      bcvOutcome.status === 200 && isUsableRate(bcvOutcome.payload?.appliedRate)
+        ? roundRate(bcvOutcome.payload.appliedRate)
+        : null;
+  }
+
+  // Dejar una fila no manual como la más reciente evita que un reinicio
+  // reactive la tasa manual antigua del mismo día.
   const persistResult = await authenticatedSupabaseRestRequest(res, 'exchange_rates', {
     method: 'POST',
     body: {
-      organization_id: res.locals.supabaseContext!.organizationId,
+      organization_id: orgId,
       base_currency: 'USD',
       quote_currency: 'VES',
-      rate: appliedRate,
-      is_future_rate: isFutureApplied,
-      source: 'MANUAL',
+      rate: bcvRate || 1,
+      is_future_rate: false,
+      source: bcvRate ? bcvOutcome.payload?.source || 'BCV_DIRECT' : 'MANUAL_REVOKED',
       observed_at: new Date().toISOString()
     }
   });
   if (persistResult.error) {
-    return res.status(persistResult.status).json({
-      success: false,
-      error: `No se pudo guardar el historial de la tasa: ${persistResult.error}`
-    });
+    console.warn('No se pudo registrar el cierre de la tasa manual:', persistResult.error);
   }
-
-  lastCertifiedRate = certifiedRate as any;
-  bcvExternalCache = certifiedRate;
-  bcvExternalCachedAt = Date.now();
 
   return res.json({
     success: true,
-    certifiedRate,
-    message: isFutureApplied
-      ? 'Tasa futura manual grabada y aplicada exitosamente.'
-      : 'Tasa actual manual registrada exitosamente.'
+    isManual: false,
+    appliedRate: bcvRate,
+    certifiedRate: bcvRate,
+    rate: bcvRate,
+    source: bcvRate ? bcvOutcome.payload?.source || 'BCV_DIRECT' : null,
+    message: bcvRate
+      ? 'Tasa manual eliminada. Se aplica la tasa BCV vigente.'
+      : 'Tasa manual eliminada. Actualiza la tasa BCV cuando el servicio esté disponible.'
   });
 });
 
@@ -2828,10 +3106,11 @@ app.post('/api/inventory/adjustments', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Tipo de ajuste no reconocido.' });
     }
 
-    const rate = resolveTransactionRate(exchange_rate).rate;
+    await ensureRatesReadyForOrg(orgId);
+    const rate = resolveTransactionRate(exchange_rate, orgId).rate;
     const unitVal = Number(unit_cost_usd) || Number(product.cost_usd) || Number(product.price_usd) || 0;
-    const totalUsd = Math.round(Math.abs(netDelta) * unitVal * 100) / 100;
-    const totalVes = Math.round(totalUsd * rate * 100) / 100;
+    const totalUsd = roundMoney(Math.abs(netDelta) * unitVal);
+    const totalVes = roundMoney(totalUsd * rate);
 
     const autoDoc = doc_number && doc_number.trim()
       ? doc_number.trim()
@@ -3047,9 +3326,6 @@ app.post('/api/orders', async (req, res) => {
     }
     const effectiveCustomerEmail = sessionEmail || (typeof customer_email === 'string' ? customer_email.trim() : '');
 
-    // Tasa del pedido resuelta en el servidor (nunca 1 ni una tasa vieja).
-    const effectiveRate = resolveTransactionRate(exchange_rate).rate;
-
     // Resolver organización del pedido: sesión autenticada > store_slug / organization_id público > default
     let orderOrgId = (res as AuthenticatedResponse).locals?.supabaseContext?.organizationId || '';
     const requestedSlug = typeof req.body?.store_slug === 'string' ? req.body.store_slug.trim() : '';
@@ -3064,6 +3340,11 @@ app.post('/api/orders', async (req, res) => {
     if (!orderOrgId) {
       orderOrgId = '00000000-0000-0000-0000-000000000001';
     }
+
+    // Ruta pública: preparar e hidratar la tasa de la organización resuelta.
+    await ensureRatesReadyForOrg(orderOrgId);
+    // Tasa del pedido resuelta en el servidor (nunca 1 ni una tasa vieja).
+    const effectiveRate = resolveTransactionRate(exchange_rate, orderOrgId).rate;
 
     // 0. Validación previa de existencia en inventario (bloquear stock insuficiente o negativo)
     // El precio de cada línea sale del catálogo del servidor, nunca del navegador.
@@ -3124,7 +3405,7 @@ app.post('/api/orders', async (req, res) => {
     });
 
     const { vesAmount: totalVES } = calculateTransactionVES(subtotalUSD, effectiveRate);
-    const totalUSD = Math.round(subtotalUSD * 100) / 100;
+    const totalUSD = roundMoney(subtotalUSD);
     const nowIso = new Date().toISOString();
 
     const newOrder = {
@@ -3148,7 +3429,7 @@ app.post('/api/orders', async (req, res) => {
       payment_reference: payment_reference ? String(payment_reference).trim() : null,
       currency: currency === 'VES' ? 'VES' : 'USD',
       exchange_rate: effectiveRate,
-      is_future_rate: Boolean(lastCertifiedRate?.isFutureApplied),
+      is_future_rate: isFutureRateAppliedForOrg(orderOrgId),
       subtotal_usd: totalUSD,
       total_usd: totalUSD,
       total_ves: totalVES,
@@ -3542,7 +3823,7 @@ app.get('/api/public/config', async (_req, res) => {
   }
 
   const effectiveRate = await resolvePublicRate(o?.id);
-  const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
+  const rateDate = getOrgRateMeta(o?.id).valueDate || 'Hoy';
   const resolvedAddress = o?.address?.trim() || DEFAULT_PUBLIC_BUSINESS_PROFILE.address;
   return res.json({
     success: true,
@@ -3618,7 +3899,7 @@ app.get('/api/public/config/:slug', async (_req, res) => {
     }
 
     const effectiveRate = await resolvePublicRate(o.id);
-    const rateDate = lastCertifiedRate?.valueDate || 'Hoy';
+    const rateDate = getOrgRateMeta(o.id).valueDate || 'Hoy';
     const resolvedAddress = o.address?.trim() || DEFAULT_PUBLIC_BUSINESS_PROFILE.address;
     return res.json({
       success: true,
@@ -4534,9 +4815,9 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
       return res.status(400).json({ success: false, error: 'Datos de cotización incompletos (cliente e ítems requeridos).' });
     }
 
-    const rate = resolveTransactionRate(exchangeRate).rate;
+    const rate = resolveTransactionRate(exchangeRate, orgId).rate;
     const subtotal = items.reduce((acc: number, it: any) => acc + (Number(it.quantity) || 1) * (Number(it.unit_price_usd) || 0), 0);
-    const totalVes = Math.round(subtotal * rate * 100) / 100;
+    const totalVes = roundMoney(subtotal * rate);
 
     // Obtener siguiente correlativo de cotización
     const latestSales = await authenticatedSupabaseRestRequest(
@@ -4603,8 +4884,8 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
           name: it.name || 'Producto',
           quantity: q,
           unit_price_usd: p,
-          total_usd: Math.round(p * q * 100) / 100,
-          total_ves: Math.round(p * q * rate * 100) / 100
+          total_usd: roundMoney(p * q),
+          total_ves: roundMoney(p * q * rate)
         };
       });
 
@@ -4643,8 +4924,8 @@ app.post('/api/quotes', async (req, res: AuthenticatedResponse) => {
         name: it.name || 'Producto',
         quantity: q,
         unit_price_usd: p,
-        total_usd: Math.round(p * q * 100) / 100,
-        total_ves: Math.round(p * q * rate * 100) / 100
+        total_usd: roundMoney(p * q),
+        total_ves: roundMoney(p * q * rate)
       };
     });
 
@@ -4741,7 +5022,7 @@ app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
       return res.status(400).json({ success: false, error: 'La cotización no tiene productos para convertir.' });
     }
 
-    const exchangeRate = resolveTransactionRate(quote.exchange_rate).rate;
+    const exchangeRate = resolveTransactionRate(quote.exchange_rate, orgId).rate;
 
     // Verificación de stock: no se permite convertir si falta existencia.
     for (const item of items) {
@@ -4776,7 +5057,9 @@ app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
 
     const subtotalUsd = roundMoney(Number(quote.subtotal_usd) || items.reduce((acc, it) => acc + (Number(it.total_usd) || 0), 0));
     const totalUsd = roundMoney(Number(quote.total_usd) || subtotalUsd);
-    const totalVes = roundMoney(Number(quote.total_ves) || totalUsd * exchangeRate);
+    // La conversión se registra con la tasa vigente del servidor, no con la
+    // tasa histórica que tenía la cotización.
+    const totalVes = roundMoney(totalUsd * exchangeRate);
     const createdAt = new Date().toISOString();
 
     const baseSale: Record<string, any> = {
@@ -4854,14 +5137,15 @@ app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
     const itemsPayload = items.map((it: any) => {
       const qty = Number(it.quantity) || 1;
       const unitPrice = roundMoney(Number(it.unit_price_usd) || 0);
+      const lineTotalUsd = roundMoney(Number(it.total_usd) || qty * unitPrice);
       return {
         sale_id: saleId,
         sku: it.sku || null,
         name: it.name || 'Producto',
         quantity: qty,
         unit_price_usd: unitPrice,
-        total_usd: roundMoney(Number(it.total_usd) || qty * unitPrice),
-        total_ves: roundMoney(Number(it.total_ves) || qty * unitPrice * exchangeRate)
+        total_usd: lineTotalUsd,
+        total_ves: roundMoney(lineTotalUsd * exchangeRate)
       };
     });
     const itemsIns = await authenticatedSupabaseRestRequest(res, 'sale_items', {
@@ -4979,7 +5263,7 @@ app.post('/api/quotes/:id/convert', async (req, res: AuthenticatedResponse) => {
 
         if (!bankMovementOk) {
           const currentBalance = Number(bankAcc.balance) || 0;
-          const updatedBalance = Math.round((currentBalance + depositAmount) * 100) / 100;
+          const updatedBalance = roundMoney(currentBalance + depositAmount);
           const balanceUpd = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bankAcc.id)}`, {
             method: 'PATCH',
             body: { balance: updatedBalance }
@@ -5086,9 +5370,9 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
       }
     }
 
-    const rate = resolveTransactionRate(exchangeRate).rate;
+    const rate = resolveTransactionRate(exchangeRate, orgId).rate;
     const subtotal = items.reduce((acc: number, it: any) => acc + (Number(it.quantity) || 1) * (Number(it.unit_price_usd) || 0), 0);
-    const totalVes = Math.round(subtotal * rate * 100) / 100;
+    const totalVes = roundMoney(subtotal * rate);
 
     const updateData: Record<string, any> = {
       customer_id: customerId || null,
@@ -5131,8 +5415,8 @@ app.patch('/api/quotes/:id', async (req, res: AuthenticatedResponse) => {
         name: it.name || 'Producto',
         quantity: q,
         unit_price_usd: p,
-        total_usd: Math.round(p * q * 100) / 100,
-        total_ves: Math.round(p * q * rate * 100) / 100
+        total_usd: roundMoney(p * q),
+        total_ves: roundMoney(p * q * rate)
       };
     });
 
@@ -5681,12 +5965,12 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
     if (!Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ success: false, error: 'El monto del movimiento debe ser un número positivo.' });
     }
-    const numRate = resolveTransactionRate(rate).rate;
+    const numRate = resolveTransactionRate(rate, res.locals.supabaseContext?.organizationId).rate;
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
     const commType = ['Fija', 'Porcentual'].includes(commissionType) ? commissionType : 'Fija';
     const effectiveCommission = commType === 'Porcentual'
-      ? Math.round(numAmount * (numComm / 100) * 100) / 100
-      : Math.round(numComm * 100) / 100;
+      ? roundMoney(numAmount * (numComm / 100))
+      : roundMoney(numComm);
 
     const concept = typeof movement.concept === 'string' && movement.concept.trim()
       ? movement.concept.trim()
@@ -5781,7 +6065,8 @@ app.post('/api/bank-movements', async (req, res: AuthenticatedResponse) => {
       success: true,
       data: createdMovement,
       bank_account_id: resolvedAccountId,
-      new_balance: null
+      new_balance: null,
+      rate: numRate
     });
   } catch (error) {
     if (sendRateUnavailable(res, error)) return;
@@ -5805,17 +6090,51 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
     if (!sourceAccountId || !targetAccountId || sourceAccountId === targetAccountId) {
       return res.status(400).json({ success: false, error: 'Selecciona cuentas de origen y destino diferentes.' });
     }
-    const numSrcAmount = Number(sourceAmount);
-    const numTgtAmount = Number(targetAmount);
-    if (!Number.isFinite(numSrcAmount) || numSrcAmount <= 0 || !Number.isFinite(numTgtAmount) || numTgtAmount <= 0) {
+    const numSrcAmount = roundMoney(sourceAmount);
+    if (!Number.isFinite(numSrcAmount) || numSrcAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Los montos deben ser números positivos.' });
     }
-    const numRate = resolveTransactionRate(rate).rate;
+    const transferOrgId = res.locals.supabaseContext!.organizationId;
+    const [srcAccRes, tgtAccRes] = await Promise.all([
+      authenticatedSupabaseRestRequest(
+        res,
+        `bank_accounts?id=eq.${encodeURIComponent(String(sourceAccountId))}&select=id,currency,balance`
+      ),
+      authenticatedSupabaseRestRequest(
+        res,
+        `bank_accounts?id=eq.${encodeURIComponent(String(targetAccountId))}&select=id,currency,balance`
+      )
+    ]);
+    const srcAcc = !srcAccRes.error && Array.isArray(srcAccRes.data) ? srcAccRes.data[0] : null;
+    const tgtAcc = !tgtAccRes.error && Array.isArray(tgtAccRes.data) ? tgtAccRes.data[0] : null;
+    if (!srcAcc || !tgtAcc) {
+      return res.status(404).json({
+        success: false,
+        error: 'No se encontró la cuenta de origen o destino en la organización activa.'
+      });
+    }
+    const numRate = resolveTransactionRate(rate, transferOrgId).rate;
+    // El monto destino se calcula en el servidor con la tasa vigente y las
+    // monedas reales de las cuentas; nunca se confía en el enviado por el cliente.
+    const numTgtAmount = roundMoney(
+      computeBankTransferTargetAmount({
+        sourceAmount: numSrcAmount,
+        rate: numRate,
+        sourceCurrency: srcAcc.currency,
+        targetCurrency: tgtAcc.currency
+      })
+    );
+    if (!Number.isFinite(numTgtAmount) || numTgtAmount <= 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'No se pudo calcular el monto destino de la transferencia con la tasa vigente.'
+      });
+    }
     const numComm = Number(commission) >= 0 ? Number(commission) : 0;
     const commType = ['Fija', 'Porcentual'].includes(commissionType) ? commissionType : 'Fija';
     const effectiveCommission = commType === 'Porcentual'
-      ? Math.round(numSrcAmount * (numComm / 100) * 100) / 100
-      : Math.round(numComm * 100) / 100;
+      ? roundMoney(numSrcAmount * (numComm / 100))
+      : roundMoney(numComm);
     const concept = typeof transfer.concept === 'string' && transfer.concept.trim()
       ? transfer.concept.trim()
       : 'Transferencia entre cuentas';
@@ -5902,7 +6221,13 @@ app.post('/api/bank-transfers', async (req, res: AuthenticatedResponse) => {
       }
     }
 
-    return res.json({ success: true, data: transferData });
+    return res.json({
+      success: true,
+      data: transferData,
+      rate: numRate,
+      source_amount: numSrcAmount,
+      target_amount: numTgtAmount
+    });
   } catch (error) {
     if (sendRateUnavailable(res, error)) return;
     return res.status(200).json({ success: false, error: error instanceof Error ? error.message : 'Error procesando la transferencia.' });
@@ -7697,7 +8022,7 @@ app.post('/api/expenses', async (req, res: AuthenticatedResponse) => {
     }
 
     // La tasa del gasto se resuelve aquí: nunca se guarda el default 1.
-    expensePayload.exchange_rate = resolveTransactionRate(expensePayload.exchange_rate).rate;
+    expensePayload.exchange_rate = resolveTransactionRate(expensePayload.exchange_rate, orgId).rate;
 
     let attempts = 0;
     let lastError: string | null = null;
@@ -7879,7 +8204,7 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
 
     const payDate = paidAt || new Date().toISOString().split('T')[0];
     // Tasa del pago resuelta en el servidor (nunca 1 ni una tasa vieja).
-    const paymentRate = resolveTransactionRate(exchangeRate).rate;
+    const paymentRate = resolveTransactionRate(exchangeRate, orgId).rate;
 
     // 1. Registrar pago en expense_payments
     let paymentRow: any = null;
@@ -7913,15 +8238,14 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
         
         if (accList.length > 0) {
           const acc = accList[0];
-          let deductionAmount = numAmount;
-          if (currency && acc.currency && currency !== acc.currency) {
-             deductionAmount = (currency === 'USD' && acc.currency === 'VES')
-               ? numAmount * (exchangeRate || 1.0)
-               : numAmount / (exchangeRate || 1.0);
-          }
-          deductionAmount = Math.round(deductionAmount * 100) / 100;
+          // El monto se normaliza a USD con la tasa del servidor y luego se
+          // expresa en la moneda real de la cuenta bancaria.
+          const amountUsd = String(currency || 'USD').toUpperCase() === 'VES'
+            ? roundMoney(numAmount / paymentRate)
+            : roundMoney(numAmount);
+          const deductionAmount = computeBankAmountForCurrency(amountUsd, paymentRate, acc.currency).amount;
           const currentBalance = Number(acc.balance) || 0;
-          const newBalance = Math.round((currentBalance - deductionAmount) * 100) / 100;
+          const newBalance = roundMoney(currentBalance - deductionAmount);
           
           await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bankAccountId)}`, {
             method: 'PATCH',
@@ -8017,6 +8341,8 @@ app.post('/api/expenses/:id/pay', async (req, res: AuthenticatedResponse) => {
       success: true,
       message: 'Pago de gasto registrado exitosamente.',
       data: updateRes.data || updates,
+      exchange_rate: paymentRate,
+      rate: paymentRate,
       receipt: receiptResult.receipt,
       receiptWarning: receiptResult.warning || null
     });
@@ -8149,10 +8475,8 @@ app.get('/api/sales/report', async (_req, res: AuthenticatedResponse) => {
     warnings: []
   };
 
-  // Ejecutar las 6 consultas independientes en paralelo en vez de esperarlas una tras otra.
-  const [rateRes, salesRes, customersRes, banksRes, paymentsRes, itemsRes] = await Promise.all([
-    authenticatedSupabaseRestRequest(res, 'exchange_rates?select=rate&order=observed_at.desc&limit=1')
-      .catch(() => ({ status: 500, data: null, error: 'error' })),
+  // Ejecutar las consultas independientes en paralelo en vez de esperarlas una tras otra.
+  const [salesRes, customersRes, banksRes, paymentsRes, itemsRes] = await Promise.all([
     authenticatedSupabaseRestRequest(res, 'sales?select=*&doc_type=in.(FACTURA,NOTA)&order=created_at.desc&limit=1000')
       .catch((err: any) => ({ status: 500, data: null, error: err?.message || 'error' })),
     authenticatedSupabaseRestRequest(res, 'customers?select=id,name,doc_number,doc_type,phone&limit=2000')
@@ -8171,8 +8495,9 @@ app.get('/api/sales/report', async (_req, res: AuthenticatedResponse) => {
       .catch((err: any) => ({ status: 500, data: null, error: err?.message || 'error' }))
   ]);
 
-  const rateValue = Array.isArray(rateRes.data) && rateRes.data.length > 0 ? Number(rateRes.data[0]?.rate) : NaN;
-  result.rate = Number.isFinite(rateValue) && rateValue > 0 ? rateValue : (lastCertifiedRate?.appliedRate ?? null);
+  // Tasa vigente de la organización (manual del día o BCV), nunca la última
+  // fila histórica de exchange_rates.
+  result.rate = await getOrgCertifiedRate(orgId);
 
   if (salesRes.error) {
     result.warnings.push(`sales: ${salesRes.error}`);
@@ -8187,10 +8512,17 @@ app.get('/api/sales/report', async (_req, res: AuthenticatedResponse) => {
   result.bankAccounts = banksRes.error ? [] : (banksRes.data || []);
   if (banksRes.error) result.warnings.push(`bank_accounts: ${banksRes.error}`);
 
-  result.payments = paymentsRes.error ? [] : (paymentsRes.data || []);
+  // payments y sale_items no llevan organization_id: se filtran por las ventas
+  // de la organización activa para no exponer filas de otros inquilinos.
+  const orgSaleIds = new Set((result.sales || []).map((s: any) => s?.id).filter(Boolean));
+  result.payments = paymentsRes.error
+    ? []
+    : (paymentsRes.data || []).filter((p: any) => orgSaleIds.has(p.sale_id));
   if (paymentsRes.error) result.warnings.push(`payments: ${paymentsRes.error}`);
 
-  result.saleItems = itemsRes.error ? [] : (itemsRes.data || []);
+  result.saleItems = itemsRes.error
+    ? []
+    : (itemsRes.data || []).filter((it: any) => orgSaleIds.has(it.sale_id));
   if (itemsRes.error) result.warnings.push(`sale_items: ${itemsRes.error}`);
 
   return res.json(result);
@@ -8200,8 +8532,6 @@ app.get('/api/sales/report', async (_req, res: AuthenticatedResponse) => {
 // EMISION DE VENTAS (POS): el flujo completo corre en el servidor. El navegador
 // nunca consulta Supabase directamente, evitando errores de clave de API.
 // ---------------------------------------------------------------------------
-const roundMoney = (value: any): number => Math.round((Number(value) || 0) * 100) / 100;
-
 const isValidUuid = (val?: string | null): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
@@ -8650,9 +8980,10 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
     }
 
     // 2. Insertar la venta (organization_id es inyectado por el servidor)
-    // La tasa se resuelve en el servidor: nunca se guarda 1 ni una tasa vieja.
-    const saleRateInfo = resolveTransactionRate(saleInput.exchange_rate);
-    if (saleRateInfo.warning) warnings.push(saleRateInfo.warning);
+    // La tasa se resuelve en el servidor: nunca se guarda 1 ni una tasa vieja
+    // ni se acepta la tasa que envíe el navegador.
+    const saleOrgId = res.locals?.supabaseContext?.organizationId || '';
+    const saleRateInfo = resolveTransactionRate(saleInput.exchange_rate, saleOrgId);
     const saleTotalUsd = roundMoney(saleInput.total_usd);
     // Descuento y cargos adicionales tal como se escribieron en caja; quedan
     // guardados en la factura para auditoría y para los reportes.
@@ -8724,18 +9055,14 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       tax_usd: roundMoney(saleInput.tax_usd),
       igtf_usd: roundMoney(saleInput.igtf_usd),
       total_usd: saleTotalUsd,
-      // Si el servidor tuvo que corregir la tasa, el total en Bs se recalcula
-      // para que coincida con la tasa realmente registrada.
-      total_ves: saleRateInfo.source === 'CLIENTE' && Number(saleInput.total_ves) > 0
-        ? roundMoney(saleInput.total_ves)
-        : roundMoney(saleTotalUsd * saleRateInfo.rate),
+      // El total en Bs siempre se calcula con la tasa vigente del servidor.
+      total_ves: roundMoney(saleTotalUsd * saleRateInfo.rate),
       notes: saleInput.notes || null,
       created_at: saleInput.created_at || new Date().toISOString()
     };
 
     // Sello de integridad encadenado (0042). Si la base aún no tiene las
     // columnas, la venta se registra igual y queda sin sello.
-    const saleOrgId = res.locals?.supabaseContext?.organizationId || '';
     // Guardia anti-duplicado: evita reintentos/doble click con mismo documento en la organización.
     if (saleOrgId && cleanSale.doc_number) {
       const dup = await authenticatedSupabaseRestRequest(res, `sales?select=id,doc_number&organization_id=eq.${encodeURIComponent(saleOrgId)}&doc_type=eq.${encodeURIComponent(String(cleanSale.doc_type || 'FACTURA'))}&doc_number=eq.${encodeURIComponent(String(cleanSale.doc_number))}&limit=1`);
@@ -8877,22 +9204,35 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       }
     }
 
-    // 4. Pagos (tolerante: la tabla puede no existir en el esquema actual)
-    if (paymentInputs.length > 0) {
-      const paymentsPayload = paymentInputs.map((p: any) => ({
-        sale_id: saleId,
+    // 4. Pagos canónicos: el monto en Bs siempre se calcula con la tasa
+    // resuelta por el servidor y se devuelve en el mismo orden recibido para
+    // que caja y Móvil 2 registren el banco con estos importes exactos.
+    const canonicalPayments = paymentInputs.map((p: any) => {
+      const amounts = computePaymentAmounts(p.amount_usd, saleRateInfo.rate);
+      return {
         method: p.method || 'Efectivo',
-        amount_usd: roundMoney(p.amount_usd),
-        amount_ves: roundMoney(p.amount_ves),
-        exchange_rate: Number(p.exchange_rate) > 1 ? roundRate(Number(p.exchange_rate)) : cleanSale.exchange_rate,
-        bank_account_id: isValidUuid(p.bank_account_id) ? p.bank_account_id : null
+        amount_usd: amounts.amountUsd,
+        amount_ves: amounts.amountVes,
+        exchange_rate: amounts.rate,
+        bank_account_id: isValidUuid(p.bank_account_id) ? p.bank_account_id : null,
+        reference: p.reference ? String(p.reference).trim() : null
+      };
+    });
+    if (canonicalPayments.length > 0) {
+      const paymentsPayload = canonicalPayments.map((p) => ({
+        sale_id: saleId,
+        method: p.method,
+        amount_usd: p.amount_usd,
+        amount_ves: p.amount_ves,
+        exchange_rate: p.exchange_rate,
+        bank_account_id: p.bank_account_id
       }));
       const payIns = await authenticatedSupabaseRestRequest(res, 'payments', { method: 'POST', body: paymentsPayload });
       if (payIns.error) {
         warnings.push(`Los pagos no fueron registrados en tesorería: ${payIns.error}`);
       }
       // El abono a la cuenta bancaria y el movimiento bancario se realizan desde el cliente
-      // vía /api/bank-movements (evita duplicar el saldo).
+      // vía /api/bank-movements con los importes canónicos devueltos aquí.
     }
 
     // 6. Descuento de inventario y kárdex de movimientos
@@ -8986,7 +9326,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
 
     // 7. Crédito: registro en cuentas por cobrar + abono inicial
     if (cleanSale.payment_type === 'CREDITO' && cleanSale.customer_id) {
-      const totalPaidUsd = paymentInputs.reduce((sum, p) => sum + (Number(p.amount_usd) || 0), 0);
+      const totalPaidUsd = canonicalPayments.reduce((sum, p) => sum + p.amount_usd, 0);
       const balanceUsd = Math.max(0, roundMoney(cleanSale.total_usd - totalPaidUsd));
       const receivableStatus = balanceUsd <= 0.01 ? 'PAGADA' : (totalPaidUsd > 0.01 ? 'PARCIAL' : 'PENDIENTE');
 
@@ -9007,15 +9347,16 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       } else {
         const recRow = Array.isArray(recIns.data) ? recIns.data[0] : recIns.data;
         if (recRow?.id && totalPaidUsd > 0.01) {
-          for (const p of paymentInputs) {
+          for (const p of canonicalPayments) {
+            if (!(p.amount_usd > 0)) continue;
             try {
               const paymentRow = {
                 receivable_id: recRow.id,
-                bank_account_id: isValidUuid(p.bank_account_id) ? p.bank_account_id : null,
-                amount_usd: roundMoney(p.amount_usd),
-                amount_ves: roundMoney(p.amount_ves),
-                exchange_rate: Number(p.exchange_rate) > 1 ? roundRate(Number(p.exchange_rate)) : cleanSale.exchange_rate,
-                payment_method: p.method || 'Efectivo',
+                bank_account_id: p.bank_account_id,
+                amount_usd: p.amount_usd,
+                amount_ves: p.amount_ves,
+                exchange_rate: p.exchange_rate,
+                payment_method: p.method,
                 reference: p.reference || cleanSale.doc_number,
                 payment_date: new Date().toISOString()
               };
@@ -9052,7 +9393,7 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       // por lo que no puede insertarse en Supabase. Se persiste en el respaldo
       // local para que aparezca en el resumen de CxC (hasta registrar al cliente;
       // la migración 0025 permitirá esto en Supabase).
-      const localPaidUsd = paymentInputs.reduce((sum, p) => sum + (Number(p.amount_usd) || 0), 0);
+      const localPaidUsd = canonicalPayments.reduce((sum, p) => sum + p.amount_usd, 0);
       const localBalance = Math.max(0, roundMoney(cleanSale.total_usd - localPaidUsd));
       const localStatus = localBalance <= 0.01 ? 'PAGADA' : (localPaidUsd > 0.01 ? 'PARCIAL' : 'PENDIENTE');
       try {
@@ -9083,9 +9424,16 @@ app.post('/api/sales', async (req, res: AuthenticatedResponse) => {
       integrityHash: saleIntegrityHash,
       previousHash: salePreviousHash,
       chainSeq: saleChainSeq,
+      exchange_rate: saleRateInfo.rate,
+      rate: saleRateInfo.rate,
+      rate_source: saleRateInfo.source,
+      total_usd: saleTotalUsd,
+      total_ves: cleanSale.total_ves,
+      payments: canonicalPayments,
       warnings
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error del servidor al emitir la venta.' });
   }
 });
@@ -9301,10 +9649,9 @@ function savePersistedPurchase(purchase: any) {
 async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> {
   let dbItems: any[] = [];
   try {
-    const [primaryRes, directPaymentsRes] = await Promise.all([
-      supabaseRestRequest(`accounts_receivable?select=*,customers(*),receivable_payments(*),sales(*,sale_items(*))&organization_id=eq.${encodeURIComponent(orgId)}&order=created_at.desc`),
-      supabaseRestRequest('receivable_payments?select=*&order=payment_date.desc')
-    ]);
+    const primaryRes = await supabaseRestRequest(
+      `accounts_receivable?select=*,customers(*),receivable_payments(*),sales(*,sale_items(*))&organization_id=eq.${encodeURIComponent(orgId)}&order=created_at.desc`
+    );
 
     if (!primaryRes.error && Array.isArray(primaryRes.data)) {
       dbItems = primaryRes.data;
@@ -9313,6 +9660,19 @@ async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> 
       if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
         dbItems = fallbackRes.data;
       }
+    }
+
+    // receivable_payments no tiene organization_id: se consulta solo por las
+    // cuentas por cobrar de la organización activa.
+    const recIds = dbItems.map((r: any) => r.id).filter(Boolean);
+    let directPaymentsRes: { error?: string; data?: any } = { data: [] };
+    if (recIds.length > 0) {
+      const recFilter = recIds
+        .map((rid: any) => `"${String(rid).replace(/"/g, '')}"`)
+        .join(',');
+      directPaymentsRes = await supabaseRestRequest(
+        `receivable_payments?receivable_id=in.(${recFilter})&order=payment_date.desc`
+      );
     }
 
     const saleIds = dbItems.map((r: any) => r.sale_id).filter(Boolean);
@@ -9324,6 +9684,7 @@ async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> 
       }
     }
 
+    const orgRateForRepair = await getOrgCertifiedRate(orgId);
     const directPaymentsMap = new Map<string, any[]>();
     if (!directPaymentsRes.error && Array.isArray(directPaymentsRes.data)) {
       for (const p of directPaymentsRes.data) {
@@ -9359,18 +9720,18 @@ async function fetchReconciledAccountsReceivable(orgId: string): Promise<any[]> 
       const mergedPayments = Array.from(payMap.values());
       const total = Number(item.total_usd) || 0;
       const balance = Number(item.balance_usd != null ? item.balance_usd : 0);
-      const paidDiff = Math.round(Math.max(0, total - balance) * 100) / 100;
+      const paidDiff = roundMoney(Math.max(0, total - balance));
       const currentSum = mergedPayments.reduce((s: number, p: any) => s + (Number(p.amount_usd) || 0), 0);
 
       if (paidDiff > currentSum + 0.01) {
-        const missing = Math.round((paidDiff - currentSum) * 100) / 100;
-        // Sin tasa histórica se usa la certificada; nunca una tasa inventada.
-        const repairRate = Number(item.sales?.exchange_rate || item.exchange_rate) || getCertifiedRate() || 0;
+        const missing = roundMoney(paidDiff - currentSum);
+        // Sin tasa histórica se usa la tasa vigente de la organización; nunca una tasa inventada.
+        const repairRate = Number(item.sales?.exchange_rate || item.exchange_rate) || orgRateForRepair || 0;
         mergedPayments.unshift({
           id: `pago-registrado-${item.id}`,
           receivable_id: item.id,
           amount_usd: missing,
-          amount_ves: Math.round(missing * repairRate * 100) / 100,
+          amount_ves: roundMoney(missing * repairRate),
           exchange_rate: repairRate,
           payment_method: 'Cancelación registrada',
           reference: 'PAGO-COMPLETO',
@@ -9930,12 +10291,13 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
 
     const orgId = res.locals.supabaseContext!.organizationId;
     // Tasa del abono resuelta en el servidor (nunca 1 ni una tasa vieja).
-    const paymentRate = resolveTransactionRate(exchange_rate).rate;
+    const paymentRate = resolveTransactionRate(exchange_rate, orgId).rate;
+    const canonical = computePaymentAmounts(amt, paymentRate);
 
-    // 1. Obtener registro actual
+    // 1. Obtener registro actual (solo de la organización activa)
     let currentRec: any = null;
     const fetchRes = await supabaseRestRequest(
-      `accounts_receivable?id=eq.${encodeURIComponent(id)}&select=*,customers(name,doc_number,doc_type,phone,email)&limit=1`
+      `accounts_receivable?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}&select=*,customers(name,doc_number,doc_type,phone,email)&limit=1`
     );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentRec = fetchRes.data[0];
@@ -9950,15 +10312,60 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
 
     const currentTotal = Number(currentRec.total_usd) || 0;
     const currentBalance = Number(currentRec.balance_usd != null ? currentRec.balance_usd : currentTotal);
-    const newRemaining = Math.max(0, Math.round((currentBalance - amt) * 100) / 100);
+    const newRemaining = Math.max(0, roundMoney(currentBalance - canonical.amountUsd));
     const newStatus = newRemaining <= 0 ? 'PAGADO' : 'PARCIAL';
+
+    // Resolver la cuenta bancaria destino antes de registrar el abono para
+    // guardar el banco correcto y mover el importe en la moneda de la cuenta.
+    const requestedCurrency = String(req.body?.currency || '').trim().toUpperCase();
+    const methodStr = String(payment_method || '').toLowerCase();
+    const explicitUsd =
+      methodStr.includes('usd') ||
+      methodStr.includes('dolar') ||
+      methodStr.includes('dólar') ||
+      methodStr.includes('divisa');
+    const explicitVes =
+      methodStr.includes('ves') ||
+      methodStr.includes('bolivar') ||
+      methodStr.includes('bolívar') ||
+      /\bbs\b/.test(methodStr) ||
+      methodStr.includes('pago movil') ||
+      methodStr.includes('pago móvil');
+    let resolvedBankAccount: any = null;
+    let targetBankAccountId: string | null = bank_account_id || null;
+    try {
+      const accListRes = await authenticatedSupabaseRestRequest(res, 'bank_accounts?select=*');
+      const accountsList: any[] = (!accListRes.error && Array.isArray(accListRes.data)) ? accListRes.data : [];
+      if (targetBankAccountId) {
+        resolvedBankAccount = accountsList.find((a: any) => a.id === targetBankAccountId) || null;
+        if (!resolvedBankAccount) targetBankAccountId = null;
+      }
+      if (!resolvedBankAccount && accountsList.length > 0) {
+        const legacyUsdHint =
+          Number(amount_ves) > 0 && Math.abs(Number(amount_ves) - amt) < 0.01 && !explicitVes;
+        const wantsUsd = explicitUsd || (!explicitVes && (requestedCurrency === 'USD' || legacyUsdHint));
+        if (wantsUsd) {
+          resolvedBankAccount =
+            accountsList.find((a: any) => a.currency === 'USD' && a.status === 'Activo') ||
+            accountsList.find((a: any) => a.currency === 'USD');
+        } else {
+          resolvedBankAccount =
+            accountsList.find((a: any) => a.currency === 'VES' && a.status === 'Activo') ||
+            accountsList.find((a: any) => a.currency === 'VES');
+        }
+        if (!resolvedBankAccount) resolvedBankAccount = accountsList[0];
+        if (resolvedBankAccount) targetBankAccountId = resolvedBankAccount.id;
+      }
+    } catch {
+      resolvedBankAccount = null;
+    }
 
     const paymentRecord = {
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'rec-pay-' + Date.now(),
       receivable_id: id,
-      bank_account_id: bank_account_id || null,
-      amount_usd: amt,
-      amount_ves: Number(amount_ves) || (amt * paymentRate),
+      bank_account_id: targetBankAccountId,
+      amount_usd: canonical.amountUsd,
+      amount_ves: canonical.amountVes,
       exchange_rate: paymentRate,
       payment_method: payment_method || 'Abono en cuenta',
       reference: reference || 'PAGO',
@@ -9988,7 +10395,7 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
     }
 
     try {
-      await supabaseRestRequest(`accounts_receivable?id=eq.${encodeURIComponent(id)}`, {
+      await supabaseRestRequest(`accounts_receivable?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}`, {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
         body: {
@@ -10000,69 +10407,68 @@ app.post('/api/accounts-receivable/:id/payments', async (req, res: Authenticated
       console.warn('Aviso actualizando balance de accounts_receivable en Supabase:', e);
     }
 
-    // 2.b Asegurar que el saldo bancario y el movimiento queden registrados en la cuenta bancaria adecuada
-    let targetBankAccountId = bank_account_id || null;
+    // 2.b Saldo bancario y movimiento en la cuenta resuelta (RPC atómica con respaldo manual)
     try {
-      let bAcc: any = null;
-      const accListRes = await authenticatedSupabaseRestRequest(res, 'bank_accounts?select=*');
-      const accountsList: any[] = (!accListRes.error && Array.isArray(accListRes.data)) ? accListRes.data : [];
-
-      if (targetBankAccountId) {
-        bAcc = accountsList.find((a: any) => a.id === targetBankAccountId);
-      }
-
-      // Si no se envió ID o no se encontró, resolver según moneda o método
-      if (!bAcc && accountsList.length > 0) {
-        const methodStr = (payment_method || '').toLowerCase();
-        const wantsUsd = methodStr.includes('usd') || methodStr.includes('dolar') || (amt > 0 && (!amount_ves || Number(amount_ves) === amt));
-        if (wantsUsd) {
-          bAcc = accountsList.find((a: any) => a.currency === 'USD' && a.status === 'Activo') ||
-                 accountsList.find((a: any) => a.currency === 'USD');
-        } else {
-          bAcc = accountsList.find((a: any) => a.currency === 'VES' && a.status === 'Activo') ||
-                 accountsList.find((a: any) => a.currency === 'VES');
-        }
-        if (!bAcc) bAcc = accountsList[0];
-        if (bAcc) targetBankAccountId = bAcc.id;
-      }
-
-      if (bAcc && targetBankAccountId) {
-        paymentRecord.bank_account_id = targetBankAccountId;
-        const depositAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * paymentRate)) : amt;
-        const newBal = Math.round(((Number(bAcc.balance) || 0) + depositAmt) * 100) / 100;
-
-        await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(targetBankAccountId)}`, {
-          method: 'PATCH',
-          headers: { 'Prefer': 'return=representation' },
-          body: { balance: newBal }
-        });
-        try {
-          savePersistedBankAccount({ ...bAcc, balance: newBal });
-        } catch {}
-
+      if (resolvedBankAccount && targetBankAccountId) {
+        const bankAmount = computeBankAmountForCurrency(canonical.amountUsd, paymentRate, resolvedBankAccount.currency);
         const refMatch = reference || `COBRO-${Date.now().toString().slice(-6)}`;
-        const mov = {
-          id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now(),
-          organization_id: bAcc.organization_id || orgId,
-          bank_account_id: targetBankAccountId,
-          type: 'ENTRADA',
-          concept: `Cobro de CxC - ${currentRec.customer_name || 'Cliente'} (${currentRec.doc_number || id})`,
-          reference: refMatch,
-          user_name: 'Gerente / Cobranzas',
-          rate: paymentRate,
-          commission: 0,
-          commission_type: 'Fija',
-          amount: depositAmt,
-          created_at: new Date().toISOString()
-        };
-        savePersistedBankMovement(mov);
+        const concept = `Cobro de CxC - ${currentRec.customer_name || 'Cliente'} (${currentRec.doc_number || id})`;
+        let bankMoved = false;
         try {
-          await authenticatedSupabaseRestRequest(res, 'bank_movements', {
-            method: 'POST',
+          const rpcBody = {
+            p_bank_account_id: targetBankAccountId,
+            p_type: 'ENTRADA',
+            p_amount: bankAmount.amount,
+            p_rate: paymentRate,
+            p_concept: concept,
+            p_reference: refMatch,
+            p_commission: 0,
+            p_commission_type: 'Fija'
+          };
+          const rpcRes = await callAtomicBankRpc(
+            res,
+            'rpc/record_bank_movement_v2',
+            rpcBody,
+            'rpc/record_bank_movement',
+            rpcBody
+          );
+          bankMoved = !rpcRes.error && Boolean(rpcRes.data);
+        } catch {
+          bankMoved = false;
+        }
+        if (!bankMoved) {
+          const newBal = roundMoney((Number(resolvedBankAccount.balance) || 0) + bankAmount.amount);
+          await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(targetBankAccountId)}`, {
+            method: 'PATCH',
             headers: { 'Prefer': 'return=representation' },
-            body: mov
+            body: { balance: newBal }
           });
-        } catch {}
+          try {
+            savePersistedBankAccount({ ...resolvedBankAccount, balance: newBal });
+          } catch {}
+          const mov = {
+            id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now(),
+            organization_id: resolvedBankAccount.organization_id || orgId,
+            bank_account_id: targetBankAccountId,
+            type: 'ENTRADA',
+            concept,
+            reference: refMatch,
+            user_name: 'Gerente / Cobranzas',
+            rate: paymentRate,
+            commission: 0,
+            commission_type: 'Fija',
+            amount: bankAmount.amount,
+            created_at: new Date().toISOString()
+          };
+          savePersistedBankMovement(mov);
+          try {
+            await authenticatedSupabaseRestRequest(res, 'bank_movements', {
+              method: 'POST',
+              headers: { 'Prefer': 'return=representation' },
+              body: mov
+            });
+          } catch {}
+        }
       }
     } catch (bankErr) {
       console.warn('Aviso actualizando cuenta bancaria desde abono CxC:', bankErr);
@@ -10310,7 +10716,7 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
     const raw = req.body || {};
     const amount = parseMoney(raw.amount_original);
     const currency = String(raw.currency || 'USD').toUpperCase() === 'VES' ? 'VES' : 'USD';
-    const rate = resolveTransactionRate(raw.exchange_rate).rate;
+    const rate = resolveTransactionRate(raw.exchange_rate, orgId).rate;
 
     if (!raw.customer_id) {
       return res.status(400).json({ success: false, error: 'El cliente es obligatorio.' });
@@ -10349,7 +10755,7 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
     // Comprobante de 8 dígitos del anticipo recibido (no bloquea el registro).
     const advance = rpc.data?.advance || {};
     const customer = await fetchOperationReceiptParty('customers', advance.customer_id || raw.customer_id, orgId);
-    const advanceUsd = parseMoney(advance.amount_usd) || (currency === 'USD' ? amount : Math.round((amount / rate) * 100) / 100);
+    const advanceUsd = parseMoney(advance.amount_usd) || (currency === 'USD' ? amount : roundMoney(amount / rate));
     const receipt = await issueOperationReceipt({
       organizationId: orgId,
       type: 'ANTICIPO_CLIENTE',
@@ -10366,7 +10772,7 @@ app.post('/api/customer-advances', async (req, res: AuthenticatedResponse) => {
       docNumber: advance.advance_number || null,
       concept: 'Anticipo recibido del cliente',
       amountUsd: advanceUsd,
-      amountVes: Math.round(advanceUsd * rate * 100) / 100,
+      amountVes: roundMoney(advanceUsd * rate),
       exchangeRate: rate,
       currency,
       paymentMethod: advance.payment_method || raw.payment_method || null,
@@ -10507,6 +10913,8 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
       return res.status(400).json({ success: false, error: 'La cuenta bancaria de la devolución es obligatoria.' });
     }
 
+    // La devolución es una salida de dinero: se registra a la tasa vigente.
+    const refundRate = resolveTransactionRate(raw.exchange_rate, orgId).rate;
     const rpc = await authenticatedSupabaseRestRequest(res, 'rpc/customer_advance_refund', {
       method: 'POST',
       body: {
@@ -10514,7 +10922,7 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
         p_advance_id: id,
         p_bank_account_id: raw.bank_account_id,
         p_amount_usd: amount,
-        p_exchange_rate: Number(raw.exchange_rate) > 0 ? Number(raw.exchange_rate) : null,
+        p_exchange_rate: refundRate,
         p_reference: raw.reference || null,
         p_notes: raw.notes || null,
         p_created_by: raw.created_by || res.locals.supabaseContext?.userEmail || 'Sistema',
@@ -10532,7 +10940,7 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
     // Comprobante de devolución/anulación (no bloquea la operación).
     const advance = rpc.data?.advance || {};
     const customer = await fetchOperationReceiptParty('customers', advance.customer_id, orgId);
-    const advanceRate = parseMoney(raw.exchange_rate) || parseMoney(advance.exchange_rate) || 1;
+    const advanceRate = refundRate;
     const afterBalance = parseMoney(advance.balance_usd);
     const receipt = await issueOperationReceipt({
       organizationId: orgId,
@@ -10550,7 +10958,7 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
       docNumber: advance.advance_number || null,
       concept: isVoid ? 'Anulación de anticipo sin uso' : 'Devolución de saldo a favor del cliente',
       amountUsd: amount,
-      amountVes: Math.round(amount * advanceRate * 100) / 100,
+      amountVes: roundMoney(amount * advanceRate),
       exchangeRate: advanceRate,
       currency: 'USD',
       paymentMethod: 'Devolución a cuenta bancaria',
@@ -10573,6 +10981,7 @@ app.post('/api/customer-advances/:id/refund', async (req, res: AuthenticatedResp
       receiptWarning: receipt.warning || null
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error devolviendo el anticipo.' });
   }
 });
@@ -10602,6 +11011,8 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
       return res.status(400).json({ success: false, error: 'El anticipo tiene aplicaciones registradas. Debe reversarlas antes de anularlo.' });
     }
     const voidAmountUsd = parseMoney(currentAdvance.balance_usd);
+    // La anulación devuelve dinero: se registra a la tasa vigente.
+    const voidRate = resolveTransactionRate(raw.exchange_rate, orgId).rate;
 
     const rpc = await authenticatedSupabaseRestRequest(res, 'rpc/customer_advance_refund', {
       method: 'POST',
@@ -10610,7 +11021,7 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
         p_advance_id: id,
         p_bank_account_id: raw.bank_account_id || currentAdvance.bank_account_id,
         p_amount_usd: voidAmountUsd,
-        p_exchange_rate: Number(raw.exchange_rate) > 0 ? Number(raw.exchange_rate) : null,
+        p_exchange_rate: voidRate,
         p_reference: raw.reference || null,
         p_notes: raw.notes || 'Anulación de anticipo sin uso',
         p_created_by: raw.created_by || res.locals.supabaseContext?.userEmail || 'Sistema',
@@ -10628,7 +11039,7 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
     // Comprobante de anulación (el saldo se devuelve completo).
     const advance = rpc.data?.advance || {};
     const customer = await fetchOperationReceiptParty('customers', advance.customer_id || currentAdvance.customer_id || null, orgId);
-    const advanceRate = parseMoney(raw.exchange_rate) || parseMoney(advance.exchange_rate) || parseMoney(currentAdvance.exchange_rate) || 1;
+    const advanceRate = voidRate;
     const afterBalance = parseMoney(advance.balance_usd);
     const receipt = await issueOperationReceipt({
       organizationId: orgId,
@@ -10646,7 +11057,7 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
       docNumber: advance.advance_number || currentAdvance.advance_number || null,
       concept: 'Anulación de anticipo sin uso',
       amountUsd: voidAmountUsd,
-      amountVes: Math.round(voidAmountUsd * advanceRate * 100) / 100,
+      amountVes: roundMoney(voidAmountUsd * advanceRate),
       exchangeRate: advanceRate,
       currency: 'USD',
       paymentMethod: 'Devolución a cuenta bancaria',
@@ -10669,6 +11080,7 @@ app.post('/api/customer-advances/:id/void', async (req, res: AuthenticatedRespon
       receiptWarning: receipt.warning || null
     });
   } catch (err: any) {
+    if (sendRateUnavailable(res, err)) return;
     return res.status(200).json({ success: false, error: err?.message || 'Error anulando el anticipo.' });
   }
 });
@@ -11062,10 +11474,9 @@ async function fetchReconciledAccountsPayable(orgId: string): Promise<any[]> {
   let dbItems: any[] = [];
 
   try {
-    const [result, directPaymentsRes] = await Promise.all([
-      supabaseRestRequest(`accounts_payable?select=*,payable_payments(*),suppliers(id,name,doc_number,phone,email,contact_person)&organization_id=eq.${encodeURIComponent(orgId)}&order=created_at.desc`),
-      supabaseRestRequest('payable_payments?select=*&order=payment_date.desc')
-    ]);
+    const result = await supabaseRestRequest(
+      `accounts_payable?select=*,payable_payments(*),suppliers(id,name,doc_number,phone,email,contact_person)&organization_id=eq.${encodeURIComponent(orgId)}&order=created_at.desc`
+    );
 
     if (!result.error && Array.isArray(result.data)) {
       dbItems = result.data;
@@ -11081,6 +11492,18 @@ async function fetchReconciledAccountsPayable(orgId: string): Promise<any[]> {
       }
     }
 
+    // payable_payments no tiene organization_id: se consulta solo por las
+    // cuentas por pagar de la organización activa.
+    const payableIds = dbItems.map((r: any) => r.id).filter(Boolean);
+    let directPaymentsRes: { error?: string; data?: any } = { data: [] };
+    if (payableIds.length > 0) {
+      const payableFilter = payableIds
+        .map((pid: any) => `"${String(pid).replace(/"/g, '')}"`)
+        .join(',');
+      directPaymentsRes = await supabaseRestRequest(
+        `payable_payments?payable_id=in.(${payableFilter})&order=payment_date.desc`
+      );
+    }
     const directPaymentsMap = new Map<string, any[]>();
     if (!directPaymentsRes.error && Array.isArray(directPaymentsRes.data)) {
       for (const p of directPaymentsRes.data) {
@@ -11132,25 +11555,26 @@ async function fetchReconciledAccountsPayable(orgId: string): Promise<any[]> {
     }
   }
 
+  const orgRateForRepair = await getOrgCertifiedRate(orgId);
   for (const [id, item] of map.entries()) {
     const tot = Number(item.total_usd) || 0;
     const bal = Number(item.balance_usd != null ? item.balance_usd : tot);
-    const paidDiff = Math.round(Math.max(0, tot - bal) * 100) / 100;
+    const paidDiff = roundMoney(Math.max(0, tot - bal));
     const pays = Array.isArray(item.payable_payments) ? item.payable_payments : [];
     const currentSum = pays.reduce((s: number, p: any) => s + (Number(p.amount_usd || p.amount) || 0), 0);
     const st = String(item.status || '').toUpperCase();
     if (st !== 'PAGADO' && st !== 'PAGADA' && Number(item.balance_usd) === 0 && tot > 0) {
-      item.balance_usd = Math.max(0, Math.round((tot - currentSum) * 100) / 100);
+      item.balance_usd = Math.max(0, roundMoney(tot - currentSum));
     }
     if (paidDiff > currentSum + 0.01) {
-      const missing = Math.round((paidDiff - currentSum) * 100) / 100;
-      // Sin tasa histórica se usa la certificada; nunca una tasa inventada.
-      const repairRate = Number(item.exchange_rate) || getCertifiedRate() || 0;
+      const missing = roundMoney(paidDiff - currentSum);
+      // Sin tasa histórica se usa la tasa vigente de la organización; nunca una tasa inventada.
+      const repairRate = Number(item.exchange_rate) || orgRateForRepair || 0;
       pays.unshift({
         id: `abono-pay-${id}`,
         payable_id: id,
         amount_usd: missing,
-        amount_ves: missing * repairRate,
+        amount_ves: roundMoney(missing * repairRate),
         exchange_rate: repairRate,
         payment_method: 'Abono registrado',
         reference: 'ABONO',
@@ -11180,10 +11604,8 @@ app.get('/api/accounts-payable', async (_req, res: AuthenticatedResponse) => {
 app.get('/api/dashboard/summary', async (req, res: AuthenticatedResponse) => {
   try {
     const orgId = res.locals.supabaseContext!.organizationId;
-    const queryRate = Number(req.query.rate);
-    const activeRate = Number.isFinite(queryRate) && queryRate > 0
-      ? queryRate
-      : (getCertifiedRate() || 0);
+    // La tasa vigente la determina el servidor; no se acepta la del cliente.
+    const activeRate = (await getOrgCertifiedRate(orgId)) || 0;
 
     // 1) Ventas de la organización primero: sus ids delimitan los renglones (sale_items
     //    no tiene columna organization_id, sin este filtro el top vendidos era global).
@@ -11471,7 +11893,7 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
     }
 
     // Tasa del compromiso resuelta en el servidor (nunca 1 ni una tasa vieja).
-    const payableRate = resolveTransactionRate(raw.exchange_rate).rate;
+    const payableRate = resolveTransactionRate(raw.exchange_rate, orgId).rate;
 
     const record = {
       ...raw,
@@ -11496,14 +11918,14 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
     // Procesar abono inicial si fue indicado
     let initialPaymentRecord: any = null;
     if (initialPaymentUsd > 0) {
-      const rate = payableRate;
+      const initialAmounts = computePaymentAmounts(initialPaymentUsd, payableRate);
       initialPaymentRecord = {
         id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'pay-init-' + Date.now(),
         payable_id: newId,
         bank_account_id: raw.bank_account_id || raw.bankAccountId || null,
-        amount_usd: initialPaymentUsd,
-        amount_ves: Math.round(initialPaymentUsd * rate * 100) / 100,
-        exchange_rate: rate,
+        amount_usd: initialAmounts.amountUsd,
+        amount_ves: initialAmounts.amountVes,
+        exchange_rate: initialAmounts.rate,
         payment_method: raw.initial_payment_method || raw.payment_method || 'Abono inicial',
         reference: raw.initial_reference || raw.reference || 'ABONO-INICIAL',
         payment_date: new Date().toISOString()
@@ -11522,45 +11944,70 @@ app.post('/api/accounts-payable', async (req, res: AuthenticatedResponse) => {
         const bAcc = accountsList.find((a: any) => a.id === initialPaymentRecord.bank_account_id);
 
         if (bAcc) {
-          // En cuentas VES el descuento se expresa en bolívares a la tasa del abono.
-          const debitAmt = bAcc.currency === 'VES'
-            ? (Number(initialPaymentRecord.amount_ves) || initialPaymentUsd)
-            : initialPaymentUsd;
-          const newBal = Math.round(((Number(bAcc.balance) || 0) - debitAmt) * 100) / 100;
-
-          await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bAcc.id)}`, {
-            method: 'PATCH',
-            headers: { 'Prefer': 'return=representation' },
-            body: { balance: newBal }
-          });
-          try {
-            savePersistedBankAccount({ ...bAcc, balance: newBal });
-          } catch {}
-
+          // El descuento se expresa en la moneda real de la cuenta usando la tasa vigente.
+          const debitAmt = computeBankAmountForCurrency(
+            initialPaymentRecord.amount_usd,
+            payableRate,
+            bAcc.currency
+          ).amount;
           const refMatch = initialPaymentRecord.reference || `ABONO-INIT-${Date.now().toString().slice(-6)}`;
-          const mov = {
-            id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-out-' + Date.now(),
-            organization_id: bAcc.organization_id || orgId,
-            bank_account_id: bAcc.id,
-            type: 'SALIDA',
-            concept: `Abono inicial a proveedor - ${finalSupplierName} (${record.doc_number || newId})`,
-            reference: refMatch,
-            user_name: 'Contabilidad / Tesorería',
-            rate: payableRate,
-            commission: 0,
-            commission_type: 'Fija',
-            amount: debitAmt,
-            created_at: initialPaymentRecord.payment_date
-          };
-          savePersistedBankMovement(mov);
+          const concept = `Abono inicial a proveedor - ${finalSupplierName} (${record.doc_number || newId})`;
+          let bankMoved = false;
           try {
-            // La tabla bank_movements puede no existir aún en el esquema (404 tolerado).
-            await authenticatedSupabaseRestRequest(res, 'bank_movements', {
-              method: 'POST',
+            const rpcBody = {
+              p_bank_account_id: bAcc.id,
+              p_type: 'SALIDA',
+              p_amount: debitAmt,
+              p_rate: payableRate,
+              p_concept: concept,
+              p_reference: refMatch,
+              p_commission: 0,
+              p_commission_type: 'Fija'
+            };
+            const rpcRes = await callAtomicBankRpc(
+              res,
+              'rpc/record_bank_movement_v2',
+              rpcBody,
+              'rpc/record_bank_movement',
+              rpcBody
+            );
+            bankMoved = !rpcRes.error && Boolean(rpcRes.data);
+          } catch {
+            bankMoved = false;
+          }
+          if (!bankMoved) {
+            const newBal = roundMoney((Number(bAcc.balance) || 0) - debitAmt);
+            await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bAcc.id)}`, {
+              method: 'PATCH',
               headers: { 'Prefer': 'return=representation' },
-              body: mov
+              body: { balance: newBal }
             });
-          } catch {}
+            try {
+              savePersistedBankAccount({ ...bAcc, balance: newBal });
+            } catch {}
+            const mov = {
+              id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-out-' + Date.now(),
+              organization_id: bAcc.organization_id || orgId,
+              bank_account_id: bAcc.id,
+              type: 'SALIDA',
+              concept,
+              reference: refMatch,
+              user_name: 'Contabilidad / Tesorería',
+              rate: payableRate,
+              commission: 0,
+              commission_type: 'Fija',
+              amount: debitAmt,
+              created_at: initialPaymentRecord.payment_date
+            };
+            savePersistedBankMovement(mov);
+            try {
+              await authenticatedSupabaseRestRequest(res, 'bank_movements', {
+                method: 'POST',
+                headers: { 'Prefer': 'return=representation' },
+                body: mov
+              });
+            } catch {}
+          }
         }
       } catch (bankErr) {
         console.warn('Aviso actualizando cuenta bancaria desde abono inicial de CxP:', bankErr);
@@ -11634,12 +12081,13 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
 
     const orgId = res.locals.supabaseContext!.organizationId;
     // Tasa del abono resuelta en el servidor (nunca 1 ni una tasa vieja).
-    const paymentRate = resolveTransactionRate(exchange_rate).rate;
+    const paymentRate = resolveTransactionRate(exchange_rate, orgId).rate;
+    const canonical = computePaymentAmounts(amt, paymentRate);
 
     // 1. Obtener cuenta por pagar actual
     let currentPay: any = null;
     const fetchRes = await supabaseRestRequest(
-      `accounts_payable?id=eq.${encodeURIComponent(id)}&select=*,suppliers(name,doc_number,phone,email)&limit=1`
+      `accounts_payable?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}&select=*,suppliers(name,doc_number,phone,email)&limit=1`
     );
     if (!fetchRes.error && Array.isArray(fetchRes.data) && fetchRes.data.length > 0) {
       currentPay = fetchRes.data[0];
@@ -11654,15 +12102,22 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
 
     const currentTotal = Number(currentPay.total_usd) || 0;
     const currentBalance = Number(currentPay.balance_usd != null ? currentPay.balance_usd : currentTotal);
-    const newRemaining = Math.max(0, Math.round((currentBalance - amt) * 100) / 100);
+    const newRemaining = Math.max(0, roundMoney(currentBalance - canonical.amountUsd));
+
+    // Resolver la cuenta bancaria de la organización antes de registrar el egreso.
+    let resolvedBankAccount: any = null;
+    if (bank_account_id) {
+      const accRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(String(bank_account_id))}&select=*&limit=1`);
+      if (!accRes.error && Array.isArray(accRes.data) && accRes.data[0]) resolvedBankAccount = accRes.data[0];
+    }
     const newStatus = newRemaining <= 0 ? 'PAGADO' : 'PARCIAL';
 
     const paymentRecord = {
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'pay-payment-' + Date.now(),
       payable_id: id,
-      bank_account_id: bank_account_id || null,
-      amount_usd: amt,
-      amount_ves: Number(amount_ves) || (amt * paymentRate),
+      bank_account_id: resolvedBankAccount?.id || bank_account_id || null,
+      amount_usd: canonical.amountUsd,
+      amount_ves: canonical.amountVes,
       exchange_rate: paymentRate,
       payment_method: payment_method || 'Abono en cuenta',
       reference: reference || 'PAGO',
@@ -11681,7 +12136,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
     }
 
     try {
-      await supabaseRestRequest(`accounts_payable?id=eq.${encodeURIComponent(id)}`, {
+      await supabaseRestRequest(`accounts_payable?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(orgId)}`, {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
         body: {
@@ -11693,35 +12148,62 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
       console.warn('Aviso actualizando balance de accounts_payable en Supabase:', e);
     }
 
-    // 2.b Si se especificó una cuenta bancaria, registrar egreso (SALIDA) de la cuenta
-    if (bank_account_id) {
+    // 2.b Si se especificó una cuenta bancaria, registrar egreso (SALIDA) de forma atómica
+    if (resolvedBankAccount) {
       try {
-        const existingMovs = loadPersistedBankMovements(bank_account_id);
+        const existingMovs = loadPersistedBankMovements(resolvedBankAccount.id);
         const refMatch = reference || 'PAGO';
-        const alreadyRecorded = existingMovs.some((m: any) => 
-          m.reference === refMatch && 
+        const alreadyRecorded = existingMovs.some((m: any) =>
+          m.reference === refMatch &&
           Math.abs(new Date(m.created_at).getTime() - Date.now()) < 30000
         );
 
         if (!alreadyRecorded) {
-          const accListRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bank_account_id)}&limit=1`);
-          if (!accListRes.error && Array.isArray(accListRes.data) && accListRes.data.length > 0) {
-            const bAcc = accListRes.data[0];
-            const withdrawAmt = bAcc.currency === 'VES' ? (Number(amount_ves) || (amt * paymentRate)) : amt;
-            const newBal = Math.round(((Number(bAcc.balance) || 0) - withdrawAmt) * 100) / 100;
-
-            await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(bank_account_id)}`, {
+          const withdrawAmt = computeBankAmountForCurrency(
+            canonical.amountUsd,
+            paymentRate,
+            resolvedBankAccount.currency
+          ).amount;
+          const concept = `Pago a proveedor - ${currentPay.supplier_name || 'Proveedor'} (${currentPay.doc_number || id})`;
+          let bankMoved = false;
+          try {
+            const rpcBody = {
+              p_bank_account_id: resolvedBankAccount.id,
+              p_type: 'SALIDA',
+              p_amount: withdrawAmt,
+              p_rate: paymentRate,
+              p_concept: concept,
+              p_reference: refMatch,
+              p_commission: 0,
+              p_commission_type: 'Fija'
+            };
+            const rpcRes = await callAtomicBankRpc(
+              res,
+              'rpc/record_bank_movement_v2',
+              rpcBody,
+              'rpc/record_bank_movement',
+              rpcBody
+            );
+            bankMoved = !rpcRes.error && Boolean(rpcRes.data);
+          } catch {
+            bankMoved = false;
+          }
+          if (!bankMoved) {
+            const newBal = roundMoney((Number(resolvedBankAccount.balance) || 0) - withdrawAmt);
+            await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(resolvedBankAccount.id)}`, {
               method: 'PATCH',
               headers: { 'Prefer': 'return=representation' },
               body: { balance: newBal }
             });
-
+            try {
+              savePersistedBankAccount({ ...resolvedBankAccount, balance: newBal });
+            } catch {}
             const mov = {
               id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'mov-' + Date.now(),
-              organization_id: bAcc.organization_id || orgId,
-              bank_account_id: bank_account_id,
+              organization_id: resolvedBankAccount.organization_id || orgId,
+              bank_account_id: resolvedBankAccount.id,
               type: 'SALIDA',
-              concept: `Pago a proveedor - ${currentPay.supplier_name || 'Proveedor'} (${currentPay.doc_number || id})`,
+              concept,
               reference: refMatch,
               user_name: 'Gerente / Pagos',
               rate: paymentRate,
@@ -11744,6 +12226,7 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
         console.warn('Aviso actualizando cuenta bancaria desde abono CxP:', bankErr);
       }
     }
+
 
     // 3. Persistir en archivo local
     const existingPayments = Array.isArray(currentPay.payable_payments) ? currentPay.payable_payments : [];
@@ -11800,6 +12283,8 @@ app.post('/api/accounts-payable/:id/payments', async (req, res: AuthenticatedRes
       data: updatedPay,
       payment: paymentRecord,
       remaining_amount: newRemaining,
+      exchange_rate: paymentRate,
+      rate: paymentRate,
       receipt: receiptResult.receipt,
       receiptWarning: receiptResult.warning || null
     });
@@ -11853,8 +12338,9 @@ app.post('/api/purchases', async (req, res: AuthenticatedResponse) => {
     const body = req.body || {};
     const items = Array.isArray(body.items) ? body.items : (Array.isArray(body.p_items) ? body.p_items : []);
     const subtotalUsd = items.reduce((sum: number, it: any) => sum + ((Number(it.quantity) || 0) * (Number(it.unitCostUSD || it.unit_cost_usd) || 0)), 0);
-    const { vesAmount: totalVes, rate } = calculateTransactionVES(subtotalUsd, body.exchangeRate || body.p_exchange_rate);
-    const totalUsd = Math.round(subtotalUsd * 100) / 100;
+    const purchaseRate = resolveTransactionRate(body.exchangeRate || body.p_exchange_rate, orgId).rate;
+    const { vesAmount: totalVes, rate } = calculateTransactionVES(subtotalUsd, purchaseRate);
+    const totalUsd = roundMoney(subtotalUsd);
 
     let docNumber = String(body.docNumber || body.doc_number || '').trim();
     if (!docNumber) {

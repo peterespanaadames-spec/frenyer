@@ -131,6 +131,8 @@ interface DoneState {
   customerPhone: string;
   changeUsd: number;
   warning: string;
+  /** Tasa con la que el servidor registró la venta. */
+  rate: number;
 }
 
 interface MethodInfo {
@@ -243,7 +245,12 @@ function SellHead({
 export function Mobile2Sell() {
   const { message, show } = useToast();
   const navigate = useNavigate();
-  const rate = getActiveExchangeRate();
+  const [rate, setRate] = useState(() => getActiveExchangeRate());
+  useEffect(() => {
+    const syncRate = () => setRate(getActiveExchangeRate());
+    window.addEventListener('frenyer:rate-changed', syncRate);
+    return () => window.removeEventListener('frenyer:rate-changed', syncRate);
+  }, []);
   const safeRate = rate > 0 ? rate : 1;
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1158,7 +1165,8 @@ export function Mobile2Sell() {
       customerDoc: customer?.docNumber || '',
       customerPhone: customer?.phone || '',
       changeUsd: roundMoney(changeUsd),
-      warning
+      warning,
+      rate: result.rate && result.rate > 0 ? result.rate : safeRate
     });
     setDoneShare(null);
     setIsPreparingDone(true);
@@ -2125,14 +2133,14 @@ export function Mobile2Sell() {
               <Check size={64} strokeWidth={3.2} />
             </div>
             <p className="m2-done__title">Hecho</p>
-            <p className="m2-done__amount">{formatBs(roundMoney(done.totalUsd * safeRate))}</p>
+            <p className="m2-done__amount">{formatBs(roundMoney(done.totalUsd * done.rate))}</p>
             <p className="m2-done__alt">{formatUsd(done.totalUsd)}</p>
             {done.customerName ? (
               <p className="m2-done__customer">{done.customerName}</p>
             ) : null}
             {done.changeUsd > 0 ? (
               <p className="m2-done__customer">
-                Vuelto: {formatBs(roundMoney(done.changeUsd * safeRate))} ·{' '}
+                Vuelto: {formatBs(roundMoney(done.changeUsd * done.rate))} ·{' '}
                 {formatUsd(done.changeUsd)}
               </p>
             ) : null}
