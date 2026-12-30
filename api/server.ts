@@ -14921,7 +14921,7 @@ async function executeOfflineSaleCreateCommand(
 
   // Validar stock actual
   for (const item of normalizedItems) {
-    const prodRes = await authenticatedSupabaseRestRequest(res, `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&sku=eq.${encodeURIComponent(item.sku)}&limit=1`);
+    const prodRes = await authenticatedSupabaseRestRequest(res, `products?select=id,sku,name,stock,branch_id,cost_usd,price_usd&organization_id=eq.${encodeURIComponent(organizationId)}&sku=eq.${encodeURIComponent(item.sku)}&limit=1`);
     if (prodRes.error) return mapSyncDbFailure(prodRes);
     const product = Array.isArray(prodRes.data) ? prodRes.data[0] : null;
     if (!product) {
@@ -15048,31 +15048,62 @@ async function executeOfflineSaleCreateCommand(
 
     if (payment.bank_account_id) {
       const depositAmount = payment.currency === 'VES' ? payment.amount_ves : payment.amount_usd;
-      await callAtomicBankRpc(
-        res,
-        'rpc/record_bank_movement_v2',
-        {
-          p_bank_account_id: payment.bank_account_id,
-          p_type: 'ENTRADA',
-          p_amount: depositAmount,
-          p_rate: exchangeRate,
-          p_concept: `Venta offline ${docType} ${doc.value}`,
-          p_reference: doc.value,
-          p_commission: 0,
-          p_commission_type: 'Fija'
-        },
-        'rpc/record_bank_movement',
-        {
-          p_bank_account_id: payment.bank_account_id,
-          p_type: 'ENTRADA',
-          p_amount: depositAmount,
-          p_rate: exchangeRate,
-          p_concept: `Venta offline ${docType} ${doc.value}`,
-          p_reference: doc.value,
-          p_commission: 0,
-          p_commission_type: 'Fija'
+      let bankMovementOk = false;
+      try {
+        const rpcRes = await callAtomicBankRpc(
+          res,
+          'rpc/record_bank_movement_v2',
+          {
+            p_bank_account_id: payment.bank_account_id,
+            p_type: 'ENTRADA',
+            p_amount: depositAmount,
+            p_rate: exchangeRate,
+            p_concept: `Venta offline ${docType} ${doc.value}`,
+            p_reference: doc.value,
+            p_commission: 0,
+            p_commission_type: 'Fija'
+          },
+          'rpc/record_bank_movement',
+          {
+            p_bank_account_id: payment.bank_account_id,
+            p_type: 'ENTRADA',
+            p_amount: depositAmount,
+            p_rate: exchangeRate,
+            p_concept: `Venta offline ${docType} ${doc.value}`,
+            p_reference: doc.value,
+            p_commission: 0,
+            p_commission_type: 'Fija'
+          }
+        );
+        bankMovementOk = !rpcRes.error && Boolean(rpcRes.data);
+      } catch {
+        bankMovementOk = false;
+      }
+      if (!bankMovementOk) {
+        // Fallback manual: no fallar la venta ya creada.
+        const bankRes = await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(payment.bank_account_id)}&select=id,balance&limit=1`);
+        const bankAcc = !bankRes.error && Array.isArray(bankRes.data) ? bankRes.data[0] : null;
+        if (bankAcc) {
+          const updatedBalance = roundMoney((Number(bankAcc.balance) || 0) + depositAmount);
+          await authenticatedSupabaseRestRequest(res, `bank_accounts?id=eq.${encodeURIComponent(payment.bank_account_id)}`, {
+            method: 'PATCH',
+            body: { balance: updatedBalance }
+          });
+          await supabaseRestRequest('bank_movements', {
+            method: 'POST',
+            body: [{
+              bank_account_id: payment.bank_account_id,
+              type: 'ENTRADA',
+              amount: depositAmount,
+              currency: payment.currency,
+              exchange_rate: exchangeRate,
+              concept: `Venta offline ${docType} ${doc.value}`,
+              reference: doc.value,
+              user_name: 'Móvil 2 (offline)'
+            }]
+          });
         }
-      );
+      }
     }
   }
 

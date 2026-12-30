@@ -188,6 +188,7 @@ interface ResolvedSyncOptions {
   pullLimit: number;
   maxPullPages: number;
   tables: readonly OfflineCatalogTable[];
+  includeFailed: boolean;
 }
 
 export interface SyncEngineOptions {
@@ -198,6 +199,8 @@ export interface SyncEngineOptions {
   pullLimit?: number;
   maxPullPages?: number;
   tables?: readonly OfflineCatalogTable[];
+  /** Reintenta también operaciones marcadas como failed (uso manual). */
+  includeFailed?: boolean;
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -220,7 +223,8 @@ function resolveSyncOptions(options: SyncEngineOptions = {}): ResolvedSyncOption
     maxPushBatches: clampInt(options.maxPushBatches, 25, 1, 1000),
     pullLimit: clampInt(options.pullLimit, 200, 1, 500),
     maxPullPages: clampInt(options.maxPullPages, 25, 1, 100),
-    tables
+    tables,
+    includeFailed: options.includeFailed === true
   };
 }
 
@@ -524,6 +528,11 @@ async function pushOutboxInternal(
   };
 
   await recoverProcessingOutbox(db);
+  if (options.includeFailed) {
+    await db.transaction('rw', db.sync_outbox, async () => {
+      await db.sync_outbox.where('status').equals('failed').modify({ status: 'pending', next_retry_at: null });
+    });
+  }
 
   for (let batchIndex = 0; batchIndex < options.maxPushBatches; batchIndex += 1) {
     const nowMs = options.now().getTime();

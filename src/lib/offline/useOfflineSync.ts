@@ -200,7 +200,7 @@ export function useOfflineSync(): OfflineSyncSnapshot {
     if (!db) return null;
     setSyncing(true);
     try {
-      const result = await syncNow(db);
+      const result = await syncNow(db, { includeFailed: true });
       if (result.ok) {
         setLastSuccessAt(result.finishedAt);
         setLastError(null);
